@@ -7,14 +7,15 @@ services:
     # so use native password auth for local dev.
     command: ["--mysql-native-password=ON", "--authentication-policy=mysql_native_password"]
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-invoice_dev_pw}
+      # Set DB_PASSWORD in your local .env (never commit it).
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       MYSQL_DATABASE: ${DB_NAME:-techx_invoice_ai}
     ports:
-      - "${DB_PORT:-3306}:3306"
+      - "${DB_PORT:-3326}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${DB_PASSWORD:-invoice_dev_pw}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 20

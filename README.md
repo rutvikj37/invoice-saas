@@ -10,11 +10,11 @@ Full-stack GST invoicing, AI purchase bill scanning, and accounting SaaS platfor
 
 ## Quick Setup (Docker for MySQL)
 
-1. Copy environment variables:
+1. Copy environment variables, then set `DB_PASSWORD` in `.env` to any local password:
    ```bash
    cp .env.example .env
    ```
-2. Start MySQL 8.4 in Docker (listens on host port **3326**, matching `.env.example`):
+2. Start MySQL 8.4 in Docker (listens on host port **3326**, matching `.env.example`; uses `DB_PASSWORD` from `.env`):
    ```bash
    docker compose up -d
    ```
