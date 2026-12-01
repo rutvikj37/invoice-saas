@@ -2,13 +2,13 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
-import { requireAuth, signToken } from '../middleware/auth.js';
+import { loadGoverningSubscription, requireAuth, resolveCompany, signToken } from '../middleware/auth.js';
 import { verifyGoogleCredential } from './billing.routes.js';
 import { getMailStatus, sendOtpEmail } from '../services/mailService.js';
 
 const router = Router();
 
-async function loadUserContext(userId) {
+export async function loadUserContext(userId, requestedCompanyId = null) {
   const users = await query(
     `SELECT id, email, full_name, phone, role, is_active, last_login_at, created_at FROM users WHERE id = ? LIMIT 1`,
     [userId]
@@ -16,19 +16,20 @@ async function loadUserContext(userId) {
   const user = users[0] || null;
   if (!user) return null;
 
-  const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [user.id]);
-  const companies = await query(
-    `SELECT c.*, cu.role AS company_role
-     FROM companies c
-     LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.user_id = ?
-     WHERE c.owner_user_id = ? OR cu.user_id = ?
-     ORDER BY c.id ASC LIMIT 1`,
-    [user.id, user.id, user.id]
-  );
+  const { company, companies } = await resolveCompany(user, requestedCompanyId);
+  const subscription = await loadGoverningSubscription(user, company);
   return {
     user,
-    subscription: subs[0] || null,
-    company: companies[0] || null,
+    subscription,
+    company,
+    companies: companies.map((c) => ({
+      id: c.id,
+      legal_name: c.legal_name,
+      gstin: c.gstin,
+      state_name: c.state_name,
+      logo_url: c.logo_url,
+      role: Number(c.owner_user_id) === Number(user.id) ? 'OWNER' : c.company_role || 'STAFF',
+    })),
   };
 }
 
@@ -358,7 +359,7 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const ctx = await loadUserContext(req.user.id);
+    const ctx = await loadUserContext(req.user.id, req.headers['x-company-id']);
     res.json(ctx);
   } catch (err) {
     next(err);

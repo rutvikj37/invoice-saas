@@ -1,11 +1,14 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { getStateName, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(requireWritePermission('parties.write'));
+router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -18,7 +21,7 @@ router.get('/', async (req, res, next) => {
     const { type, search } = req.query;
     let sql = `
       SELECT p.*,
-        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')), 0) AS receivable_balance,
+        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})), 0) AS receivable_balance,
         COALESCE((SELECT SUM(pb.balance_due) FROM purchase_bills pb WHERE pb.vendor_id = p.id AND pb.status = 'APPROVED'), 0) AS payable_balance
       FROM parties p
       WHERE p.company_id = ?

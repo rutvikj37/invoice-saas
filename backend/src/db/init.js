@@ -27,7 +27,19 @@ async function init() {
   }
 }
 
-init().catch((err) => {
+async function initAndMigrate() {
+  await init();
+  // Bring a fresh schema up to the latest version (same migrations the server runs on boot).
+  const { ensureOcrSchema } = await import('./migrate.js');
+  const { ensureV2Schema } = await import('./migrateV2.js');
+  const { pool } = await import('./pool.js');
+  await ensureOcrSchema();
+  await ensureV2Schema();
+  await pool.end();
+  console.log('[db:init] Migrations applied');
+}
+
+initAndMigrate().catch((err) => {
   console.error('[db:init] Failed:', err.message);
   process.exit(1);
 });

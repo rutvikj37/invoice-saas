@@ -1,6 +1,7 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireAuth, requireCompany, requireSuperAdmin } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -66,7 +67,7 @@ router.post('/notifications/:id/read', requireCompany, async (req, res, next) =>
   }
 });
 
-router.get('/audit-logs', requireCompany, async (req, res, next) => {
+router.get('/audit-logs', requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
     const logs = await query(
       `SELECT * FROM audit_logs WHERE company_id = ? ORDER BY id DESC LIMIT 100`,
@@ -123,7 +124,7 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
          (SELECT COUNT(*) FROM paid_orders) AS total_paid_orders,
          (SELECT COUNT(*) FROM paid_orders WHERE status = 'PAID_PENDING_ACCOUNT') AS pending_activation_orders,
          (SELECT COUNT(*) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type != 'QUOTATION') AS total_invoices_issued,
-         (SELECT COALESCE(SUM(grand_total), 0) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')) AS total_client_sales_inr,
+         (SELECT COALESCE(SUM(grand_total), 0) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})) AS total_client_sales_inr,
          (SELECT COUNT(*) FROM purchase_bills WHERE status = 'APPROVED') AS total_purchase_bills,
          (SELECT COALESCE(SUM(grand_total), 0) FROM purchase_bills WHERE status = 'APPROVED') AS total_client_purchases_inr,
          (SELECT COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) FROM purchase_bills WHERE status = 'APPROVED') AS total_client_itc_inr,
@@ -138,7 +139,7 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
               s.id AS subscription_id, s.plan_code, s.plan_name, s.amount_inr, s.status AS sub_status,
               s.ai_credits_total, s.ai_credits_used, s.expires_at, s.razorpay_payment_id,
               (SELECT COUNT(*) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED') AS invoice_count,
-              (SELECT COALESCE(SUM(si.grand_total), 0) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED' AND si.doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')) AS sales_total,
+              (SELECT COALESCE(SUM(si.grand_total), 0) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})) AS sales_total,
               (SELECT COUNT(*) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchase_count,
               (SELECT COALESCE(SUM(pb.grand_total), 0) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchases_total,
               (SELECT COALESCE(SUM(pb.cgst_total + pb.sgst_total + pb.igst_total), 0) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchases_itc

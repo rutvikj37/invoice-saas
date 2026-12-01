@@ -1,9 +1,10 @@
 import fs from 'fs';
 import multer from 'multer';
 import { Router } from 'express';
+import { insertPurchaseBill } from '../services/purchaseBillService.js';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import {
@@ -59,6 +60,8 @@ router.get('/scans/:id/file', async (req, res, next) => {
 });
 
 router.use(requireAuth, requireCompany);
+router.use(requireWritePermission('purchases.write'));
+router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -173,63 +176,21 @@ router.post('/bills', async (req, res, next) => {
       items,
     });
 
-    const billNumber = `${req.company.purchase_prefix || 'PUR-2025-'}${req.company.next_purchase_seq || 214}`;
-
-    const billId = await withTransaction(async (conn) => {
-      const [ins] = await conn.execute(
-        `INSERT INTO purchase_bills (
-          company_id, vendor_id, bill_number, vendor_invoice_no, financial_year, bill_date, due_date,
-          place_of_supply_code, place_of_supply_name, supply_type,
-          taxable_total, cgst_total, sgst_total, igst_total, round_off, grand_total,
-          paid_amount, balance_due, status, payment_status, entry_source, ai_scan_id, notes, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
-        [
-          req.company.id,
-          vendorId,
-          billNumber,
-          vendorInvoiceNo,
-          req.company.financial_year,
-          billDate || new Date().toISOString().slice(0, 10),
-          dueDate || billDate || new Date().toISOString().slice(0, 10),
-          posCode,
-          posName,
-          calc.supplyType,
-          calc.taxableTotal,
-          calc.cgstTotal,
-          calc.sgstTotal,
-          calc.igstTotal,
-          calc.roundOff,
-          calc.grandTotal,
-          calc.grandTotal,
-          status,
-          entrySource,
-          aiScanId,
-          notes,
-          req.user.id,
-        ]
-      );
-      for (const l of calc.items) {
-        await conn.execute(
-          `INSERT INTO purchase_bill_items (bill_id, item_id, item_name, hsn_sac, qty, unit, rate, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
-        );
-        if (status === 'APPROVED' && l.itemId) {
-          await conn.execute(
-            `UPDATE items SET stock_qty = stock_qty + ? WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
-            [l.qty, l.itemId, req.company.id]
-          );
-        }
-      }
-      await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [req.company.id]);
-      if (aiScanId) {
-        await conn.execute(
-          `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ? WHERE id = ? AND company_id = ?`,
-          [ins.insertId, aiScanId, req.company.id]
-        );
-      }
-      return ins.insertId;
-    });
+    const dueFallback = new Date(Date.parse(`${billDate || new Date().toISOString().slice(0, 10)}T00:00:00Z`) + Number(req.company.purchase_due_days ?? 30) * 86400000).toISOString().slice(0, 10);
+    const { billId, billNumber } = await withTransaction((conn) => insertPurchaseBill(conn, req.company, {
+      vendorId,
+      vendorInvoiceNo,
+      billDate,
+      dueDate: dueDate || dueFallback,
+      posCode,
+      posName,
+      calc,
+      status,
+      entrySource,
+      aiScanId,
+      notes,
+      userId: req.user.id,
+    }));
 
     await logAudit({
       companyId: req.company.id,

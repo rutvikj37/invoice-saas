@@ -1,0 +1,395 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import PDFDocument from 'pdfkit';
+import { DOC_TITLES } from './docTypes.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LOGO_DIR = path.resolve(__dirname, '../../uploads/logos');
+
+export const DEFAULT_PDF_SETTINGS = {
+  template: 'MODERN',
+  accentColor: '#B91C1C',
+  textColor: '#111111',
+  borderColor: '#111111',
+  fillColor: '#FAF0F0',
+  fillTextColor: '#111111',
+  font: 'Helvetica',
+  fontSize: 'MEDIUM',
+  paperSize: 'A4',
+  margin: 28,
+  showHorizontalLines: true,
+  showVerticalLines: true,
+  outerBorder: true,
+  compactMode: false,
+  sections: {
+    header: true,
+    logo: true,
+    companyDetails: true,
+    contactDetails: true,
+    customerDetails: true,
+    shippingAddress: true,
+    summary: true,
+    amountInWords: true,
+    bankDetails: true,
+    upiQr: true,
+    notesTerms: true,
+    signature: true,
+    footer: true,
+  },
+};
+
+export function resolvePdfSettings(raw) {
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = {};
+    }
+  }
+  parsed = parsed || {};
+  return {
+    ...DEFAULT_PDF_SETTINGS,
+    ...parsed,
+    sections: { ...DEFAULT_PDF_SETTINGS.sections, ...(parsed.sections || {}) },
+  };
+}
+
+const PDF_FONTS = {
+  Helvetica: { regular: 'Helvetica', bold: 'Helvetica-Bold' },
+  Times: { regular: 'Times-Roman', bold: 'Times-Bold' },
+  Courier: { regular: 'Courier', bold: 'Courier-Bold' },
+};
+
+function money(value, invoice) {
+  const decimals = Number.isFinite(Number(invoice.decimal_places)) ? Number(invoice.decimal_places) : 2;
+  const locale = invoice.number_system === 'INTERNATIONAL' ? 'en-US' : 'en-IN';
+  const num = Number(value || 0);
+  // Built-in PDF fonts have no ₹ glyph, so amounts carry the ISO code instead.
+  return `${num < 0 ? '-' : ''}${Math.abs(num).toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+}
+
+function fmtDate(value, format = 'DD/MM/YYYY') {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = d.getUTCFullYear();
+  const mon = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+  switch (format) {
+    case 'MM/DD/YYYY': return `${mm}/${dd}/${yyyy}`;
+    case 'YYYY-MM-DD': return `${yyyy}-${mm}-${dd}`;
+    case 'DD-MM-YYYY': return `${dd}-${mm}-${yyyy}`;
+    case 'DD MMM YYYY': return `${dd} ${mon} ${yyyy}`;
+    case 'MMM DD, YYYY': return `${mon} ${dd}, ${yyyy}`;
+    default: return `${dd}/${mm}/${yyyy}`;
+  }
+}
+
+export function amountInWords(amount, currency = 'INR') {
+  const num = Math.round(Math.abs(Number(amount || 0)));
+  const unit = currency === 'INR' ? 'Rupees' : currency;
+  if (!num) return `${unit} Zero Only`;
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = (n) => (n < 20 ? ones[n] : `${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`);
+  const three = (n) => (n < 100 ? two(n) : `${ones[Math.floor(n / 100)]} Hundred${n % 100 ? ` ${two(n % 100)}` : ''}`);
+  let n = num;
+  const parts = [];
+  const crore = Math.floor(n / 10000000); n %= 10000000;
+  const lakh = Math.floor(n / 100000); n %= 100000;
+  const thousand = Math.floor(n / 1000); n %= 1000;
+  if (crore) parts.push(`${three(crore)} Crore`);
+  if (lakh) parts.push(`${two(lakh)} Lakh`);
+  if (thousand) parts.push(`${two(thousand)} Thousand`);
+  if (n) parts.push(three(n));
+  return `${unit} ${parts.join(' ')} Only`;
+}
+
+function loadLogo(logoUrl) {
+  const url = String(logoUrl || '');
+  if (!url.startsWith('/api/company/logo/')) return null;
+  const name = url.split('/').pop();
+  if (!/^[0-9]+-[0-9]+\.(png|jpg)$/.test(name)) return null; // pdfkit supports PNG/JPEG only
+  const abs = path.join(LOGO_DIR, name);
+  return fs.existsSync(abs) ? abs : null;
+}
+
+function dataUrlToBuffer(dataUrl) {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(String(dataUrl || ''));
+  return m ? Buffer.from(m[2], 'base64') : null;
+}
+
+function parseFieldSettings(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Renders a sales document to a PDF Buffer using the company's PDF & print settings.
+ */
+export function renderInvoicePdf({ invoice, items }) {
+  const s = resolvePdfSettings(invoice.pdf_settings_json);
+  const fields = parseFieldSettings(invoice.invoice_field_settings_json);
+  const cols = { hsn: true, discount: true, mrp: false, tax: true, ...(fields.columns || {}) };
+  const fonts = PDF_FONTS[s.font] || PDF_FONTS.Helvetica;
+  const base = { SMALL: 7.5, MEDIUM: 8.5, LARGE: 9.5 }[s.fontSize] || 8.5;
+  const size = s.compactMode ? base - 0.5 : base;
+  const paper = ['A4', 'LETTER', 'A5', 'LEGAL'].includes(s.paperSize) ? s.paperSize : 'A4';
+  const margin = Math.min(72, Math.max(12, Number(s.margin) || 28));
+  const currency = invoice.currency_code || invoice.company_currency_code || 'INR';
+  const dateFormat = invoice.date_format || 'DD/MM/YYYY';
+  const isIntra = invoice.supply_type === 'INTRA_STATE';
+  const title = DOC_TITLES[invoice.doc_type] || 'Tax Invoice';
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: paper, margin, info: { Title: `${title} ${invoice.invoice_number}` } });
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    let pageCount = 1;
+    doc.on('pageAdded', () => { pageCount += 1; });
+
+    const W = doc.page.width - margin * 2;
+    const L = margin;
+    let y = margin;
+    const pad = s.compactMode ? 4 : 6;
+
+    const text = (t, x, yy, opts = {}) => {
+      doc.font(opts.bold ? fonts.bold : fonts.regular).fontSize(opts.size || size).fillColor(opts.color || s.textColor);
+      doc.text(String(t ?? ''), x, yy, { width: opts.width, align: opts.align || 'left', lineGap: 1 });
+      return doc.y;
+    };
+    const hline = (yy) => {
+      if (!s.showHorizontalLines) return;
+      doc.moveTo(L, yy).lineTo(L + W, yy).strokeColor(s.borderColor).lineWidth(0.6).stroke();
+    };
+    const ensureSpace = (needed) => {
+      if (y + needed > doc.page.height - margin) {
+        doc.addPage();
+        y = margin;
+      }
+    };
+
+    // ---------- Header ----------
+    if (s.sections.header) {
+      const leftW = W * 0.6;
+      let ly = y + pad;
+      if (s.sections.companyDetails) {
+        ly = text(invoice.company_name, L + pad, ly, { bold: true, size: size + 4, color: s.accentColor, width: leftW - pad * 2 });
+        const addr = [invoice.company_address, invoice.company_address_line2, invoice.company_city, invoice.company_pincode].filter(Boolean).join(', ');
+        if (addr) ly = text(addr, L + pad, ly + 1, { width: leftW - pad * 2 });
+        if (s.sections.contactDetails) {
+          const contact = [invoice.company_phone && `Phone: ${invoice.company_phone}`, invoice.company_email && `Email: ${invoice.company_email}`, invoice.company_website].filter(Boolean).join('  |  ');
+          if (contact) ly = text(contact, L + pad, ly + 1, { width: leftW - pad * 2 });
+        }
+        if (invoice.company_gstin) ly = text(`GSTIN: ${invoice.company_gstin}`, L + pad, ly + 1, { bold: true, width: leftW - pad * 2 });
+      }
+      let ry = y + pad;
+      const logo = s.sections.logo ? loadLogo(invoice.logo_url) : null;
+      if (logo) {
+        try {
+          doc.image(logo, L + leftW + 10, ry, { fit: [W - leftW - 20, 40], align: 'right' });
+          ry += 44;
+        } catch {
+          /* unreadable logo: skip */
+        }
+      }
+      ry = text(title.toUpperCase(), L + leftW, ry, { bold: true, size: size + 6, width: W - leftW - pad, align: 'right' });
+      ry = text(`# ${invoice.invoice_number}`, L + leftW, ry + 2, { bold: true, width: W - leftW - pad, align: 'right' });
+      if (invoice.sub_title) ry = text(invoice.sub_title, L + leftW, ry + 1, { width: W - leftW - pad, align: 'right' });
+      y = Math.max(ly, ry) + pad;
+      hline(y);
+    }
+
+    // ---------- Meta ----------
+    const meta = [
+      ['Date', fmtDate(invoice.invoice_date, dateFormat)],
+      !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(invoice.doc_type) && invoice.due_date ? ['Due Date', fmtDate(invoice.due_date, dateFormat)] : null,
+      ['Place of Supply', `${invoice.place_of_supply_name || ''} (${invoice.place_of_supply_code || ''})`],
+      invoice.po_number ? ['PO #', `${invoice.po_number}${invoice.po_date ? ` dt. ${fmtDate(invoice.po_date, dateFormat)}` : ''}`] : null,
+      invoice.salesperson ? ['Salesperson', invoice.salesperson] : null,
+      invoice.shipping_method ? ['Shipping', invoice.shipping_method] : null,
+      currency !== 'INR' ? ['Currency', currency] : null,
+    ].filter(Boolean);
+    const metaColW = W / 3;
+    meta.forEach((m, i) => {
+      const cx = L + pad + (i % 3) * metaColW;
+      const cy = y + pad + Math.floor(i / 3) * (size + 6);
+      text(`${m[0]}: `, cx, cy, { bold: true, width: metaColW - pad });
+      text(m[1], cx + 62, cy, { width: metaColW - 66 });
+    });
+    y += pad * 2 + Math.ceil(meta.length / 3) * (size + 6);
+    hline(y);
+
+    // ---------- Customer ----------
+    if (s.sections.customerDetails) {
+      const half = W / 2;
+      let by = text('Bill To', L + pad, y + pad, { bold: true, color: s.accentColor });
+      by = text(invoice.party_name, L + pad, by + 1, { bold: true, width: half - pad * 2 });
+      if (invoice.party_address) by = text(invoice.party_address, L + pad, by + 1, { width: half - pad * 2 });
+      by = text(`GSTIN: ${invoice.party_gstin || 'Unregistered'}   State: ${invoice.party_state_name || ''} (${invoice.party_state_code || ''})`, L + pad, by + 1, { width: half - pad * 2 });
+      let sy = by;
+      const shipTo = invoice.shipping_address || invoice.party_shipping_address;
+      if (s.sections.shippingAddress && shipTo) {
+        sy = text('Ship To', L + half + pad, y + pad, { bold: true, color: s.accentColor });
+        if (invoice.recipient_name) sy = text(invoice.recipient_name, L + half + pad, sy + 1, { bold: true, width: half - pad * 2 });
+        sy = text(shipTo, L + half + pad, sy + 1, { width: half - pad * 2 });
+      }
+      y = Math.max(by, sy) + pad;
+      hline(y);
+    }
+
+    // ---------- Items table ----------
+    const columns = [
+      { key: 'sr', label: '#', w: 18, align: 'center' },
+      { key: 'item', label: 'Item / Description', w: 0 },
+      cols.hsn !== false ? { key: 'hsn', label: 'HSN/SAC', w: 46, align: 'center' } : null,
+      { key: 'qty', label: 'Qty', w: 38, align: 'right' },
+      cols.mrp ? { key: 'mrp', label: 'MRP', w: 48, align: 'right' } : null,
+      { key: 'rate', label: 'Rate', w: 56, align: 'right' },
+      cols.discount !== false ? { key: 'disc', label: 'Disc', w: 30, align: 'right' } : null,
+      { key: 'taxable', label: 'Taxable', w: 60, align: 'right' },
+      cols.tax !== false ? { key: 'gst', label: isIntra ? 'CGST+SGST' : 'IGST', w: 62, align: 'right' } : null,
+      { key: 'total', label: 'Amount', w: 62, align: 'right' },
+    ].filter(Boolean);
+    const fixed = columns.reduce((sum, c) => sum + c.w, 0);
+    columns.find((c) => c.key === 'item').w = Math.max(90, W - fixed);
+
+    const drawRow = (cells, opts = {}) => {
+      const heights = columns.map((c) => {
+        doc.font(opts.bold ? fonts.bold : fonts.regular).fontSize(size);
+        return doc.heightOfString(String(cells[c.key] ?? ''), { width: c.w - 6 });
+      });
+      const h = Math.max(...heights) + pad;
+      ensureSpace(h + 4);
+      if (opts.fill) doc.rect(L, y, W, h).fillColor(s.fillColor).fill();
+      let x = L;
+      columns.forEach((c) => {
+        text(cells[c.key], x + 3, y + pad / 2, { bold: opts.bold, width: c.w - 6, align: c.align || 'left', color: opts.fill ? s.fillTextColor : s.textColor });
+        if (s.showVerticalLines && x > L) doc.moveTo(x, y).lineTo(x, y + h).strokeColor(s.borderColor).lineWidth(0.4).stroke();
+        x += c.w;
+      });
+      y += h;
+      hline(y);
+    };
+
+    drawRow(Object.fromEntries(columns.map((c) => [c.key, c.label])), { bold: true, fill: true });
+    items.forEach((it, idx) => {
+      const gstAmt = Number(it.cgst_amount || 0) + Number(it.sgst_amount || 0) + Number(it.igst_amount || 0);
+      drawRow({
+        sr: idx + 1,
+        item: `${it.item_name}${it.description ? `\n${it.description}` : ''}`,
+        hsn: it.hsn_sac || '',
+        qty: `${Number(it.qty)} ${it.unit || ''}`.trim(),
+        mrp: it.mrp ? money(it.mrp, invoice) : '',
+        rate: money(it.rate, invoice),
+        disc: Number(it.discount_pct) ? `${Number(it.discount_pct)}%` : '-',
+        taxable: money(it.taxable_amount, invoice),
+        gst: `${money(gstAmt, invoice)}\n@${Number(it.gst_rate)}%`,
+        total: money(it.line_total, invoice),
+      });
+    });
+
+    // ---------- Totals ----------
+    if (s.sections.summary) {
+      const totals = [
+        ['Taxable Value', invoice.taxable_total],
+        Number(invoice.invoice_discount_amount) > 0 ? [`Discount${Number(invoice.discount_before_tax) ? ' (before tax)' : ' (after tax)'}`, -Number(invoice.invoice_discount_amount)] : null,
+        Number(invoice.shipping_cost) > 0 ? ['Shipping (incl. in taxable)', invoice.shipping_cost] : null,
+        ...(isIntra
+          ? [['CGST', invoice.cgst_total], ['SGST', invoice.sgst_total]]
+          : [['IGST', invoice.igst_total]]),
+        Number(invoice.round_off) ? ['Round Off', invoice.round_off] : null,
+        [`Total (${currency})`, invoice.grand_total, true],
+        Number(invoice.deposit_amount) > 0 ? ['Deposit Received', -Number(invoice.deposit_amount)] : null,
+        Number(invoice.paid_amount) > 0 ? ['Balance Due', invoice.balance_due, true] : null,
+      ].filter(Boolean);
+      const tw = 220;
+      ensureSpace(totals.length * (size + 7) + 10);
+      let ty = y + pad;
+      totals.forEach(([label, val, bold]) => {
+        text(label, L + W - tw, ty, { bold, width: tw - 90 });
+        text(money(val, invoice), L + W - 90, ty, { bold, width: 86, align: 'right' });
+        ty += size + 6;
+      });
+      if (s.sections.amountInWords) {
+        text('Amount in words:', L + pad, y + pad, { bold: true, width: W - tw - 20 });
+        text(amountInWords(invoice.grand_total, currency), L + pad, y + pad + size + 4, { width: W - tw - 20 });
+      }
+      y = ty + pad;
+      hline(y);
+    }
+
+    // ---------- Bank / Notes / Terms / Signature ----------
+    const half = W / 2;
+    ensureSpace(110);
+    const blockTop = y + pad;
+    let ly = blockTop;
+    if (s.sections.bankDetails && (invoice.bank_name || invoice.upi_id)) {
+      ly = text('Bank Details', L + pad, ly, { bold: true, color: s.accentColor });
+      const bank = [
+        invoice.bank_name && `Bank: ${invoice.bank_name}${invoice.bank_branch ? `, ${invoice.bank_branch}` : ''}`,
+        invoice.bank_account_no && `A/C No: ${invoice.bank_account_no}`,
+        invoice.bank_ifsc && `IFSC: ${invoice.bank_ifsc}`,
+        invoice.upi_id && `UPI: ${invoice.upi_id}`,
+      ].filter(Boolean).join('\n');
+      ly = text(bank, L + pad, ly + 1, { width: half - pad * 2 }) + 4;
+    }
+    if (s.sections.notesTerms) {
+      if (invoice.notes) {
+        ly = text('Notes', L + pad, ly, { bold: true, color: s.accentColor });
+        ly = text(invoice.notes, L + pad, ly + 1, { width: half - pad * 2 }) + 4;
+      }
+      const terms = invoice.terms || (invoice.doc_type === 'QUOTATION' ? invoice.quotation_terms : invoice.invoice_terms);
+      if (terms) {
+        ly = text('Terms & Conditions', L + pad, ly, { bold: true, color: s.accentColor });
+        ly = text(terms, L + pad, ly + 1, { width: half - pad * 2 });
+      }
+    }
+    let ry = blockTop;
+    if (s.sections.signature) {
+      ry = text(`For ${invoice.company_name}`, L + half, ry, { bold: true, width: half - pad, align: 'right' });
+      const sig = Number(invoice.show_signature) !== 0 ? dataUrlToBuffer(invoice.signature_image) : null;
+      if (sig) {
+        try {
+          doc.image(sig, L + W - 140, ry + 4, { fit: [130, 46] });
+        } catch {
+          /* ignore */
+        }
+      }
+      ry += 54;
+      ry = text(invoice.signatory_name || 'Authorised Signatory', L + half, ry, { width: half - pad, align: 'right' });
+      if (invoice.customer_signature && invoice.customer_signed_name) {
+        const cs = dataUrlToBuffer(invoice.customer_signature);
+        ry = text('Accepted by customer', L + half, ry + 8, { bold: true, width: half - pad, align: 'right' });
+        if (cs) {
+          try {
+            doc.image(cs, L + W - 140, ry + 2, { fit: [130, 40] });
+          } catch {
+            /* ignore */
+          }
+        }
+        ry = text(`${invoice.customer_signed_name} · ${fmtDate(invoice.customer_signed_at, dateFormat)}`, L + half, ry + 44, { width: half - pad, align: 'right' });
+      }
+    }
+    y = Math.max(ly, ry) + pad;
+
+    if (s.outerBorder && pageCount === 1) {
+      // Border around first page content area.
+      doc.rect(L, margin, W, Math.min(y, doc.page.height - margin) - margin).strokeColor(s.borderColor).lineWidth(0.8).stroke();
+    }
+    if (s.sections.footer && invoice.tagline) {
+      text(invoice.tagline, L, Math.min(y + 8, doc.page.height - margin - 12), { bold: true, width: W, align: 'center', size: size - 0.5 });
+    }
+    doc.end();
+  });
+}

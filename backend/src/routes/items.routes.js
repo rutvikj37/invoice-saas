@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(requireWritePermission('items.write'));
+router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -21,9 +23,9 @@ router.get('/', async (req, res, next) => {
       params.push(type);
     }
     if (search) {
-      sql += ` AND (name LIKE ? OR sku LIKE ? OR hsn_sac LIKE ?)`;
+      sql += ` AND (name LIKE ? OR sku LIKE ? OR hsn_sac LIKE ? OR category LIKE ?)`;
       const term = `%${search}%`;
-      params.push(term, term, term);
+      params.push(term, term, term, term);
     }
     sql += ` ORDER BY name ASC`;
     const items = await query(sql, params);
@@ -47,13 +49,22 @@ router.post('/', async (req, res, next) => {
       stockQty = 0,
       lowStockAlert = 5,
       description = '',
+      mrp = null,
+      category = null,
+      defaultQty = 1,
     } = req.body;
     if (!name) return res.status(400).json({ error: 'Item name is required.' });
+    const type = itemType === 'SERVICE' ? 'SERVICE' : 'GOODS';
 
     const ins = await query(
-      `INSERT INTO items (company_id, item_type, name, sku, hsn_sac, unit, sale_price, purchase_price, gst_rate, stock_qty, low_stock_alert, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.company.id, itemType, name, sku, hsnSac, unit, Number(salePrice), Number(purchasePrice), Number(gstRate), Number(stockQty), Number(lowStockAlert), description]
+      `INSERT INTO items (company_id, item_type, name, sku, hsn_sac, unit, sale_price, purchase_price, gst_rate, stock_qty, low_stock_alert, description, mrp, category, default_qty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.company.id, type, name, sku, hsnSac, unit || (type === 'SERVICE' ? 'Hrs' : 'Nos'),
+        Number(salePrice), Number(purchasePrice), Number(gstRate),
+        type === 'SERVICE' ? 0 : Number(stockQty), type === 'SERVICE' ? 0 : Number(lowStockAlert), description,
+        mrp === '' || mrp === null || mrp === undefined ? null : Number(mrp), category || null, Number(defaultQty || 1),
+      ]
     );
     const rows = await query(`SELECT * FROM items WHERE id = ?`, [ins.insertId]);
     res.status(201).json({ item: rows[0] });
@@ -77,7 +88,10 @@ router.put('/:id', async (req, res, next) => {
         gst_rate = COALESCE(?, gst_rate),
         stock_qty = COALESCE(?, stock_qty),
         low_stock_alert = COALESCE(?, low_stock_alert),
-        description = COALESCE(?, description)
+        description = COALESCE(?, description),
+        mrp = CASE WHEN ? THEN ? ELSE mrp END,
+        category = COALESCE(?, category),
+        default_qty = COALESCE(?, default_qty)
        WHERE id = ? AND company_id = ?`,
       [
         b.itemType ?? null,
@@ -91,6 +105,10 @@ router.put('/:id', async (req, res, next) => {
         b.stockQty !== undefined ? Number(b.stockQty) : null,
         b.lowStockAlert !== undefined ? Number(b.lowStockAlert) : null,
         b.description ?? null,
+        b.mrp !== undefined ? 1 : 0,
+        b.mrp === '' || b.mrp === null || b.mrp === undefined ? null : Number(b.mrp),
+        b.category ?? null,
+        b.defaultQty !== undefined ? Number(b.defaultQty || 1) : null,
         req.params.id,
         req.company.id,
       ]

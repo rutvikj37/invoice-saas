@@ -1,9 +1,14 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL, NON_GST_RETURN_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
+
+import { REPORT_CATALOG, reportsToCsv, runBusinessReport } from '../services/businessReports.js';
+import { sendReportEmail } from '../services/mailService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use((req, res, next) => (req.path === '/dashboard' ? next() : requirePermission('reports.view')(req, res, next)));
 
 function escapeXml(val) {
   return String(val ?? '')
@@ -31,11 +36,11 @@ router.get('/dashboard', async (req, res, next) => {
 
     const [salesKpi] = await query(
       `SELECT
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
-         COUNT(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
+         COUNT(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
          COUNT(CASE WHEN status = 'DRAFT' THEN 1 END) AS draft_count
        FROM sales_invoices WHERE company_id = ?`,
       [cid]
@@ -110,13 +115,15 @@ router.get('/gstr1', async (req, res, next) => {
     const rows = await query(
       `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        ORDER BY si.invoice_date DESC`,
       [cid]
     );
 
-    const b2b = rows.filter((r) => r.doc_type === 'TAX_INVOICE' && r.party_gstin);
-    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (r.doc_type === 'TAX_INVOICE' && !r.party_gstin));
+    const isRegular = (r) => r.doc_type === 'TAX_INVOICE' || r.doc_type === 'SALES_RECEIPT';
+    const b2b = rows.filter((r) => isRegular(r) && r.party_gstin);
+    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (isRegular(r) && !r.party_gstin));
+    const exemptList = rows.filter((r) => r.doc_type === 'BILL_OF_SUPPLY');
     const cdnr = rows.filter((r) => r.doc_type === 'CREDIT_NOTE' || r.doc_type === 'DEBIT_NOTE');
     const exportsList = rows.filter((r) => r.doc_type === 'EXPORT');
 
@@ -149,6 +156,7 @@ router.get('/gstr1', async (req, res, next) => {
       { table: '6A — Export Invoices', ...expSum },
       { table: '7 — B2C Others (Consolidated)', ...b2cSum },
       { table: '9B — Credit / Debit Notes', ...netCdnr },
+      { table: '8 — Nil Rated / Exempt (Bills of Supply)', ...sumCols(exemptList, 1) },
     ];
 
     const summary = {
@@ -171,7 +179,7 @@ router.get('/gstr1', async (req, res, next) => {
               SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.line_total ELSE sii.line_total END) AS total_value
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        GROUP BY COALESCE(NULLIF(TRIM(sii.hsn_sac), ''), 'UNSPECIFIED'), sii.unit, sii.gst_rate
        ORDER BY taxable_value DESC`,
       [cid]
@@ -236,7 +244,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     const invoices = await query(
       `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        ORDER BY si.invoice_date ASC`,
       [cid]
     );
@@ -244,7 +252,7 @@ router.get('/gstr1/json', async (req, res, next) => {
       `SELECT sii.*, si.invoice_number
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')`,
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})`,
       [cid]
     );
     const itemsByInv = new Map();
@@ -256,6 +264,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     const b2bMap = new Map();
     const b2csMap = new Map();
     const expList = [];
+    const nilMap = new Map();
     const cdnrMap = new Map();
     const hsnMap = new Map();
 
@@ -296,7 +305,13 @@ router.get('/gstr1/json', async (req, res, next) => {
         hsnMap.set(key, prev);
       }
 
-      if (inv.doc_type === 'EXPORT') {
+      if (inv.doc_type === 'BILL_OF_SUPPLY') {
+        const intra = inv.supply_type !== 'INTER_STATE';
+        const sply = `${intra ? 'INTRA' : 'INTR'}${inv.party_gstin ? 'B2B' : 'B2C'}`;
+        const prev = nilMap.get(sply) || { sply_ty: sply, expt_amt: 0, nil_amt: 0, ngsup_amt: 0 };
+        prev.expt_amt += Number(inv.grand_total || 0);
+        nilMap.set(sply, prev);
+      } else if (inv.doc_type === 'EXPORT') {
         expList.push({
           exp_typ: 'WOPAY',
           inv: [{ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload }],
@@ -359,6 +374,7 @@ router.get('/gstr1/json', async (req, res, next) => {
       b2cs: Array.from(b2csMap.values()),
       exp: expList,
       cdnr: Array.from(cdnrMap.entries()).map(([ctin, nt]) => ({ ctin, nt })),
+      ...(nilMap.size ? { nil: { inv: Array.from(nilMap.values()).map((n) => ({ ...n, expt_amt: Math.round(n.expt_amt * 100) / 100 })) } } : {}),
       hsn: {
         data: Array.from(hsnMap.values()).map((h, i) => ({ num: i + 1, ...h })),
       },
@@ -372,13 +388,54 @@ router.get('/gstr1/json', async (req, res, next) => {
   }
 });
 
+// ---------------- Business reports (Moon-style catalog) ----------------
+router.get('/business/catalog', (_req, res) => {
+  res.json({ catalog: REPORT_CATALOG });
+});
+
+router.get('/business/:key', async (req, res, next) => {
+  try {
+    const report = await runBusinessReport(req.params.key, req.company.id, req.query.from, req.query.to);
+    if (!report) return res.status(404).json({ error: 'Unknown report.' });
+    if (req.query.format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${req.params.key}-${report.from}-to-${report.to}.csv"`);
+      return res.send(reportsToCsv(report));
+    }
+    res.json({ report });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/business/:key/email', async (req, res, next) => {
+  try {
+    const to = String(req.body.to || req.company.email || req.user.email || '').trim();
+    if (!to.includes('@')) return res.status(400).json({ error: 'Enter a valid email address.' });
+    const report = await runBusinessReport(req.params.key, req.company.id, req.body.from, req.body.to_date || req.body.toDate);
+    if (!report) return res.status(404).json({ error: 'Unknown report.' });
+    const sent = await sendReportEmail({
+      to,
+      company: req.company,
+      title: report.title,
+      periodLabel: `${report.from} to ${report.to}`,
+      columns: report.columns,
+      rows: report.rows,
+      totals: report.totals,
+    });
+    res.json({ success: true, sentTo: to, messageId: sent.messageId });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/export/tally-xml', async (req, res, next) => {
   try {
     const cid = req.company.id;
     const sales = await query(
       `SELECT si.*, p.name AS party_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        ORDER BY si.invoice_date ASC`,
       [cid]
     );

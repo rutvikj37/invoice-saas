@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany } from '../middleware/auth.js';
 
@@ -88,7 +89,7 @@ router.post('/assistant', async (req, res, next) => {
         `SELECT sii.item_name, sii.hsn_sac, SUM(sii.qty) AS total_qty, SUM(sii.line_total) AS total_rev
          FROM sales_invoice_items sii
          JOIN sales_invoices si ON si.id = sii.invoice_id
-         WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')
+         WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})
          GROUP BY sii.item_name, sii.hsn_sac
          ORDER BY total_rev DESC LIMIT 6`,
         [cid]
@@ -109,7 +110,7 @@ router.post('/assistant', async (req, res, next) => {
     // Default: Sales & GST overview
     const [sales] = await query(
       `SELECT COUNT(*) AS cnt, COALESCE(SUM(taxable_total), 0) AS taxable, COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) AS gst, COALESCE(SUM(grand_total), 0) AS total
-       FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')`,
+       FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})`,
       [cid]
     );
     const [purch] = await query(

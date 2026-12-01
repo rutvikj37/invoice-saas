@@ -1,0 +1,60 @@
+/**
+ * Inserts an approved/draft purchase bill with its lines inside an open transaction,
+ * increments stock for approved bills and advances the purchase numbering series.
+ */
+export async function insertPurchaseBill(conn, company, {
+  vendorId,
+  vendorInvoiceNo,
+  billDate,
+  dueDate,
+  posCode,
+  posName,
+  calc,
+  status = 'APPROVED',
+  entrySource = 'MANUAL',
+  aiScanId = null,
+  notes = '',
+  userId,
+}) {
+  const [compRows] = await conn.execute(`SELECT purchase_prefix, next_purchase_seq, financial_year FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
+  const fresh = compRows[0] || company;
+  const billNumber = `${fresh.purchase_prefix || 'PUR-'}${fresh.next_purchase_seq || 1}`;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [ins] = await conn.execute(
+    `INSERT INTO purchase_bills (
+      company_id, vendor_id, bill_number, vendor_invoice_no, financial_year, bill_date, due_date,
+      place_of_supply_code, place_of_supply_name, supply_type,
+      taxable_total, cgst_total, sgst_total, igst_total, round_off, grand_total,
+      paid_amount, balance_due, status, payment_status, entry_source, ai_scan_id, notes, created_by
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
+    [
+      company.id, vendorId, billNumber, vendorInvoiceNo, fresh.financial_year,
+      billDate || today, dueDate || billDate || today,
+      posCode, posName, calc.supplyType,
+      calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal, calc.roundOff, calc.grandTotal,
+      calc.grandTotal, status, entrySource, aiScanId, notes, userId,
+    ]
+  );
+  for (const l of calc.items) {
+    await conn.execute(
+      `INSERT INTO purchase_bill_items (bill_id, item_id, item_name, hsn_sac, qty, unit, rate, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
+    );
+    if (status === 'APPROVED' && l.itemId) {
+      await conn.execute(
+        `UPDATE items SET stock_qty = stock_qty + ? WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
+        [l.qty, l.itemId, company.id]
+      );
+    }
+  }
+  await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [company.id]);
+  if (aiScanId) {
+    await conn.execute(
+      `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ? WHERE id = ? AND company_id = ?`,
+      [ins.insertId, aiScanId, company.id]
+    );
+  }
+  return { billId: ins.insertId, billNumber };
+}

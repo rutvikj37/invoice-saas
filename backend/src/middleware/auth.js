@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
+import { effectiveRole, hasPermission, permissionsFor } from '../services/permissions.js';
 
 export function signToken(user) {
   return jwt.sign(
@@ -8,6 +9,45 @@ export function signToken(user) {
     env.jwtSecret,
     { expiresIn: '7d' }
   );
+}
+
+/** All companies a user can open: ones they own plus ACTIVE memberships. */
+export async function loadAccessibleCompanies(userId) {
+  return query(
+    `SELECT c.*, cu.role AS company_role
+     FROM companies c
+     LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.user_id = ? AND cu.status = 'ACTIVE'
+     WHERE c.owner_user_id = ? OR cu.user_id IS NOT NULL
+     ORDER BY c.id ASC`,
+    [userId, userId]
+  );
+}
+
+/** Picks the requested company if accessible, otherwise the first one. */
+export async function resolveCompany(user, requestedCompanyId) {
+  const companies = await loadAccessibleCompanies(user.id);
+  const wanted = Number(requestedCompanyId || 0);
+  const company = (wanted && companies.find((c) => Number(c.id) === wanted)) || companies[0] || null;
+  if (company) {
+    company.effective_role = effectiveRole(user, company);
+    company.permissions = permissionsFor(company.effective_role);
+  }
+  return { company, companies };
+}
+
+/**
+ * The subscription that governs a workspace belongs to the company owner,
+ * so invited team members inherit the owner's plan.
+ */
+export async function loadGoverningSubscription(user, company) {
+  const ownerId = company?.owner_user_id || user.id;
+  const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [ownerId]);
+  let sub = subs[0] || null;
+  if (sub && sub.status === 'ACTIVE' && sub.expires_at && new Date(sub.expires_at) < new Date()) {
+    await query(`UPDATE subscriptions SET status = 'EXPIRED' WHERE id = ?`, [sub.id]).catch(() => {});
+    sub = { ...sub, status: 'EXPIRED' };
+  }
+  return sub;
 }
 
 export async function requireAuth(req, res, next) {
@@ -28,28 +68,11 @@ export async function requireAuth(req, res, next) {
     }
     req.user = users[0];
 
-    // Load active subscription
-    const subs = await query(
-      `SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`,
-      [req.user.id]
-    );
-    let sub = subs[0] || null;
-    if (sub && sub.status === 'ACTIVE' && sub.expires_at && new Date(sub.expires_at) < new Date()) {
-      await query(`UPDATE subscriptions SET status = 'EXPIRED' WHERE id = ?`, [sub.id]).catch(() => {});
-      sub = { ...sub, status: 'EXPIRED' };
-    }
-    req.subscription = sub;
-
-    // Load active company (either owned or member)
-    const companies = await query(
-      `SELECT c.*, cu.role AS company_role
-       FROM companies c
-       LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.user_id = ?
-       WHERE c.owner_user_id = ? OR cu.user_id = ?
-       ORDER BY c.id ASC LIMIT 1`,
-      [req.user.id, req.user.id, req.user.id]
-    );
-    req.company = companies[0] || null;
+    const { company, companies } = await resolveCompany(req.user, req.headers['x-company-id']);
+    req.company = company;
+    req.companies = companies;
+    req.companyRole = company?.effective_role || null;
+    req.subscription = await loadGoverningSubscription(req.user, company);
 
     next();
   } catch (err) {
@@ -75,6 +98,28 @@ export function requireActiveSubscription(req, res, next) {
     });
   }
   next();
+}
+
+/** Blocks the request unless the caller's role in the active company grants `perm`. */
+export function requirePermission(perm) {
+  return (req, res, next) => {
+    if (req.user?.role === 'SUPER_ADMIN') return next();
+    if (hasPermission(req.companyRole, perm)) return next();
+    return res.status(403).json({
+      error: `Your role (${req.companyRole || 'none'}) does not allow this action (${perm}). Ask the workspace owner for access.`,
+      code: 'FORBIDDEN',
+      permission: perm,
+    });
+  };
+}
+
+/** Applies a permission only to write methods (POST/PUT/PATCH/DELETE). */
+export function requireWritePermission(perm) {
+  const check = requirePermission(perm);
+  return (req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return check(req, res, next);
+    next();
+  };
 }
 
 export function requireSuperAdmin(req, res, next) {

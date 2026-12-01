@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireAuth, signToken } from '../middleware/auth.js';
+import { requireAuth, signToken, requirePermission } from '../middleware/auth.js';
 import { getMailStatus, sendActivationEmail } from '../services/mailService.js';
 
 const router = Router();
@@ -423,7 +423,7 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/subscription/renew/create-order', requireAuth, async (req, res, next) => {
+router.post('/subscription/renew/create-order', requireAuth, requirePermission('billing.manage'), async (req, res, next) => {
   try {
     if (!env.razorpayKeyId || !env.razorpayKeySecret) {
       return res.status(503).json({
@@ -450,7 +450,7 @@ router.post('/subscription/renew/create-order', requireAuth, async (req, res, ne
   }
 });
 
-router.post('/subscription/renew/verify', requireAuth, async (req, res, next) => {
+router.post('/subscription/renew/verify', requireAuth, requirePermission('billing.manage'), async (req, res, next) => {
   try {
     if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
