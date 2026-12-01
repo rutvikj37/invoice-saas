@@ -28,6 +28,7 @@ import { AdminConsolePage } from './pages/AdminConsolePage.jsx';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage.jsx';
 import { PublicPreviewPage } from './pages/PublicPreviewPage.jsx';
 import { LegalPage } from './pages/LegalPage.jsx';
+import { PurchaseOrdersPage, PurchaseOrderEditorPage, PurchaseOrderDetailPage } from './pages/PurchaseOrdersPage.jsx';
 
 function ProtectedApp({ children }) {
   const { user, company, loading } = useAuth();
@@ -99,6 +100,9 @@ export default function App() {
           <Route path="/sales/invoices" element={<ProtectedApp><SalesListPage mode="SALES" /></ProtectedApp>} />
           <Route path="/sales/quotations" element={<ProtectedApp><SalesListPage mode="QUOTATION" /></ProtectedApp>} />
           <Route path="/sales/credit-notes" element={<ProtectedApp><SalesListPage mode="NOTES" /></ProtectedApp>} />
+          <Route path="/sales/receipts" element={<ProtectedApp><SalesListPage mode="RECEIPT" /></ProtectedApp>} />
+          <Route path="/sales/proforma" element={<ProtectedApp><SalesListPage mode="PROFORMA" /></ProtectedApp>} />
+          <Route path="/sales/challans" element={<ProtectedApp><SalesListPage mode="CHALLAN" /></ProtectedApp>} />
           <Route path="/sales/recurring" element={<ProtectedApp><RecurringInvoicesPage /></ProtectedApp>} />
           <Route path="/sales/new" element={<ProtectedApp><CreateInvoicePage /></ProtectedApp>} />
           <Route path="/sales/:id/edit" element={<ProtectedApp><CreateInvoicePage /></ProtectedApp>} />
@@ -107,9 +111,14 @@ export default function App() {
           <Route path="/purchases/bills" element={<ProtectedApp><PurchaseBillsPage /></ProtectedApp>} />
           <Route path="/purchases/manual" element={<ProtectedApp><ManualPurchasePage /></ProtectedApp>} />
           <Route path="/purchases/scanner" element={<ProtectedApp><PurchaseScannerPage /></ProtectedApp>} />
+          <Route path="/purchases/orders" element={<ProtectedApp><PurchaseOrdersPage /></ProtectedApp>} />
+          <Route path="/purchases/orders/new" element={<ProtectedApp><PurchaseOrderEditorPage /></ProtectedApp>} />
+          <Route path="/purchases/orders/:id/edit" element={<ProtectedApp><PurchaseOrderEditorPage /></ProtectedApp>} />
+          <Route path="/purchases/orders/:id" element={<ProtectedApp><PurchaseOrderDetailPage /></ProtectedApp>} />
 
           <Route path="/parties" element={<ProtectedApp><PartiesPage /></ProtectedApp>} />
-          <Route path="/items" element={<ProtectedApp><ItemsPage /></ProtectedApp>} />
+          <Route path="/items" element={<ProtectedApp><ItemsPage mode="GOODS" /></ProtectedApp>} />
+          <Route path="/services" element={<ProtectedApp><ItemsPage mode="SERVICE" /></ProtectedApp>} />
           <Route path="/payments" element={<ProtectedApp><PaymentsPage /></ProtectedApp>} />
           <Route path="/expenses" element={<ProtectedApp><ExpensesPage /></ProtectedApp>} />
           <Route path="/reports" element={<ProtectedApp><ReportsPage /></ProtectedApp>} />

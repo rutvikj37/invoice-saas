@@ -1,23 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, Download, FilePlus2, MessageCircle, Search } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
+import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search } from 'lucide-react';
+import { apiRequest, downloadText, openBlob } from '../api/client.js';
+import { DOC_TYPES } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 
+const MODES = {
+  SALES: { title: 'Sales Invoices', description: 'Tax invoices, retail, export and bills of supply — payments, drafts and CA exports.', createLabel: 'Create Invoice' },
+  RECEIPT: { docType: 'SALES_RECEIPT', title: 'Sales Receipts', description: 'Cash / counter sales paid at the time of sale. Each receipt is recorded as fully paid.', createLabel: 'New Sales Receipt' },
+  QUOTATION: { docType: 'QUOTATION', title: 'Quotations & Estimates', description: 'Send estimates, collect customer e-signatures and convert them to invoices in one click.', createLabel: 'New Estimate', convertible: true },
+  PROFORMA: { docType: 'PROFORMA', title: 'Proforma Invoices', description: 'Advance / pre-shipment invoices. Not counted in GST returns until converted to a tax invoice.', createLabel: 'New Proforma', convertible: true },
+  CHALLAN: { docType: 'DELIVERY_CHALLAN', title: 'Delivery Challans', description: 'Goods movement documents. Convert a challan to a tax invoice once billed.', createLabel: 'New Delivery Challan', convertible: true },
+  NOTES: { title: 'Credit & Debit Notes', description: 'Adjust already-issued invoices for returns, rate changes and short supply.', createLabel: 'New Note' },
+};
+
 export function SalesListPage({ mode = 'SALES' }) {
   const navigate = useNavigate();
-  const { company } = useAuth();
+  const { company, can } = useAuth();
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [noteTypeFilter, setNoteTypeFilter] = useState('CREDIT_NOTE');
+  const [salesTypeFilter, setSalesTypeFilter] = useState('SALES');
 
-  const docTypeQuery = mode === 'SALES' ? 'SALES' : mode === 'QUOTATION' ? 'QUOTATION' : noteTypeFilter;
+  const cfg = MODES[mode] || MODES.SALES;
+  const docTypeQuery = mode === 'SALES' ? salesTypeFilter : mode === 'NOTES' ? noteTypeFilter : cfg.docType;
+  const createDocType = mode === 'NOTES' ? noteTypeFilter : mode === 'SALES' ? (salesTypeFilter === 'SALES' ? 'TAX_INVOICE' : salesTypeFilter) : cfg.docType;
+  const isRevenue = mode === 'SALES' || mode === 'RECEIPT';
 
   const load = () => {
     setLoading(true);
@@ -48,47 +62,34 @@ export function SalesListPage({ mode = 'SALES' }) {
 
   const handleExportCsv = async () => {
     const csv = await apiRequest('/reports/export/csv?type=sales');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'techx-sales-register.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(csv, 'techx-sales-register.csv');
   };
 
-  const title =
-    mode === 'SALES'
-      ? 'Sales Invoices'
-      : mode === 'QUOTATION'
-      ? 'Quotations & Estimates'
-      : 'Credit & Debit Notes';
+  const title = cfg.title;
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-headline text-headline-lg">{title}</h1>
-          <p className="text-body-md text-light-on-surface-variant">
-            Manage finalized GST documents, drafts, payments, and CA exports.
-          </p>
+          <p className="text-body-md text-light-on-surface-variant">{cfg.description}</p>
         </div>
         <div className="flex items-center gap-2.5">
-          <button
+          {mode === 'SALES' && can('reports.view') && <button
             type="button"
             onClick={handleExportCsv}
             className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
           >
             <Download className="w-4 h-4" />
             <span>Export CSV</span>
-          </button>
-          <Link
-            to={`/sales/new?docType=${mode === 'QUOTATION' ? 'QUOTATION' : mode === 'NOTES' ? noteTypeFilter : 'TAX_INVOICE'}`}
+          </button>}
+          {can('sales.write') && <Link
+            to={`/sales/new?docType=${createDocType}`}
             className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md"
           >
             <FilePlus2 className="w-4 h-4" />
-            <span>{mode === 'QUOTATION' ? 'New Quotation' : mode === 'NOTES' ? 'New Note' : 'Create Invoice'}</span>
-          </Link>
+            <span>{cfg.createLabel}</span>
+          </Link>}
         </div>
       </div>
 
@@ -111,6 +112,21 @@ export function SalesListPage({ mode = 'SALES' }) {
               Debit Notes
             </button>
           </div>
+        )}
+
+        {mode === 'SALES' && (
+          <select
+            value={salesTypeFilter}
+            onChange={(e) => setSalesTypeFilter(e.target.value)}
+            aria-label="Document type"
+            className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+          >
+            <option value="SALES">All invoices</option>
+            <option value="TAX_INVOICE">B2B Tax Invoices</option>
+            <option value="B2C_RETAIL">B2C Retail</option>
+            <option value="EXPORT">Export</option>
+            <option value="BILL_OF_SUPPLY">Bills of Supply</option>
+          </select>
         )}
 
         <div className="relative flex-1 min-w-[220px]">
@@ -137,7 +153,7 @@ export function SalesListPage({ mode = 'SALES' }) {
           <option value="CANCELLED">Cancelled</option>
         </select>
 
-        {mode === 'SALES' && (
+        {isRevenue && (
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
@@ -187,6 +203,9 @@ export function SalesListPage({ mode = 'SALES' }) {
                       <Link to={`/sales/${inv.id}`} className="text-light-primary hover:underline">
                         {inv.invoice_number}
                       </Link>
+                      {mode === 'SALES' && inv.doc_type !== 'TAX_INVOICE' && (
+                        <div className="font-sans text-label-sm text-light-outline">{DOC_TYPES[inv.doc_type]?.short}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-body-sm text-light-on-surface-variant tabular-nums">
                       {formatDate(inv.invoice_date)}
@@ -200,15 +219,25 @@ export function SalesListPage({ mode = 'SALES' }) {
                       {formatINR(inv.balance_due)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && mode === 'SALES' ? inv.payment_status : inv.status)}>
-                        {inv.status === 'FINALIZED' && mode === 'SALES' ? inv.payment_status : inv.status}
+                      <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status)}>
+                        {inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status}
                       </Badge>
+                      {inv.customer_signed_at && <div className="text-label-sm text-success mt-0.5">✓ Signed</div>}
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">
                         <Link to={`/sales/${inv.id}`} className="px-2.5 py-1 rounded border border-light-outline-variant text-label-sm hover:bg-light-surface-container">
                           Open
                         </Link>
+                        <button
+                          type="button"
+                          title="Download PDF"
+                          aria-label={`Download PDF of ${inv.invoice_number}`}
+                          onClick={() => openBlob(`/sales/${inv.id}/pdf?download=1`, `${inv.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`).catch((e) => alert(e.message))}
+                          className="p-1 rounded border border-light-outline-variant hover:bg-light-surface-container"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                        </button>
                         {company?.whatsapp_enabled !== 0 && inv.public_token && (
                           <a
                             href={buildWhatsAppUrl({
@@ -232,12 +261,12 @@ export function SalesListPage({ mode = 'SALES' }) {
                             <MessageCircle className="w-3 h-3" /> WA
                           </a>
                         )}
-                        {inv.status === 'DRAFT' && (
+                        {inv.status === 'DRAFT' && can('sales.write') && (
                           <Link to={`/sales/${inv.id}/edit`} className="px-2.5 py-1 rounded border border-light-primary/40 text-light-primary text-label-sm hover:bg-light-primary-container">
                             Edit
                           </Link>
                         )}
-                        {mode === 'QUOTATION' && inv.status !== 'CONVERTED' && (
+                        {cfg.convertible && !['CONVERTED', 'CANCELLED'].includes(inv.status) && can('sales.write') && (
                           <button
                             type="button"
                             onClick={() => handleConvertQuotation(inv.id)}

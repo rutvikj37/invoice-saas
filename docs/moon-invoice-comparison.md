@@ -166,3 +166,39 @@ Note: Moon Invoice's P&L showed `$` on an INR company.
 7. **Enforce team roles**; allow multiple companies.
 8. Invoice editor extras: shipping address, PO #, shipping cost, attachments, signature, field toggles.
 9. Later: projects/time tracking, multi-currency, banking, Zapier/API, mobile app.
+
+---
+
+## Status after `feature/moon-parity` (2 Dec 2026)
+
+Built on this branch (backend + UI + migrations, covered by `backend/tests` and an end-to-end API smoke run):
+
+| Item from the gap list | Status |
+|---|---|
+| Bill of Supply, Proforma, Sales Receipt, Delivery Challan | ✅ own series, convert to invoice, receipts auto-paid |
+| Recurring invoices | ✅ hourly scheduler, 5 frequencies, end date, auto-email with PDF, catch-up, no month-end drift |
+| E-signature | ✅ customer accept & sign on shared link; company signature (draw/upload) |
+| Sub title, PO #/date, shipping method, salesperson, recipient | ✅ |
+| Products vs services lines | ✅ Add Product / Add Service, filtered suggestions |
+| Invoice discount before/after tax, per-line discount, MRP column | ✅ |
+| Deposit, shipping cost, shipping tax | ✅ |
+| Notes, terms, internal notes | ✅ internal notes never shown to customers |
+| Attachments | ✅ invoices, POs, bills, expenses (10 MB, PDF/images/Office) |
+| Drag-to-reorder lines | ✅ drag handle + keyboard ↑/↓ |
+| Field visibility & column toggles | ✅ 16 fields, 7 columns, 4 suggestion options |
+| Item suggestions with stock / buy price / item code | ✅ |
+| Purchase orders | ✅ PDF, email vendor, convert to bill (stock in) |
+| Expenses: edit + recurring | ✅ |
+| Services module (SAC, unit type, default qty/tax) | ✅ |
+| Stock report | ✅ |
+| Reports | ✅ 22 reports with CSV / print / email (Timelog & Project reports need a projects module — not built) |
+| Billing & shipping address | ✅ |
+| Payment terms for sales & purchases | ✅ |
+| Currency, language, timezone, lakhs format | ✅ document labels EN/HI/GU/MR; app UI stays English |
+| PDF & print designer | ✅ 3 templates, colours, font, size, paper, lines, margins, sections |
+| Signature | ✅ |
+| Email templates + PDF attachment | ✅ server-side PDF via pdfkit |
+| Multiple companies per account | ✅ header switcher |
+| Team roles enforced | ✅ Owner / Admin / Accountant / Staff on every API route |
+
+Known limits: emailed PDFs use built-in PDF fonts, so they print amounts with the currency code instead of the ₹ symbol and always use English labels (the on-screen / printed sheet supports Indian languages).

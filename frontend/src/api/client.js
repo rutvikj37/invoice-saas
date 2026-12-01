@@ -1,4 +1,5 @@
 const API_BASE = '/api';
+const COMPANY_KEY = 'techx_company_id';
 
 export function getToken() {
   return localStorage.getItem('techx_token');
@@ -9,11 +10,27 @@ export function setToken(token) {
   else localStorage.removeItem('techx_token');
 }
 
-export async function apiRequest(path, { method = 'GET', body, isFormData = false, rawText = false } = {}) {
-  const headers = {};
+/** The active company for multi-company accounts (sent as X-Company-Id). */
+export function getActiveCompanyId() {
+  return localStorage.getItem(COMPANY_KEY);
+}
+
+export function setActiveCompanyId(id) {
+  if (id) localStorage.setItem(COMPANY_KEY, String(id));
+  else localStorage.removeItem(COMPANY_KEY);
+}
+
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (!isFormData) headers['Content-Type'] = 'application/json';
+  const companyId = getActiveCompanyId();
+  if (companyId) headers['X-Company-Id'] = companyId;
+  return headers;
+}
+
+export async function apiRequest(path, { method = 'GET', body, isFormData = false, rawText = false } = {}) {
+  const headers = authHeaders(isFormData ? {} : { 'Content-Type': 'application/json' });
 
   const res = await fetch(`${API_BASE}${path}`, {
     method,
@@ -35,4 +52,41 @@ export async function apiRequest(path, { method = 'GET', body, isFormData = fals
     throw err;
   }
   return data;
+}
+
+/** Fetches an authenticated binary (PDF, attachment) as a Blob. */
+export async function apiBlob(path) {
+  const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders() });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Download failed (${res.status})`);
+  }
+  return res.blob();
+}
+
+/** Opens an authenticated file in a new tab, or saves it when `fileName` is given. */
+export async function openBlob(path, fileName = null) {
+  const blob = await apiBlob(path);
+  const url = URL.createObjectURL(blob);
+  if (fileName) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } else {
+    window.open(url, '_blank', 'noopener');
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+export function downloadText(text, fileName, type = 'text/csv;charset=utf-8;') {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, FileCode2, FileJson, Info } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { formatDate, formatINR } from '../utils/format.js';
+import { BusinessReports } from '../components/reports/BusinessReports.jsx';
 
 function triggerDownload(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -13,7 +14,7 @@ function triggerDownload(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
-export function ReportsPage() {
+function GstReports() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('GSTR1'); // GSTR1 | GSTR3B | HSN | SALES | PURCHASES
 
@@ -49,7 +50,7 @@ export function ReportsPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="font-headline text-headline-lg">GST & Business Reports</h1>
+          <h2 className="font-headline text-headline-md">GST Returns</h2>
           <p className="text-body-md text-light-on-surface-variant">
             GSTR-1, GSTR-3B ITC offset, HSN Table 12 summary, GST portal JSON, and Tally XML exports.
           </p>
@@ -279,6 +280,27 @@ export function ReportsPage() {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+
+export function ReportsPage() {
+  const [view, setView] = useState('BUSINESS');
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+        <div>
+          <h1 className="font-headline text-headline-lg">Reports</h1>
+          <p className="text-body-md text-light-on-surface-variant">22 business reports plus GST returns (GSTR-1, GSTR-3B, HSN) and Tally / portal exports.</p>
+        </div>
+        <div className="inline-flex rounded-md bg-light-surface-container p-1 text-label-md" role="tablist">
+          {[['BUSINESS', 'Business reports'], ['GST', 'GST returns & exports']].map(([v, l]) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-sm ${view === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {view === 'BUSINESS' ? <BusinessReports /> : <GstReports />}
     </div>
   );
 }

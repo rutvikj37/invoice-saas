@@ -35,7 +35,9 @@ import { apiRequest } from '../../api/client.js';
 import { formatINR } from '../../utils/format.js';
 
 export function AppShell({ children }) {
-  const { user, company, subscription, logout } = useAuth();
+  const { user, company, companies, subscription, logout, can, switchCompany, role } = useAuth();
+  const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
+  const [itemsOpen, setItemsOpen] = useState(true);
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -143,10 +145,13 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && salesOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
-              <NavLink to="/sales/invoices" className={subLinkClass}>Sales Invoices</NavLink>
-              <NavLink to="/sales/quotations" className={subLinkClass}>Quotations</NavLink>
+              <NavLink to="/sales/invoices" className={subLinkClass}>Invoices</NavLink>
+              <NavLink to="/sales/receipts" className={subLinkClass}>Sales Receipts</NavLink>
+              <NavLink to="/sales/quotations" className={subLinkClass}>Estimates</NavLink>
+              <NavLink to="/sales/proforma" className={subLinkClass}>Proforma Invoices</NavLink>
+              <NavLink to="/sales/challans" className={subLinkClass}>Delivery Challans</NavLink>
               <NavLink to="/sales/credit-notes" className={subLinkClass}>Credit & Debit Notes</NavLink>
-              <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Schedules</NavLink>
+              <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Invoices</NavLink>
             </div>
           )}
         </div>
@@ -166,9 +171,10 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && purchasesOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/purchases/orders" className={subLinkClass}>Purchase Orders</NavLink>
               <NavLink to="/purchases/bills" className={subLinkClass}>Purchase Bills</NavLink>
-              <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>
-              <NavLink to="/purchases/scanner" className={subLinkClass}>AI Bill Scanner</NavLink>
+              {can('purchases.write') && <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>}
+              {can('purchases.write') && <NavLink to="/purchases/scanner" className={subLinkClass}>AI Bill Scanner</NavLink>}
             </div>
           )}
         </div>
@@ -178,10 +184,25 @@ export function AppShell({ children }) {
           {!collapsed && <span>Parties</span>}
         </NavLink>
 
-        <NavLink to="/items" className={navLinkClass}>
-          <Package className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>Items & Inventory</span>}
-        </NavLink>
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => setItemsOpen((o) => !o)}
+            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+          >
+            <span className="flex items-center gap-3">
+              <Package className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Items</span>}
+            </span>
+            {!collapsed && (itemsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+          </button>
+          {!collapsed && itemsOpen && (
+            <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/items" className={subLinkClass}>Products & Stock</NavLink>
+              <NavLink to="/services" className={subLinkClass}>Services</NavLink>
+            </div>
+          )}
+        </div>
 
         <NavLink to="/payments" className={navLinkClass}>
           <IndianRupee className="w-4 h-4 shrink-0" />
@@ -193,10 +214,12 @@ export function AppShell({ children }) {
           {!collapsed && <span>Expenses</span>}
         </NavLink>
 
-        <NavLink to="/reports" className={navLinkClass}>
-          <BarChart3 className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>GST & Reports</span>}
-        </NavLink>
+        {can('reports.view') && (
+          <NavLink to="/reports" className={navLinkClass}>
+            <BarChart3 className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>GST & Reports</span>}
+          </NavLink>
+        )}
 
         <NavLink to="/ai-tools" className={navLinkClass}>
           <Sparkles className="w-4 h-4 shrink-0" />
@@ -210,10 +233,12 @@ export function AppShell({ children }) {
           )}
         </NavLink>
 
-        <NavLink to="/billing" className={navLinkClass}>
-          <CreditCard className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>Subscription</span>}
-        </NavLink>
+        {can('billing.manage') && (
+          <NavLink to="/billing" className={navLinkClass}>
+            <CreditCard className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>Subscription</span>}
+          </NavLink>
+        )}
 
         <NavLink to="/settings" className={navLinkClass}>
           <Settings className="w-4 h-4 shrink-0" />
@@ -290,15 +315,59 @@ export function AppShell({ children }) {
               <Menu className="w-4 h-4" />
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-md bg-light-surface border border-light-outline-variant">
-              <span className="w-2 h-2 rounded-full bg-success" />
-              <span className="font-label text-label-md text-light-on-surface truncate max-w-[200px]">
-                {company?.legal_name || 'Setup Workspace'}
-              </span>
-              {company?.gstin && (
-                <span className="hidden md:inline font-mono text-mono-sm text-light-outline">
-                  · {company.gstin}
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setCompanyMenuOpen((o) => !o)}
+                aria-haspopup="menu"
+                aria-expanded={companyMenuOpen}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-light-surface border border-light-outline-variant hover:bg-light-surface-container"
+              >
+                <span className="w-2 h-2 rounded-full bg-success" />
+                <span className="font-label text-label-md text-light-on-surface truncate max-w-[200px]">
+                  {company?.legal_name || 'Setup Workspace'}
                 </span>
+                {company?.gstin && (
+                  <span className="hidden md:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
+                )}
+                {role && role !== 'OWNER' && (
+                  <span className="hidden md:inline px-1.5 py-0.5 rounded bg-light-surface-container text-label-sm text-light-on-surface-variant">{role}</span>
+                )}
+                <ChevronDown className="w-3.5 h-3.5 text-light-outline" />
+              </button>
+              {companyMenuOpen && (
+                <div role="menu" className="absolute left-0 top-11 w-72 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-2 z-50">
+                  <div className="px-2 py-1 font-label text-label-sm text-light-outline uppercase">Your companies</div>
+                  {(companies || []).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setCompanyMenuOpen(false);
+                        if (c.id !== company?.id) {
+                          await switchCompany(c.id);
+                          navigate('/dashboard');
+                        }
+                      }}
+                      className={`w-full text-left px-2.5 py-2 rounded-md text-body-sm hover:bg-light-surface-container ${c.id === company?.id ? 'bg-light-primary-container/60' : ''}`}
+                    >
+                      <div className="font-medium truncate">{c.legal_name}</div>
+                      <div className="text-label-sm text-light-on-surface-variant">{c.role}{c.gstin ? ` · ${c.gstin}` : ''}</div>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompanyMenuOpen(false);
+                      navigate('/onboarding?new=1');
+                    }}
+                    className="w-full mt-1 inline-flex items-center gap-2 px-2.5 py-2 rounded-md text-body-sm text-light-primary hover:bg-light-surface-container"
+                  >
+                    <Plus className="w-4 h-4" /> Add another company
+                  </button>
+                </div>
               )}
             </div>
           </div>

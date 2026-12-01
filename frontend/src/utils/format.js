@@ -1,47 +1,125 @@
-export function formatINR(value) {
+/**
+ * Formatting helpers driven by the active company's Currency & Format settings.
+ * AuthContext calls setFormatSettings(company) whenever the company changes, so
+ * every formatINR / formatDate call across the app follows the company preferences.
+ */
+export const CURRENCIES = [
+  { code: 'INR', symbol: '₹', name: 'Indian Rupee' },
+  { code: 'USD', symbol: '$', name: 'US Dollar' },
+  { code: 'EUR', symbol: '€', name: 'Euro' },
+  { code: 'GBP', symbol: '£', name: 'British Pound' },
+  { code: 'AED', symbol: 'AED ', name: 'UAE Dirham' },
+  { code: 'SGD', symbol: 'S$', name: 'Singapore Dollar' },
+  { code: 'AUD', symbol: 'A$', name: 'Australian Dollar' },
+  { code: 'CAD', symbol: 'C$', name: 'Canadian Dollar' },
+  { code: 'JPY', symbol: '¥', name: 'Japanese Yen' },
+  { code: 'SAR', symbol: 'SAR ', name: 'Saudi Riyal' },
+  { code: 'NPR', symbol: 'Rs ', name: 'Nepalese Rupee' },
+  { code: 'BDT', symbol: '৳', name: 'Bangladeshi Taka' },
+  { code: 'LKR', symbol: 'Rs ', name: 'Sri Lankan Rupee' },
+];
+
+export const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'DD MMM YYYY', 'MMM DD, YYYY'];
+
+const settings = {
+  currency: 'INR',
+  showSymbol: true,
+  showCode: false,
+  decimals: 2,
+  numberSystem: 'INDIAN',
+  dateFormat: 'DD/MM/YYYY',
+};
+
+export function setFormatSettings(company) {
+  if (!company) return;
+  settings.currency = company.currency_code || 'INR';
+  settings.showSymbol = company.show_currency_symbol !== 0;
+  settings.showCode = company.show_currency_code === 1;
+  settings.decimals = Number.isFinite(Number(company.decimal_places)) ? Number(company.decimal_places) : 2;
+  settings.numberSystem = company.number_system || 'INDIAN';
+  settings.dateFormat = company.date_format || 'DD/MM/YYYY';
+}
+
+export function getFormatSettings() {
+  return { ...settings };
+}
+
+export function currencySymbol(code = settings.currency) {
+  return CURRENCIES.find((c) => c.code === code)?.symbol ?? `${code} `;
+}
+
+function numberLocale() {
+  return settings.numberSystem === 'INTERNATIONAL' ? 'en-US' : 'en-IN';
+}
+
+/** Formats an amount using the company currency (or an explicit `currency` code). */
+export function formatMoney(value, currency = settings.currency) {
   const num = Number(value || 0);
-  const abs = Math.abs(num);
-  const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+  const formatted = Math.abs(num).toLocaleString(numberLocale(), {
+    minimumFractionDigits: settings.decimals,
+    maximumFractionDigits: settings.decimals,
   });
-  return `${num < 0 ? '−' : ''}₹${formatted}`;
+  const symbol = settings.showSymbol ? currencySymbol(currency) : '';
+  const code = settings.showCode ? ` ${currency}` : '';
+  return `${num < 0 ? '−' : ''}${symbol}${formatted}${code}`;
+}
+
+/** Back-compat alias used across the app. */
+export function formatINR(value) {
+  return formatMoney(value);
 }
 
 export function formatNumberIN(value) {
   const num = Number(value || 0);
-  const abs = Math.abs(num);
-  const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+  const formatted = Math.abs(num).toLocaleString(numberLocale(), {
+    minimumFractionDigits: settings.decimals,
+    maximumFractionDigits: settings.decimals,
   });
   return `${num < 0 ? '-' : ''}${formatted}`;
 }
 
+function parseDate(dateStr) {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) return dateStr;
+  const s = String(dateStr);
+  // Treat plain YYYY-MM-DD as a calendar date (no timezone shift).
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.slice(0, 10));
+  if (m && s.length <= 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatDateWith(dateStr, format = settings.dateFormat) {
+  const d = parseDate(dateStr);
+  if (!d) return dateStr ? String(dateStr).slice(0, 10) : '—';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const mon = d.toLocaleString('en-GB', { month: 'short' });
+  switch (format) {
+    case 'MM/DD/YYYY': return `${mm}/${dd}/${yyyy}`;
+    case 'YYYY-MM-DD': return `${yyyy}-${mm}-${dd}`;
+    case 'DD-MM-YYYY': return `${dd}-${mm}-${yyyy}`;
+    case 'DD MMM YYYY': return `${dd} ${mon} ${yyyy}`;
+    case 'MMM DD, YYYY': return `${mon} ${dd}, ${yyyy}`;
+    default: return `${dd}/${mm}/${yyyy}`;
+  }
+}
+
 export function formatDate(dateStr) {
   if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return String(dateStr).slice(0, 10);
-  return d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  return formatDateWith(dateStr, settings.dateFormat === 'DD/MM/YYYY' ? 'DD MMM YYYY' : settings.dateFormat);
 }
 
 export function formatDateSlash(dateStr) {
   if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return String(dateStr).slice(0, 10);
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  return formatDateWith(dateStr);
 }
 
-export function amountInWordsINR(amount) {
+export function amountInWordsINR(amount, currency = 'INR') {
   const num = Math.round(Number(amount || 0));
-  if (!num) return 'Rupees Zero Only';
+  const unit = currency === 'INR' ? 'Rupees' : currency;
+  if (!num) return `${unit} Zero Only`;
   const ones = [
     '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
     'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
@@ -72,7 +150,7 @@ export function amountInWordsINR(amount) {
   if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
   if (n) parts.push(threeDigits(n));
 
-  return `Rupees ${parts.join(' ').trim()} Only`;
+  return `${unit} ${parts.join(' ').trim()} Only`;
 }
 
 export const INDIAN_STATES = [

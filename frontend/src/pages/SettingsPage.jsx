@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
+  Coins,
+  Palette,
+  PenLine,
   ExternalLink,
   Hash,
   Image as ImageIcon,
@@ -22,6 +25,15 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
+import {
+  AddressSection,
+  CurrencyFormatTab,
+  DesignTab,
+  EmailTemplateSection,
+  RoleGuide,
+  SeriesSection,
+  SignatureTab,
+} from '../components/settings/AdvancedSettings.jsx';
 import { formatDate, INDIAN_STATES } from '../utils/format.js';
 import {
   buildWhatsAppMessage,
@@ -38,9 +50,10 @@ function previewDocNumber(prefix, seq, financialYear, digits) {
 }
 
 export function SettingsPage() {
-  const { company, setCompany } = useAuth();
+  const { company, setCompany, can, user } = useAuth();
+  const canManage = can('settings.manage');
   const { theme, setTheme } = useTheme();
-  const [tab, setTab] = useState('NUMBERING'); // PROFILE | NUMBERING | BANK | TEAM | SECURITY
+  const [tab, setTab] = useState(can('settings.manage') ? 'NUMBERING' : 'SECURITY');
   const [form, setForm] = useState(company || {});
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -264,28 +277,45 @@ export function SettingsPage() {
 
   const padZeroExample = String(1).padStart(Math.min(6, Math.max(1, Number(form.number_digits || 3))), '0');
 
-  const navItems = [
-    { id: 'PROFILE', label: 'Company profile', icon: Building2 },
-    { id: 'NUMBERING', label: 'Numbering & terms', icon: Hash },
-    { id: 'BANK', label: 'Bank details', icon: Landmark },
-    { id: 'EMAIL', label: 'Email', icon: Mail },
-    { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle },
-    { id: 'TEAM', label: 'Team', icon: Users },
-    { id: 'SECURITY', label: 'My account', icon: Shield },
+  const saveNow = () => handleSaveCompany({ preventDefault() {} });
+
+  const handleMemberUpdate = async (memberId, patch) => {
+    setErrorMsg('');
+    try {
+      await apiRequest(`/company/team/${memberId}`, { method: 'PATCH', body: patch });
+      const res = await apiRequest('/company/team');
+      setMembers(res.members || []);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const allNavItems = [
+    { id: 'PROFILE', label: 'Company profile', icon: Building2, manage: true },
+    { id: 'NUMBERING', label: 'Numbering & terms', icon: Hash, manage: true },
+    { id: 'FORMAT', label: 'Currency & format', icon: Coins, manage: true },
+    { id: 'DESIGN', label: 'Invoice design', icon: Palette, manage: true },
+    { id: 'SIGNATURE', label: 'Signature', icon: PenLine, manage: true },
+    { id: 'BANK', label: 'Bank details', icon: Landmark, manage: true },
+    { id: 'EMAIL', label: 'Email', icon: Mail, manage: true },
+    { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle, manage: true },
+    { id: 'TEAM', label: 'Team & roles', icon: Users, manage: true },
+    { id: 'SECURITY', label: 'My account', icon: Shield, manage: false },
   ];
+  const navItems = allNavItems.filter((n) => !n.manage || canManage);
 
   const fieldCls =
     'h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-900 placeholder:text-slate-400';
   const labelCls = 'text-[12px] font-medium text-slate-700';
 
   return (
-    <div className="max-w-5xl mx-auto flex flex-col gap-5">
+    <div className={`${tab === 'DESIGN' ? 'max-w-7xl' : 'max-w-5xl'} mx-auto flex flex-col gap-5`}>
       <div>
         <h1 className="font-headline text-[20px] leading-tight font-semibold text-slate-900">
           Company settings
         </h1>
         <p className="text-[12.5px] text-slate-500 mt-0.5">
-          Details printed on your documents
+          {canManage ? 'Details printed on your documents' : 'Your role can manage only your own account here. Ask the workspace owner to change company settings.'}
         </p>
       </div>
 
@@ -533,6 +563,8 @@ export function SettingsPage() {
                 </div>
               </div>
 
+              <SeriesSection form={form} setForm={setForm} fieldCls={fieldCls} labelCls={labelCls} preview={(prefix, seq) => previewDocNumber(prefix, seq || 1, form.financial_year, form.number_digits)} />
+
               <div className="flex justify-end pt-1">
                 <button
                   type="submit"
@@ -698,6 +730,8 @@ export function SettingsPage() {
                 </label>
               </div>
 
+              <AddressSection form={form} setForm={setForm} fieldCls={fieldCls} labelCls={labelCls} />
+
               <div className="flex justify-end pt-1">
                 <button
                   type="submit"
@@ -709,6 +743,10 @@ export function SettingsPage() {
               </div>
             </form>
           )}
+
+          {tab === 'FORMAT' && <CurrencyFormatTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
+          {tab === 'DESIGN' && <DesignTab form={form} setForm={setForm} saving={saving} onSave={saveNow} labelCls={labelCls} />}
+          {tab === 'SIGNATURE' && <SignatureTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
 
           {/* BANK DETAILS */}
           {tab === 'BANK' && (
@@ -859,6 +897,8 @@ export function SettingsPage() {
             </div>
           )}
 
+          {tab === 'EMAIL' && <EmailTemplateSection form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
+
           {/* WHATSAPP (DEEP LINK wa.me) */}
           {tab === 'WHATSAPP' && (
             <form
@@ -1008,6 +1048,7 @@ export function SettingsPage() {
           {/* TEAM */}
           {tab === 'TEAM' && (
             <div className="flex flex-col gap-5">
+              <RoleGuide />
               <form
                 onSubmit={handleInvite}
                 className="bg-white border border-slate-200/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
@@ -1039,7 +1080,7 @@ export function SettingsPage() {
                     onChange={(e) => setInvite({ ...invite, role: e.target.value })}
                     className={fieldCls}
                   >
-                    <option value="ADMIN">Admin</option>
+                    {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
                     <option value="ACCOUNTANT">Accountant / CA</option>
                     <option value="STAFF">Staff</option>
                   </select>
@@ -1059,6 +1100,7 @@ export function SettingsPage() {
                       <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Member</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Role</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Status</th>
+                      <th className="px-4 py-3 text-[12px] font-semibold text-slate-600 text-right">Access</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -1068,8 +1110,35 @@ export function SettingsPage() {
                           <div className="font-medium text-[13.5px] text-slate-900">{m.full_name}</div>
                           <div className="text-[12px] text-slate-500">{m.email}</div>
                         </td>
-                        <td className="px-4 py-3"><Badge variant="primary">{m.role}</Badge></td>
-                        <td className="px-4 py-3"><Badge variant="success">{m.status}</Badge></td>
+                        <td className="px-4 py-3">
+                          {m.user_id === company?.owner_user_id ? (
+                            <Badge variant="primary">OWNER</Badge>
+                          ) : (
+                            <select
+                              value={m.role}
+                              aria-label={`Role for ${m.full_name}`}
+                              onChange={(e) => handleMemberUpdate(m.id, { role: e.target.value })}
+                              className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-[12.5px]"
+                            >
+                              {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
+                              {m.role === 'ADMIN' && company?.effective_role !== 'OWNER' && <option value="ADMIN">Admin</option>}
+                              <option value="ACCOUNTANT">Accountant</option>
+                              <option value="STAFF">Staff</option>
+                            </select>
+                          )}
+                        </td>
+                        <td className="px-4 py-3"><Badge variant={m.status === 'ACTIVE' ? 'success' : 'neutral'}>{m.status}</Badge></td>
+                        <td className="px-4 py-3 text-right">
+                          {m.user_id !== company?.owner_user_id && m.user_id !== user?.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleMemberUpdate(m.id, { status: m.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' })}
+                              className={`h-8 px-3 rounded-lg border text-[12px] font-medium ${m.status === 'ACTIVE' ? 'border-red-200 text-red-700' : 'border-emerald-200 text-emerald-700'}`}
+                            >
+                              {m.status === 'ACTIVE' ? 'Disable' : 'Enable'}
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
