@@ -1,0 +1,203 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --c-surface: 247 248 250;
+  --c-surface-card: 255 255 255;
+  --c-surface-container: 241 245 249;
+  --c-surface-high: 226 232 240;
+  --c-on-surface: 15 23 42;
+  --c-on-surface-variant: 71 85 105;
+  --c-outline: 100 116 139;
+  --c-outline-variant: 226 232 240;
+  --c-primary: 67 56 202;
+  --c-primary-container: 238 242 255;
+  --c-on-primary-container: 49 46 129;
+  --c-success-container: 220 252 231;
+  --c-on-success-container: 20 83 45;
+  --c-warning-container: 254 243 199;
+  --c-on-warning-container: 120 53 15;
+  --c-info-container: 219 234 254;
+  --c-on-info-container: 30 58 138;
+  --c-error-container: 254 226 226;
+  --c-on-error-container: 127 29 29;
+}
+
+html.dark {
+  color-scheme: dark;
+  --c-surface: 11 15 25;
+  --c-surface-card: 17 24 39;
+  --c-surface-container: 30 41 59;
+  --c-surface-high: 51 65 85;
+  --c-on-surface: 241 245 249;
+  --c-on-surface-variant: 148 163 184;
+  --c-outline: 148 163 184;
+  --c-outline-variant: 38 49 68;
+  --c-primary: 129 140 248;
+  --c-primary-container: 49 46 129;
+  --c-on-primary-container: 224 231 255;
+  --c-success-container: 20 83 45;
+  --c-on-success-container: 187 247 208;
+  --c-warning-container: 120 53 15;
+  --c-on-warning-container: 253 230 138;
+  --c-info-container: 30 58 138;
+  --c-on-info-container: 191 219 254;
+  --c-error-container: 127 29 29;
+  --c-on-error-container: 254 202 202;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+  body {
+    background-color: rgb(var(--c-surface));
+    color: rgb(var(--c-on-surface));
+    font-family: 'IBM Plex Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+  html.dark input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  html.dark select,
+  html.dark textarea {
+    color-scheme: dark;
+  }
+  html.dark input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+  html.dark select:focus,
+  html.dark textarea:focus {
+    border-color: #818CF8;
+    box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.16);
+  }
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select,
+  textarea {
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: #991B1B;
+    box-shadow: 0 0 0 3px rgba(153, 27, 27, 0.08);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ctaPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(250, 204, 21, 0);
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes floatDelayed {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(7px);
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cta-pulse {
+  animation: ctaPulse 2s infinite;
+}
+
+.animate-float-slow {
+  animation: floatSlow 4s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: floatDelayed 4.6s ease-in-out infinite;
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cta-pulse,
+  .animate-float-slow,
+  .animate-float-delayed,
+  .animate-fade-up {
+    animation: none !important;
+  }
+}
+
+/* Clean dark mode utility surface harmony while preserving white paper print sheets */
+html.dark .bg-white:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .bg-white\/95:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .hover\:bg-white\/70:hover:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
+  background-color: rgb(var(--c-surface-card)) !important;
+}
+html.dark .bg-slate-50:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .bg-slate-50\/80:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .bg-slate-50\/60:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .bg-slate-100:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .hover\:bg-slate-50:hover:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
+  background-color: rgb(var(--c-surface-container)) !important;
+}
+html.dark .border-slate-200:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .border-slate-200\/90:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .border-slate-200\/80:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgb(var(--c-outline-variant)) !important;
+}
+html.dark .text-slate-900:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .text-slate-800:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
+  color: rgb(var(--c-on-surface)) !important;
+}
+html.dark .text-slate-700:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .text-slate-600:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
+  color: #CBD5E1 !important;
+}
+html.dark .text-slate-500:not(.tax-invoice-sheet):not(.tax-invoice-sheet *),
+html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
+  color: #94A3B8 !important;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .tax-invoice-sheet {
+    box-shadow: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+}

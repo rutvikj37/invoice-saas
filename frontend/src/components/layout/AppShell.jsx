@@ -1,0 +1,485 @@
+import React, { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+  BarChart3,
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  CreditCard,
+  Download,
+  FileText,
+  HelpCircle,
+  IndianRupee,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  ReceiptIndianRupee,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Sun,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useTheme } from '../../context/ThemeContext.jsx';
+import { apiRequest } from '../../api/client.js';
+import { formatINR } from '../../utils/format.js';
+
+export function AppShell({ children }) {
+  const { user, company, subscription, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [salesOpen, setSalesOpen] = useState(true);
+  const [purchasesOpen, setPurchasesOpen] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const creditsLeft = subscription
+    ? Math.max(0, (subscription.ai_credits_total || 0) - (subscription.ai_credits_used || 0))
+    : 0;
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setSearchResults(null);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!company) return;
+    apiRequest('/workspace/notifications')
+      .then((d) => setNotifications(d.notifications || []))
+      .catch(() => {});
+  }, [company, location.pathname]);
+
+  useEffect(() => {
+    if (!searchQuery.trim() || !company) {
+      setSearchResults(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      apiRequest(`/workspace/search?q=${encodeURIComponent(searchQuery.trim())}`)
+        .then(setSearchResults)
+        .catch(() => {});
+    }, 220);
+    return () => clearTimeout(t);
+  }, [searchQuery, company]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const markAllRead = async () => {
+    await apiRequest('/workspace/notifications/all/read', { method: 'POST' }).catch(() => {});
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+  };
+
+  const navLinkClass = ({ isActive }) =>
+    `flex items-center gap-3 px-3 py-2 rounded-md font-label text-label-lg transition-colors duration-150 ${
+      isActive
+        ? 'bg-light-primary-container text-light-on-primary-container'
+        : 'text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface'
+    }`;
+
+  const subLinkClass = ({ isActive }) =>
+    `py-1.5 px-2.5 rounded-sm text-body-sm transition-colors ${
+      isActive
+        ? 'bg-light-primary-container/70 text-light-primary font-medium'
+        : 'text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface'
+    }`;
+
+  const SidebarContent = () => (
+    <div className="flex flex-col h-full">
+      <div className="h-14 px-4 border-b border-light-outline-variant flex items-center justify-between gap-2 shrink-0">
+        <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
+          <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-light-primary text-light-on-primary shrink-0">
+            <ReceiptIndianRupee className="w-3.5 h-3.5" />
+          </span>
+          {!collapsed && (
+            <span className="font-headline font-semibold text-[14px] tracking-tight text-light-on-surface whitespace-nowrap">
+              TechX Invoice AI
+            </span>
+          )}
+        </Link>
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          className="hidden lg:inline-flex p-1.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container"
+          aria-label="Toggle sidebar"
+        >
+          {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <nav className="flex-1 p-3 flex flex-col gap-1 overflow-y-auto">
+        <NavLink to="/dashboard" className={navLinkClass}>
+          <LayoutDashboard className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Dashboard</span>}
+        </NavLink>
+
+        {/* Sales Group */}
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => setSalesOpen((o) => !o)}
+            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+          >
+            <span className="flex items-center gap-3">
+              <FileText className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Sales</span>}
+            </span>
+            {!collapsed && (salesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+          </button>
+          {!collapsed && salesOpen && (
+            <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/sales/invoices" className={subLinkClass}>Sales Invoices</NavLink>
+              <NavLink to="/sales/quotations" className={subLinkClass}>Quotations</NavLink>
+              <NavLink to="/sales/credit-notes" className={subLinkClass}>Credit & Debit Notes</NavLink>
+              <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Schedules</NavLink>
+            </div>
+          )}
+        </div>
+
+        {/* Purchases Group */}
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => setPurchasesOpen((o) => !o)}
+            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+          >
+            <span className="flex items-center gap-3">
+              <ShoppingBag className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Purchases</span>}
+            </span>
+            {!collapsed && (purchasesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+          </button>
+          {!collapsed && purchasesOpen && (
+            <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/purchases/bills" className={subLinkClass}>Purchase Bills</NavLink>
+              <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>
+              <NavLink to="/purchases/scanner" className={subLinkClass}>AI Bill Scanner</NavLink>
+            </div>
+          )}
+        </div>
+
+        <NavLink to="/parties" className={navLinkClass}>
+          <Users className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Parties</span>}
+        </NavLink>
+
+        <NavLink to="/items" className={navLinkClass}>
+          <Package className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Items & Inventory</span>}
+        </NavLink>
+
+        <NavLink to="/payments" className={navLinkClass}>
+          <IndianRupee className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Payments</span>}
+        </NavLink>
+
+        <NavLink to="/expenses" className={navLinkClass}>
+          <Wallet className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Expenses</span>}
+        </NavLink>
+
+        <NavLink to="/reports" className={navLinkClass}>
+          <BarChart3 className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>GST & Reports</span>}
+        </NavLink>
+
+        <NavLink to="/ai-tools" className={navLinkClass}>
+          <Sparkles className="w-4 h-4 shrink-0" />
+          {!collapsed && (
+            <span className="flex-1 flex items-center justify-between">
+              <span>AI Tools</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">
+                {creditsLeft} left
+              </span>
+            </span>
+          )}
+        </NavLink>
+
+        <NavLink to="/billing" className={navLinkClass}>
+          <CreditCard className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Subscription</span>}
+        </NavLink>
+
+        <NavLink to="/settings" className={navLinkClass}>
+          <Settings className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Settings</span>}
+        </NavLink>
+
+        <NavLink to="/support" className={navLinkClass}>
+          <HelpCircle className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Help & Audit</span>}
+        </NavLink>
+
+        {user?.role === 'SUPER_ADMIN' && (
+          <NavLink to="/admin" className={navLinkClass}>
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>Platform Admin</span>}
+          </NavLink>
+        )}
+      </nav>
+
+      <div className="p-3 border-t border-light-outline-variant flex items-center justify-between gap-2">
+        {!collapsed && (
+          <div className="min-w-0">
+            <div className="text-label-md text-light-on-surface truncate">{user?.full_name}</div>
+            <div className="text-body-sm text-light-outline truncate">{user?.email}</div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            logout();
+            navigate('/login');
+          }}
+          title="Sign out"
+          className="p-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-error"
+        >
+          <LogOut className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-light-surface text-light-on-surface">
+      {/* Desktop Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col shrink-0 bg-light-surface-container-lowest border-r border-light-outline-variant min-h-screen transition-all duration-150 no-print ${
+          collapsed ? 'w-16' : 'w-60'
+        }`}
+      >
+        <SidebarContent />
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+          <div className="fixed inset-0 bg-light-inverse-surface/40" onClick={() => setMobileOpen(false)} />
+          <aside className="relative w-60 max-w-[85vw] bg-light-surface-container-lowest border-r border-light-outline-variant h-full z-10">
+            <SidebarContent />
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Sticky 56px Top Navigation Bar */}
+        <header className="sticky top-0 z-30 h-14 bg-light-surface-container-lowest border-b border-light-outline-variant px-4 lg:px-6 flex items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-md border border-light-outline-variant text-light-on-surface"
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-md bg-light-surface border border-light-outline-variant">
+              <span className="w-2 h-2 rounded-full bg-success" />
+              <span className="font-label text-label-md text-light-on-surface truncate max-w-[200px]">
+                {company?.legal_name || 'Setup Workspace'}
+              </span>
+              {company?.gstin && (
+                <span className="hidden md:inline font-mono text-mono-sm text-light-outline">
+                  · {company.gstin}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Global Search */}
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search invoices, GSTIN, customers, HSN..."
+              className="w-full h-9 pl-9 pr-3 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+            />
+            {searchResults && (
+              <div className="absolute left-0 right-0 top-11 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50 max-h-96 overflow-y-auto">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-label text-label-sm text-light-outline uppercase">Search Results</span>
+                  <button type="button" onClick={() => setSearchQuery('')} className="text-light-outline hover:text-light-on-surface">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {!searchResults.invoices.length &&
+                !searchResults.parties.length &&
+                !searchResults.items.length &&
+                !searchResults.bills.length ? (
+                  <p className="text-body-sm text-light-on-surface-variant py-2">No matching records found.</p>
+                ) : (
+                  <div className="flex flex-col gap-2 text-body-sm">
+                    {searchResults.invoices.map((inv) => (
+                      <button
+                        key={`inv-${inv.id}`}
+                        type="button"
+                        onClick={() => navigate(`/sales/${inv.id}`)}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-light-surface-container text-left"
+                      >
+                        <span>
+                          <span className="font-mono text-mono-sm text-light-primary">{inv.invoice_number}</span> · {inv.party_name}
+                        </span>
+                        <span className="tabular-nums font-medium">{formatINR(inv.grand_total)}</span>
+                      </button>
+                    ))}
+                    {searchResults.parties.map((p) => (
+                      <button
+                        key={`p-${p.id}`}
+                        type="button"
+                        onClick={() => navigate('/parties')}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-light-surface-container text-left"
+                      >
+                        <span>{p.name}</span>
+                        <span className="font-mono text-mono-sm text-light-outline">{p.gstin || p.type}</span>
+                      </button>
+                    ))}
+                    {searchResults.bills.map((b) => (
+                      <button
+                        key={`b-${b.id}`}
+                        type="button"
+                        onClick={() => navigate('/purchases/bills')}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-light-surface-container text-left"
+                      >
+                        <span>
+                          <span className="font-mono text-mono-sm">{b.bill_number}</span> · {b.vendor_name}
+                        </span>
+                        <span className="tabular-nums">{formatINR(b.grand_total)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right Quick Actions */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="inline-flex items-center justify-center w-9 h-9 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant hover:bg-light-surface-container"
+            >
+              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <Link
+              to="/sales/new"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">New Invoice</span>
+            </Link>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                className="relative inline-flex items-center justify-center w-9 h-9 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant hover:bg-light-surface-container"
+                aria-label="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-light-primary text-light-on-primary text-[10px] font-semibold flex items-center justify-center">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 top-11 w-80 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50">
+                  <div className="flex items-center justify-between pb-2 border-b border-light-outline-variant">
+                    <span className="font-title text-title-md">Notifications</span>
+                    <button type="button" onClick={markAllRead} className="font-label text-label-sm text-light-primary hover:underline">
+                      Mark all read
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-light-outline-variant">
+                    {notifications.length === 0 ? (
+                      <p className="py-4 text-body-sm text-light-on-surface-variant text-center">No notifications</p>
+                    ) : (
+                      notifications.slice(0, 8).map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            setNotifOpen(false);
+                            if (n.link_path) navigate(n.link_path);
+                          }}
+                          className={`py-2.5 cursor-pointer hover:bg-light-surface-container-low px-1.5 rounded ${
+                            !n.is_read ? 'bg-light-primary-container/20' : ''
+                          }`}
+                        >
+                          <div className="font-label text-label-md text-light-on-surface">{n.title}</div>
+                          <div className="text-body-sm text-light-on-surface-variant">{n.message}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Page Workspace */}
+        <main className="flex-1 p-4 lg:p-6 pb-20 lg:pb-8 max-w-[1440px] w-full mx-auto">
+          {subscription && (subscription.status !== 'ACTIVE' || (subscription.expires_at && new Date(subscription.expires_at) < new Date())) && (
+            <div className="mb-5 p-4 rounded-lg bg-warning-container text-on-warning-container border border-warning/30 flex flex-wrap items-center justify-between gap-3 no-print">
+              <div className="text-body-sm">
+                <strong>Subscription Expired — Read-Only Mode Active.</strong> You can view and export your historical GST reports, or renew to create new invoices and purchases.
+              </div>
+              <Link to="/billing" className="h-8 px-3.5 rounded-md bg-light-primary text-light-on-primary inline-flex items-center font-label text-label-sm">
+                Renew Annual Plan
+              </Link>
+            </div>
+          )}
+          {children}
+        </main>
+
+        {/* Mobile Bottom Bar */}
+        <nav className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-light-surface-container-lowest border-t border-light-outline-variant h-14 px-2 flex items-center justify-around no-print">
+          <Link to="/dashboard" className="flex flex-col items-center text-[11px] text-light-on-surface-variant">
+            <LayoutDashboard className="w-4 h-4 mb-0.5" />
+            <span>Home</span>
+          </Link>
+          <Link to="/sales/invoices" className="flex flex-col items-center text-[11px] text-light-on-surface-variant">
+            <FileText className="w-4 h-4 mb-0.5" />
+            <span>Invoices</span>
+          </Link>
+          <Link to="/sales/new" className="flex flex-col items-center text-[11px] text-light-primary font-medium">
+            <Plus className="w-5 h-5 mb-0.5" />
+            <span>Create</span>
+          </Link>
+          <Link to="/purchases/scanner" className="flex flex-col items-center text-[11px] text-light-on-surface-variant">
+            <Sparkles className="w-4 h-4 mb-0.5" />
+            <span>AI Scan</span>
+          </Link>
+          <Link to="/reports" className="flex flex-col items-center text-[11px] text-light-on-surface-variant">
+            <Download className="w-4 h-4 mb-0.5" />
+            <span>GST</span>
+          </Link>
+        </nav>
+      </div>
+    </div>
+  );
+}

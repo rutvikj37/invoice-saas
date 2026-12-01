@@ -1,0 +1,520 @@
+import { Router } from 'express';
+import { query } from '../db/pool.js';
+import { requireAuth, requireCompany } from '../middleware/auth.js';
+
+const router = Router();
+router.use(requireAuth, requireCompany);
+
+function escapeXml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function fmtTallyDate(dateStr) {
+  const d = String(dateStr || '').slice(0, 10).replace(/-/g, '');
+  return /^\d{8}$/.test(d) ? d : new Date().toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function fmtGstDate(dateStr) {
+  const s = String(dateStr || '').slice(0, 10);
+  const parts = s.split('-');
+  return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : s;
+}
+
+router.get('/dashboard', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+
+    const [salesKpi] = await query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
+         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
+         COUNT(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
+         COUNT(CASE WHEN status = 'DRAFT' THEN 1 END) AS draft_count
+       FROM sales_invoices WHERE company_id = ?`,
+      [cid]
+    );
+
+    const [purchaseKpi] = await query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN grand_total ELSE 0 END), 0) AS total_purchases,
+         COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN balance_due ELSE 0 END), 0) AS total_payables,
+         COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS input_gst,
+         COUNT(CASE WHEN status = 'APPROVED' THEN 1 END) AS approved_bills_count
+       FROM purchase_bills WHERE company_id = ?`,
+      [cid]
+    );
+
+    const [expenseKpi] = await query(
+      `SELECT
+         COALESCE(SUM(total_amount), 0) AS total_expenses,
+         COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS expense_itc
+       FROM expenses WHERE company_id = ?`,
+      [cid]
+    );
+
+    const recentInvoices = await query(
+      `SELECT si.id, si.invoice_number, si.doc_type, si.invoice_date, si.due_date, si.grand_total, si.balance_due, si.status, si.payment_status, p.name AS party_name, p.gstin AS party_gstin
+       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ?
+       ORDER BY si.id DESC LIMIT 6`,
+      [cid]
+    );
+
+    const pendingScans = await query(
+      `SELECT id, file_name, status, credits_used, created_at FROM ai_bill_scans WHERE company_id = ? AND status = 'READY_FOR_REVIEW' ORDER BY id DESC LIMIT 5`,
+      [cid]
+    );
+
+    const lowStockItems = await query(
+      `SELECT id, name, sku, stock_qty, low_stock_alert, unit FROM items WHERE company_id = ? AND item_type = 'GOODS' AND stock_qty <= low_stock_alert LIMIT 5`,
+      [cid]
+    );
+
+    const outputGst = Number(salesKpi.output_gst || 0);
+    const totalItc = Number(purchaseKpi.input_gst || 0) + Number(expenseKpi.expense_itc || 0);
+
+    res.json({
+      kpis: {
+        totalSales: Number(salesKpi.total_sales || 0),
+        totalReceivables: Number(salesKpi.total_receivables || 0),
+        overdueReceivables: Number(salesKpi.overdue_receivables || 0),
+        totalPurchases: Number(purchaseKpi.total_purchases || 0),
+        totalPayables: Number(purchaseKpi.total_payables || 0),
+        totalExpenses: Number(expenseKpi.total_expenses || 0),
+        outputGst,
+        inputTaxCredit: totalItc,
+        netGstPayable: Math.max(0, outputGst - totalItc),
+        finalizedInvoiceCount: salesKpi.finalized_invoice_count,
+        draftCount: salesKpi.draft_count,
+        approvedBillsCount: purchaseKpi.approved_bills_count,
+      },
+      recentInvoices,
+      pendingScans,
+      lowStockItems,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/gstr1', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const rows = await query(
+      `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin
+       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       ORDER BY si.invoice_date DESC`,
+      [cid]
+    );
+
+    const b2b = rows.filter((r) => r.doc_type === 'TAX_INVOICE' && r.party_gstin);
+    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (r.doc_type === 'TAX_INVOICE' && !r.party_gstin));
+    const cdnr = rows.filter((r) => r.doc_type === 'CREDIT_NOTE' || r.doc_type === 'DEBIT_NOTE');
+    const exportsList = rows.filter((r) => r.doc_type === 'EXPORT');
+
+    const sumCols = (list, sign = 1) => ({
+      records: list.length,
+      taxable: sign * list.reduce((a, b) => a + Number(b.taxable_total || 0), 0),
+      cgst: sign * list.reduce((a, b) => a + Number(b.cgst_total || 0), 0),
+      sgst: sign * list.reduce((a, b) => a + Number(b.sgst_total || 0), 0),
+      igst: sign * list.reduce((a, b) => a + Number(b.igst_total || 0), 0),
+      total: sign * list.reduce((a, b) => a + Number(b.grand_total || 0), 0),
+    });
+
+    const b2bSum = sumCols(b2b, 1);
+    const b2cSum = sumCols(b2c, 1);
+    const expSum = sumCols(exportsList, 1);
+    const cnSum = sumCols(cdnr.filter((r) => r.doc_type === 'CREDIT_NOTE'), -1);
+    const dnSum = sumCols(cdnr.filter((r) => r.doc_type === 'DEBIT_NOTE'), 1);
+
+    const netCdnr = {
+      records: cdnr.length,
+      taxable: cnSum.taxable + dnSum.taxable,
+      cgst: cnSum.cgst + dnSum.cgst,
+      sgst: cnSum.sgst + dnSum.sgst,
+      igst: cnSum.igst + dnSum.igst,
+      total: cnSum.total + dnSum.total,
+    };
+
+    const categories = [
+      { table: '4A — B2B Regular Invoices', ...b2bSum },
+      { table: '6A — Export Invoices', ...expSum },
+      { table: '7 — B2C Others (Consolidated)', ...b2cSum },
+      { table: '9B — Credit / Debit Notes', ...netCdnr },
+    ];
+
+    const summary = {
+      taxableOutward: categories.reduce((a, c) => a + c.taxable, 0),
+      cgst: categories.reduce((a, c) => a + c.cgst, 0),
+      sgst: categories.reduce((a, c) => a + c.sgst, 0),
+      igst: categories.reduce((a, c) => a + c.igst, 0),
+    };
+
+    // HSN-wise Summary (Table 12)
+    const hsnRows = await query(
+      `SELECT COALESCE(NULLIF(TRIM(sii.hsn_sac), ''), 'UNSPECIFIED') AS hsn_sac,
+              sii.unit,
+              sii.gst_rate,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.qty ELSE sii.qty END) AS qty,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.taxable_amount ELSE sii.taxable_amount END) AS taxable_value,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.cgst_amount ELSE sii.cgst_amount END) AS cgst,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.sgst_amount ELSE sii.sgst_amount END) AS sgst,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.igst_amount ELSE sii.igst_amount END) AS igst,
+              SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.line_total ELSE sii.line_total END) AS total_value
+       FROM sales_invoice_items sii
+       JOIN sales_invoices si ON si.id = sii.invoice_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       GROUP BY COALESCE(NULLIF(TRIM(sii.hsn_sac), ''), 'UNSPECIFIED'), sii.unit, sii.gst_rate
+       ORDER BY taxable_value DESC`,
+      [cid]
+    );
+
+    const purchaseRegister = await query(
+      `SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
+       FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED'
+       ORDER BY pb.bill_date DESC`,
+      [cid]
+    );
+
+    const [expenseItc] = await query(
+      `SELECT COALESCE(SUM(cgst_amount), 0) AS cgst, COALESCE(SUM(sgst_amount), 0) AS sgst, COALESCE(SUM(igst_amount), 0) AS igst
+       FROM expenses WHERE company_id = ? AND itc_eligible = 1`,
+      [cid]
+    );
+
+    const itcCgst = purchaseRegister.reduce((a, p) => a + Number(p.cgst_total || 0), 0) + Number(expenseItc.cgst || 0);
+    const itcSgst = purchaseRegister.reduce((a, p) => a + Number(p.sgst_total || 0), 0) + Number(expenseItc.sgst || 0);
+    const itcIgst = purchaseRegister.reduce((a, p) => a + Number(p.igst_total || 0), 0) + Number(expenseItc.igst || 0);
+
+    const gstr3b = {
+      outward: {
+        taxable: summary.taxableOutward,
+        cgst: summary.cgst,
+        sgst: summary.sgst,
+        igst: summary.igst,
+        totalTax: summary.cgst + summary.sgst + summary.igst,
+      },
+      itc: {
+        cgst: itcCgst,
+        sgst: itcSgst,
+        igst: itcIgst,
+        totalItc: itcCgst + itcSgst + itcIgst,
+      },
+      netPayable: {
+        cgst: Math.max(0, summary.cgst - itcCgst),
+        sgst: Math.max(0, summary.sgst - itcSgst),
+        igst: Math.max(0, summary.igst - itcIgst),
+        totalPayable: Math.max(0, summary.cgst + summary.sgst + summary.igst - (itcCgst + itcSgst + itcIgst)),
+      },
+    };
+
+    res.json({
+      summary,
+      categories,
+      hsnSummary: hsnRows,
+      gstr3b,
+      salesRegister: rows,
+      purchaseRegister,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/gstr1/json', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const invoices = await query(
+      `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
+       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       ORDER BY si.invoice_date ASC`,
+      [cid]
+    );
+    const allItems = await query(
+      `SELECT sii.*, si.invoice_number
+       FROM sales_invoice_items sii
+       JOIN sales_invoices si ON si.id = sii.invoice_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')`,
+      [cid]
+    );
+    const itemsByInv = new Map();
+    for (const it of allItems) {
+      if (!itemsByInv.has(it.invoice_id)) itemsByInv.set(it.invoice_id, []);
+      itemsByInv.get(it.invoice_id).push(it);
+    }
+
+    const b2bMap = new Map();
+    const b2csMap = new Map();
+    const expList = [];
+    const cdnrMap = new Map();
+    const hsnMap = new Map();
+
+    for (const inv of invoices) {
+      const invItems = itemsByInv.get(inv.id) || [];
+      const itemPayload = invItems.map((it, i) => ({
+        num: i + 1,
+        itm_det: {
+          txval: Number(it.taxable_amount || 0),
+          rt: Number(it.gst_rate || 0),
+          camt: Number(it.cgst_amount || 0),
+          samt: Number(it.sgst_amount || 0),
+          iamt: Number(it.igst_amount || 0),
+          csamt: 0,
+        },
+      }));
+
+      for (const it of invItems) {
+        const key = `${it.hsn_sac || '9983'}::${it.unit || 'NOS'}::${Number(it.gst_rate || 0)}`;
+        const prev = hsnMap.get(key) || {
+          hsn_sc: it.hsn_sac || '9983',
+          uqc: String(it.unit || 'NOS').toUpperCase().slice(0, 3),
+          rt: Number(it.gst_rate || 0),
+          qty: 0,
+          txval: 0,
+          iamt: 0,
+          camt: 0,
+          samt: 0,
+          val: 0,
+        };
+        const sign = inv.doc_type === 'CREDIT_NOTE' ? -1 : 1;
+        prev.qty += sign * Number(it.qty || 0);
+        prev.txval += sign * Number(it.taxable_amount || 0);
+        prev.iamt += sign * Number(it.igst_amount || 0);
+        prev.camt += sign * Number(it.cgst_amount || 0);
+        prev.samt += sign * Number(it.sgst_amount || 0);
+        prev.val += sign * Number(it.line_total || 0);
+        hsnMap.set(key, prev);
+      }
+
+      if (inv.doc_type === 'EXPORT') {
+        expList.push({
+          exp_typ: 'WOPAY',
+          inv: [{ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload }],
+        });
+      } else if ((inv.doc_type === 'CREDIT_NOTE' || inv.doc_type === 'DEBIT_NOTE') && inv.party_gstin) {
+        const ctin = inv.party_gstin;
+        if (!cdnrMap.has(ctin)) cdnrMap.set(ctin, []);
+        cdnrMap.get(ctin).push({
+          ntty: inv.doc_type === 'CREDIT_NOTE' ? 'C' : 'D',
+          nt_num: inv.invoice_number,
+          nt_dt: fmtGstDate(inv.invoice_date),
+          val: Number(inv.grand_total || 0),
+          pos: String(inv.place_of_supply_code || '27').padStart(2, '0'),
+          itms: itemPayload,
+        });
+      } else if (inv.party_gstin) {
+        const ctin = inv.party_gstin;
+        if (!b2bMap.has(ctin)) b2bMap.set(ctin, []);
+        b2bMap.get(ctin).push({
+          inum: inv.invoice_number,
+          idt: fmtGstDate(inv.invoice_date),
+          val: Number(inv.grand_total || 0),
+          pos: String(inv.place_of_supply_code || '27').padStart(2, '0'),
+          rchrg: 'N',
+          inv_typ: 'R',
+          itms: itemPayload,
+        });
+      } else {
+        for (const it of invItems) {
+          const pos = String(inv.place_of_supply_code || '27').padStart(2, '0');
+          const rt = Number(it.gst_rate || 0);
+          const k = `${pos}::${rt}::${inv.supply_type}`;
+          const prev = b2csMap.get(k) || {
+            sply_ty: inv.supply_type === 'INTER_STATE' ? 'INTER' : 'INTRA',
+            pos,
+            typ: 'OE',
+            rt,
+            txval: 0,
+            iamt: 0,
+            camt: 0,
+            samt: 0,
+            csamt: 0,
+          };
+          prev.txval += Number(it.taxable_amount || 0);
+          prev.iamt += Number(it.igst_amount || 0);
+          prev.camt += Number(it.cgst_amount || 0);
+          prev.samt += Number(it.sgst_amount || 0);
+          b2csMap.set(k, prev);
+        }
+      }
+    }
+
+    const now = new Date();
+    const fp = `${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
+    const payload = {
+      gstin: req.company.gstin || '',
+      fp,
+      version: 'GST3.0.4',
+      b2b: Array.from(b2bMap.entries()).map(([ctin, inv]) => ({ ctin, inv })),
+      b2cs: Array.from(b2csMap.values()),
+      exp: expList,
+      cdnr: Array.from(cdnrMap.entries()).map(([ctin, nt]) => ({ ctin, nt })),
+      hsn: {
+        data: Array.from(hsnMap.values()).map((h, i) => ({ num: i + 1, ...h })),
+      },
+    };
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="techx-gstr1-export.json"');
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export/tally-xml', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const sales = await query(
+      `SELECT si.*, p.name AS party_name
+       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       ORDER BY si.invoice_date ASC`,
+      [cid]
+    );
+    const purchases = await query(
+      `SELECT pb.*, p.name AS vendor_name
+       FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED'
+       ORDER BY pb.bill_date ASC`,
+      [cid]
+    );
+
+    const vouchers = [];
+    for (const s of sales) {
+      const vType = s.doc_type === 'CREDIT_NOTE' ? 'Credit Note' : s.doc_type === 'DEBIT_NOTE' ? 'Debit Note' : 'Sales';
+      const total = Number(s.grand_total || 0).toFixed(2);
+      const taxable = Number(s.taxable_total || 0).toFixed(2);
+      const cgst = Number(s.cgst_total || 0).toFixed(2);
+      const sgst = Number(s.sgst_total || 0).toFixed(2);
+      const igst = Number(s.igst_total || 0).toFixed(2);
+      vouchers.push(`
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER VCHTYPE="${vType}" ACTION="Create">
+          <DATE>${fmtTallyDate(s.invoice_date)}</DATE>
+          <VOUCHERTYPENAME>${vType}</VOUCHERTYPENAME>
+          <VOUCHERNUMBER>${escapeXml(s.invoice_number)}</VOUCHERNUMBER>
+          <PARTYLEDGERNAME>${escapeXml(s.party_name)}</PARTYLEDGERNAME>
+          <NARRATION>${escapeXml(s.notes || `${vType} ${s.invoice_number}`)}</NARRATION>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>${escapeXml(s.party_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-${total}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>Sales GST Account</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+            <AMOUNT>${taxable}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output IGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+        </VOUCHER>
+      </TALLYMESSAGE>`);
+    }
+
+    for (const p of purchases) {
+      const total = Number(p.grand_total || 0).toFixed(2);
+      const taxable = Number(p.taxable_total || 0).toFixed(2);
+      const cgst = Number(p.cgst_total || 0).toFixed(2);
+      const sgst = Number(p.sgst_total || 0).toFixed(2);
+      const igst = Number(p.igst_total || 0).toFixed(2);
+      vouchers.push(`
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER VCHTYPE="Purchase" ACTION="Create">
+          <DATE>${fmtTallyDate(p.bill_date)}</DATE>
+          <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
+          <VOUCHERNUMBER>${escapeXml(p.bill_number)}</VOUCHERNUMBER>
+          <REFERENCE>${escapeXml(p.vendor_invoice_no)}</REFERENCE>
+          <PARTYLEDGERNAME>${escapeXml(p.vendor_name)}</PARTYLEDGERNAME>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>${escapeXml(p.vendor_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+            <AMOUNT>${total}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>Purchase GST Account</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <AMOUNT>-${taxable}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input CGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input SGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input IGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+        </VOUCHER>
+      </TALLYMESSAGE>`);
+    }
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>Vouchers</REPORTNAME>
+        <STATICVARIABLES>
+          <SVCURRENTCOMPANY>${escapeXml(req.company.legal_name)}</SVCURRENTCOMPANY>
+        </STATICVARIABLES>
+      </REQUESTDESC>
+      <REQUESTDATA>${vouchers.join('\n')}
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>`;
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="techx-tally-vouchers.xml"');
+    res.send(xml);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export/csv', async (req, res, next) => {
+  try {
+    const type = req.query.type || 'sales';
+    const cid = req.company.id;
+    let csv = '';
+
+    if (type === 'purchases') {
+      const rows = await query(
+        `SELECT pb.bill_number, pb.vendor_invoice_no, pb.bill_date, p.name AS vendor_name, p.gstin, pb.taxable_total, pb.cgst_total, pb.sgst_total, pb.igst_total, pb.grand_total, pb.payment_status
+         FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.company_id = ? ORDER BY pb.bill_date DESC`,
+        [cid]
+      );
+      csv = 'Bill Number,Vendor Invoice No,Date,Vendor Name,GSTIN,Taxable Value,CGST,SGST,IGST,Grand Total,Payment Status\n';
+      for (const r of rows) {
+        csv += `"${r.bill_number}","${r.vendor_invoice_no}","${String(r.bill_date).slice(0, 10)}","${r.vendor_name}","${r.gstin || ''}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.payment_status}"\n`;
+      }
+    } else {
+      const rows = await query(
+        `SELECT si.invoice_number, si.doc_type, si.invoice_date, p.name AS customer_name, p.gstin, si.place_of_supply_name, si.taxable_total, si.cgst_total, si.sgst_total, si.igst_total, si.grand_total, si.status, si.payment_status
+         FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.company_id = ? ORDER BY si.invoice_date DESC`,
+        [cid]
+      );
+      csv = 'Invoice Number,Type,Date,Customer Name,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Grand Total,Status,Payment Status\n';
+      for (const r of rows) {
+        csv += `"${r.invoice_number}","${r.doc_type}","${String(r.invoice_date).slice(0, 10)}","${r.customer_name}","${r.gstin || ''}","${r.place_of_supply_name}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.status}","${r.payment_status}"\n`;
+      }
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="techx-${type}-register.csv"`);
+    res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

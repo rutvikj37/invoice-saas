@@ -1,0 +1,20 @@
+{
+  "name": "techx-invoice-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TechX Invoice AI — GST Billing, Purchase AI Scanner & Business Analytics SaaS Platform",
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "db:init": "node backend/src/db/init.js",
+    "db:seed": "node backend/src/db/seed.js",
+    "db:setup": "node backend/src/db/init.js && node backend/src/db/seed.js",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "test:backend": "npm --prefix backend test",
+    "start": "npm --prefix backend start"
+  },
+  "dependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

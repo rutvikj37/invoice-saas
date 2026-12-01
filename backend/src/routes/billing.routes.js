@@ -1,0 +1,478 @@
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { Router } from 'express';
+import { env } from '../config/env.js';
+import { query, withTransaction } from '../db/pool.js';
+import { requireAuth, signToken } from '../middleware/auth.js';
+import { getMailStatus, sendActivationEmail } from '../services/mailService.js';
+
+const router = Router();
+
+export async function verifyGoogleCredential(credential) {
+  if (!credential) {
+    throw new Error('Google credential token is required.');
+  }
+  const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+  const data = await resp.json();
+  if (!resp.ok || !data.email) {
+    throw new Error('Invalid or expired Google sign-in token.');
+  }
+  if (env.googleClientId && data.aud !== env.googleClientId) {
+    throw new Error('Google token audience mismatch.');
+  }
+  return {
+    email: String(data.email).trim().toLowerCase(),
+    fullName: data.name || data.given_name || 'Business Owner',
+    googleId: data.sub,
+  };
+}
+
+export async function getActivePlan() {
+  const rows = await query(
+    `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages FROM platform_config WHERE id = 1 LIMIT 1`
+  ).catch(() => []);
+  const cfg = rows[0] || {};
+  const priceInr = Number(cfg.annual_base_price ?? 999);
+  const gstPct = Number(cfg.gst_rate ?? 18);
+  const aiCredits = Number(cfg.default_ai_pages ?? 50);
+  const days = Number(cfg.subscription_days ?? 365);
+  return {
+    code: 'STARTER_ANNUAL',
+    name: 'TechX Annual Plan',
+    priceInr,
+    gstPct,
+    aiCredits,
+    days,
+    badge: 'All-Inclusive Annual Plan',
+    dailyCostLabel: `₹${Math.round(priceInr / 12)} / month`,
+    features: [
+      'Unlimited GST & Non-GST Invoices',
+      'Quotations, Credit & Debit Notes',
+      'Purchase Management & Inventory Tracking',
+      `${aiCredits} AI Purchase Bill Scan Credits / year`,
+      'GSTR-1 Preparation, PDF & Excel/CSV Reports',
+      'Cloud Access on Mobile & Desktop + Auto Backup',
+    ],
+  };
+}
+
+router.get('/plans', async (_req, res, next) => {
+  try {
+    const plan = await getActivePlan();
+    res.json({
+      plans: [plan],
+      razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
+      googleClientId: env.googleClientId || null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/public-config', async (_req, res, next) => {
+  try {
+    const rows = await query(
+      `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages, primary_domain, public_url, support_email
+       FROM platform_config WHERE id = 1 LIMIT 1`
+    );
+    res.json({
+      config: rows[0] || {
+        annual_base_price: 999,
+        gst_rate: 18,
+        subscription_days: 365,
+        default_ai_pages: 50,
+        primary_domain: 'app.techxinvoice.ai',
+        public_url: 'https://techxinvoice.ai',
+        support_email: 'billing@techxinvoice.ai',
+      },
+      googleClientId: env.googleClientId || null,
+      razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Step 1 of Purchase Flow: Create Razorpay Order (no user account required yet)
+router.post('/checkout/create-order', async (req, res, next) => {
+  try {
+    if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+      return res.status(503).json({
+        error: 'Online payment checkout is currently unavailable. Please contact billing support.',
+        code: 'RAZORPAY_NOT_CONFIGURED',
+      });
+    }
+
+    const plan = await getActivePlan();
+    const subtotal = plan.priceInr;
+    const gstAmount = Number(((subtotal * plan.gstPct) / 100).toFixed(2));
+    const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+    const amountPaise = Math.round(totalAmount * 100);
+
+    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: `tx_${Date.now()}`,
+        notes: {
+          planCode: plan.code,
+          buyerEmail: req.body.email || '',
+          buyerPhone: req.body.phone || '',
+        },
+      }),
+    });
+
+    const rzpData = await rzpRes.json();
+    if (!rzpRes.ok) {
+      return res.status(502).json({
+        error: rzpData?.error?.description || 'Failed to create Razorpay order.',
+      });
+    }
+
+    res.json({
+      orderId: rzpData.id,
+      amountPaise: rzpData.amount,
+      currency: rzpData.currency,
+      keyId: env.razorpayKeyId,
+      plan,
+      subtotal,
+      gstAmount,
+      totalAmount,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Step 2 of Purchase Flow: Verify Razorpay signature and issue activationToken for Account Creation
+router.post('/checkout/verify', async (req, res, next) => {
+  try {
+    if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+      return res.status(503).json({ error: 'Razorpay credentials are not configured.' });
+    }
+
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      fullName = '',
+      email = '',
+      phone = '',
+      companyName = '',
+      gstin = '',
+    } = req.body;
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: 'Incomplete Razorpay payment verification payload.' });
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', env.razorpayKeySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+
+    if (expectedSig !== razorpay_signature) {
+      return res.status(400).json({
+        status: 'FAILED',
+        error: 'Razorpay payment signature verification failed.',
+      });
+    }
+
+    let resolvedEmail = String(email || '').trim().toLowerCase();
+    let resolvedPhone = String(phone || '').trim();
+    try {
+      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+      const payInfoRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpay_payment_id)}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      if (payInfoRes.ok) {
+        const payInfo = await payInfoRes.json();
+        if (!resolvedEmail && payInfo.email) resolvedEmail = String(payInfo.email).trim().toLowerCase();
+        if (!resolvedPhone && payInfo.contact) resolvedPhone = String(payInfo.contact).trim();
+      }
+    } catch {
+      // Non-blocking enrichment
+    }
+
+    const plan = await getActivePlan();
+    const gstAmount = Number(((plan.priceInr * plan.gstPct) / 100).toFixed(2));
+    const totalAmount = Number((plan.priceInr + gstAmount).toFixed(2));
+
+    const existing = await query(`SELECT * FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [razorpay_order_id]);
+    let activationToken;
+    if (existing.length) {
+      activationToken = existing[0].activation_token;
+    } else {
+      activationToken = crypto.randomBytes(24).toString('hex');
+      await query(
+        `INSERT INTO paid_orders (
+          razorpay_order_id, razorpay_payment_id, razorpay_signature,
+          plan_code, plan_name, amount_inr, gst_inr, total_inr, ai_credits_total, duration_days,
+          buyer_name, buyer_email, buyer_phone, buyer_company, buyer_gstin, activation_token
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          razorpay_order_id,
+          razorpay_payment_id,
+          razorpay_signature,
+          plan.code,
+          plan.name,
+          plan.priceInr,
+          gstAmount,
+          totalAmount,
+          plan.aiCredits,
+          plan.days,
+          fullName,
+          resolvedEmail,
+          resolvedPhone,
+          companyName,
+          gstin.toUpperCase(),
+          activationToken,
+        ]
+      );
+    }
+
+    if (resolvedEmail && getMailStatus().configured) {
+      sendActivationEmail({
+        to: resolvedEmail,
+        buyerName: fullName,
+        activationUrl: `${env.clientUrl}/activate?token=${activationToken}`,
+        orderId: razorpay_order_id,
+        totalInr: totalAmount,
+      }).catch((e) => console.error('[Activation Email]', e.message));
+    }
+
+    res.json({
+      status: 'PAYMENT_VERIFIED',
+      activationToken,
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      totalAmount,
+      plan,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Check activation token details before creating account
+router.get('/activation/:token', async (req, res, next) => {
+  try {
+    const rows = await query(
+      `SELECT id, razorpay_order_id, razorpay_payment_id, plan_name, amount_inr, gst_inr, total_inr,
+              ai_credits_total, duration_days, buyer_name, buyer_email, buyer_phone, buyer_company, buyer_gstin, status
+       FROM paid_orders WHERE activation_token = ? LIMIT 1`,
+      [req.params.token]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ error: 'Invalid or expired payment activation link.' });
+    }
+    res.json({ order: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Step 3 of Purchase Flow: Create Account (via Email+Password or Google) linked to paid Razorpay order
+router.post('/activate-account', async (req, res, next) => {
+  try {
+    const { activationToken, provider = 'EMAIL', credential, email, fullName, phone, password } = req.body;
+    if (!activationToken) {
+      return res.status(400).json({ error: 'Payment activation token is required.' });
+    }
+
+    let resolvedEmail = String(email || '').trim().toLowerCase();
+    let resolvedName = String(fullName || '').trim();
+    let googleId = null;
+
+    if (provider === 'GOOGLE') {
+      const g = await verifyGoogleCredential(credential);
+      resolvedEmail = g.email;
+      resolvedName = resolvedName || g.fullName;
+      googleId = g.googleId;
+    } else {
+      if (!resolvedEmail || !resolvedEmail.includes('@')) {
+        return res.status(400).json({ error: 'Please enter a valid work email address.' });
+      }
+      if (!password || String(password).length < 6) {
+        return res.status(400).json({ error: 'Please set a password of at least 6 characters.' });
+      }
+    }
+
+    const passwordHash = password ? await bcrypt.hash(String(password), 10) : null;
+
+    const result = await withTransaction(async (conn) => {
+      const [orders] = await conn.execute(
+        `SELECT * FROM paid_orders WHERE activation_token = ? FOR UPDATE`,
+        [activationToken]
+      );
+      if (!orders.length) {
+        const err = new Error('Paid order not found.');
+        err.status = 404;
+        throw err;
+      }
+      const order = orders[0];
+      if (order.status === 'ACTIVATED') {
+        const err = new Error('This payment has already been used to activate an account. Please sign in.');
+        err.status = 409;
+        throw err;
+      }
+
+      const [existingUsers] = await conn.execute(`SELECT * FROM users WHERE email = ? LIMIT 1`, [resolvedEmail]);
+      let user;
+      if (existingUsers.length) {
+        user = existingUsers[0];
+        await conn.execute(
+          `UPDATE users SET
+            full_name = COALESCE(NULLIF(?, ''), full_name),
+            phone = COALESCE(NULLIF(?, ''), phone),
+            google_id = COALESCE(?, google_id),
+            password_hash = COALESCE(?, password_hash),
+            last_login_at = NOW()
+           WHERE id = ?`,
+          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', googleId, passwordHash, user.id]
+        );
+        const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [user.id]);
+        user = uRows[0];
+      } else {
+        const [uRes] = await conn.execute(
+          `INSERT INTO users (email, full_name, phone, google_id, role, password_hash, is_active, last_login_at)
+           VALUES (?, ?, ?, ?, 'OWNER', ?, 1, NOW())`,
+          [resolvedEmail, resolvedName || order.buyer_name || 'Business Owner', phone || order.buyer_phone || '', googleId, passwordHash]
+        );
+        const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [uRes.insertId]);
+        user = uRows[0];
+      }
+
+      const expiresAt = new Date(Date.now() + Number(order.duration_days || 365) * 24 * 60 * 60 * 1000);
+      const [subRes] = await conn.execute(
+        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+         VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+        [user.id, order.plan_code, order.plan_name, order.amount_inr, order.ai_credits_total, order.razorpay_order_id, order.razorpay_payment_id, expiresAt]
+      );
+
+      const [existingCompanies] = await conn.execute(`SELECT * FROM companies WHERE owner_user_id = ? LIMIT 1`, [user.id]);
+      let company = existingCompanies[0] || null;
+      if (!company && order.buyer_company) {
+        const [cRes] = await conn.execute(
+          `INSERT INTO companies (owner_user_id, legal_name, gstin, email, phone, onboarding_completed)
+           VALUES (?, ?, ?, ?, ?, 0)`,
+          [user.id, order.buyer_company, order.buyer_gstin || '', resolvedEmail, phone || order.buyer_phone || '']
+        );
+        await conn.execute(`INSERT INTO company_users (company_id, user_id, role, status) VALUES (?, ?, 'OWNER', 'ACTIVE')`, [cRes.insertId, user.id]);
+        const [cRows] = await conn.execute(`SELECT * FROM companies WHERE id = ?`, [cRes.insertId]);
+        company = cRows[0];
+      }
+
+      await conn.execute(
+        `UPDATE paid_orders SET status = 'ACTIVATED', activated_user_id = ?, activated_at = NOW() WHERE id = ?`,
+        [user.id, order.id]
+      );
+
+      const [subRows] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [subRes.insertId]);
+      return { user, subscription: subRows[0], company };
+    });
+
+    const token = signToken(result.user);
+    res.status(201).json({
+      token,
+      user: result.user,
+      subscription: result.subscription,
+      company: result.company,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/razorpay/webhook', async (req, res, next) => {
+  try {
+    const signature = req.headers['x-razorpay-signature'];
+    if (env.razorpayWebhookSecret && signature) {
+      const expected = crypto
+        .createHmac('sha256', env.razorpayWebhookSecret)
+        .update(JSON.stringify(req.body))
+        .digest('hex');
+      if (expected !== signature) {
+        return res.status(400).json({ error: 'Invalid webhook signature' });
+      }
+    }
+    res.json({ received: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/subscription', requireAuth, async (req, res, next) => {
+  try {
+    const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [req.user.id]);
+    const plan = await getActivePlan();
+    res.json({
+      current: subs[0] || null,
+      history: subs,
+      plans: [plan],
+      razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subscription/renew/create-order', requireAuth, async (req, res, next) => {
+  try {
+    if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+      return res.status(503).json({
+        error: 'Subscription renewal checkout is currently unavailable.',
+      });
+    }
+    const plan = await getActivePlan();
+    const totalAmount = Number((plan.priceInr * (1 + plan.gstPct / 100)).toFixed(2));
+    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: Math.round(totalAmount * 100),
+        currency: 'INR',
+        receipt: `ren_${req.user.id}_${Date.now()}`,
+      }),
+    });
+    const rzpData = await rzpRes.json();
+    if (!rzpRes.ok) return res.status(502).json({ error: rzpData?.error?.description || 'Razorpay order failed.' });
+    res.json({ orderId: rzpData.id, amountPaise: rzpData.amount, currency: rzpData.currency, keyId: env.razorpayKeyId, plan });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subscription/renew/verify', requireAuth, async (req, res, next) => {
+  try {
+    if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+    const expected = crypto
+      .createHmac('sha256', env.razorpayKeySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+    if (expected !== razorpay_signature) {
+      return res.status(400).json({ error: 'Invalid Razorpay signature.' });
+    }
+    const plan = await getActivePlan();
+    const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+    await query(
+      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+       VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+      [req.user.id, plan.code, plan.name, plan.priceInr, plan.aiCredits, razorpay_order_id, razorpay_payment_id, expiresAt]
+    );
+    const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [req.user.id]);
+    res.json({ subscription: subs[0], message: `Renewed ${plan.name} successfully.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

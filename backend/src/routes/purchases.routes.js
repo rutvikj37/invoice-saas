@@ -1,0 +1,566 @@
+import fs from 'fs';
+import multer from 'multer';
+import { Router } from 'express';
+import { env } from '../config/env.js';
+import { query, withTransaction } from '../db/pool.js';
+import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
+import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
+import { createNotification, logAudit } from '../services/auditService.js';
+import {
+  findDuplicateScanByHash,
+  UploadValidationError,
+  validateUploadedFile,
+} from '../services/documentValidationService.js';
+import {
+  createShortLivedDocumentUrl,
+  resolveLocalPrivatePath,
+  storePrivateDocument,
+  verifyLocalFileAccess,
+} from '../services/documentStorageService.js';
+import { getGeminiHealth } from '../services/geminiInvoiceService.js';
+import { enqueueScanJob, getQueueStatus } from '../services/ocrQueueService.js';
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: env.maxUploadSizeBytes, files: 20 },
+});
+
+const router = Router();
+
+// Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
+router.get('/scans/:id/file', async (req, res, next) => {
+  try {
+    const { exp, sig } = req.query;
+    const rows = await query(`SELECT * FROM ai_bill_scans WHERE id = ? LIMIT 1`, [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
+    const scan = rows[0];
+
+    if (!verifyLocalFileAccess({ scanId: scan.id, companyId: scan.company_id, exp, sig })) {
+      return res.status(403).json({ error: 'Signed document URL is invalid or expired.' });
+    }
+
+    if (scan.storage_provider === 'S3') {
+      const signed = await createShortLivedDocumentUrl(scan, 60);
+      return res.redirect(signed);
+    }
+
+    const filePath = resolveLocalPrivatePath(scan.storage_key) || scan.file_path;
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Stored document file not found.' });
+    }
+
+    res.setHeader('Content-Type', scan.file_mime || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${scan.file_name.replace(/"/g, '')}"`);
+    res.setHeader('Cache-Control', 'no-store, private');
+    fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.use(requireAuth, requireCompany);
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    return requireActiveSubscription(req, res, next);
+  }
+  next();
+});
+
+router.get('/ocr-health', async (_req, res, next) => {
+  try {
+    const ocrHealth = getGeminiHealth();
+    const q = getQueueStatus();
+    res.json({
+      ocrService: ocrHealth,
+      queue: {
+        mode: 'TECHX_QUEUE',
+        pendingJobs: q.pendingLocalJobs,
+        activeWorkers: q.activeLocalWorkers,
+      },
+      limits: {
+        maxFileSizeBytes: env.maxUploadSizeBytes,
+        maxPdfPages: env.maxPdfPages,
+        presignExpirySeconds: env.presignExpirySeconds,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/bills', async (req, res, next) => {
+  try {
+    const { status, search } = req.query;
+    let sql = `
+      SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
+      FROM purchase_bills pb
+      JOIN parties p ON p.id = pb.vendor_id
+      WHERE pb.company_id = ?
+    `;
+    const params = [req.company.id];
+    if (status && status !== 'ALL') {
+      sql += ` AND pb.status = ?`;
+      params.push(status);
+    }
+    if (search) {
+      sql += ` AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?)`;
+      const term = `%${search}%`;
+      params.push(term, term, term);
+    }
+    sql += ` ORDER BY pb.bill_date DESC, pb.id DESC`;
+    const bills = await query(sql, params);
+    res.json({ bills });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/bills/:id', async (req, res, next) => {
+  try {
+    const rows = await query(
+      `SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin, p.billing_address AS vendor_address
+       FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
+       WHERE pb.id = ? AND pb.company_id = ? LIMIT 1`,
+      [req.params.id, req.company.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Purchase bill not found.' });
+    const items = await query(`SELECT * FROM purchase_bill_items WHERE bill_id = ?`, [rows[0].id]);
+    res.json({ bill: rows[0], items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/bills', async (req, res, next) => {
+  try {
+    const {
+      vendorId,
+      vendorInvoiceNo,
+      billDate,
+      dueDate,
+      placeOfSupplyCode,
+      status = 'APPROVED',
+      entrySource = 'MANUAL',
+      aiScanId = null,
+      notes = '',
+      items = [],
+    } = req.body;
+
+    if (!vendorId || !vendorInvoiceNo || !items.length) {
+      return res.status(400).json({ error: 'Vendor, vendor invoice number, and at least one item are required.' });
+    }
+
+    const dup = await query(
+      `SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND vendor_invoice_no = ? LIMIT 1`,
+      [req.company.id, vendorId, vendorInvoiceNo]
+    );
+    if (dup.length) {
+      return res.status(409).json({ error: `Duplicate vendor bill ${vendorInvoiceNo} already exists.` });
+    }
+
+    const vendors = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [vendorId, req.company.id]);
+    if (!vendors.length) return res.status(404).json({ error: 'Vendor not found.' });
+    const vendor = vendors[0];
+
+    const posCode = String(placeOfSupplyCode || vendor.state_code || req.company.state_code || '27').padStart(2, '0');
+    const posName = getStateName(posCode);
+
+    const calc = calculateInvoiceTotals({
+      companyStateCode: req.company.state_code || '27',
+      placeOfSupplyCode: posCode,
+      priceMode: 'EXCLUSIVE',
+      autoRoundOff: Boolean(req.company.auto_round_off),
+      items,
+    });
+
+    const billNumber = `${req.company.purchase_prefix || 'PUR-2025-'}${req.company.next_purchase_seq || 214}`;
+
+    const billId = await withTransaction(async (conn) => {
+      const [ins] = await conn.execute(
+        `INSERT INTO purchase_bills (
+          company_id, vendor_id, bill_number, vendor_invoice_no, financial_year, bill_date, due_date,
+          place_of_supply_code, place_of_supply_name, supply_type,
+          taxable_total, cgst_total, sgst_total, igst_total, round_off, grand_total,
+          paid_amount, balance_due, status, payment_status, entry_source, ai_scan_id, notes, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
+        [
+          req.company.id,
+          vendorId,
+          billNumber,
+          vendorInvoiceNo,
+          req.company.financial_year,
+          billDate || new Date().toISOString().slice(0, 10),
+          dueDate || billDate || new Date().toISOString().slice(0, 10),
+          posCode,
+          posName,
+          calc.supplyType,
+          calc.taxableTotal,
+          calc.cgstTotal,
+          calc.sgstTotal,
+          calc.igstTotal,
+          calc.roundOff,
+          calc.grandTotal,
+          calc.grandTotal,
+          status,
+          entrySource,
+          aiScanId,
+          notes,
+          req.user.id,
+        ]
+      );
+      for (const l of calc.items) {
+        await conn.execute(
+          `INSERT INTO purchase_bill_items (bill_id, item_id, item_name, hsn_sac, qty, unit, rate, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
+        );
+        if (status === 'APPROVED' && l.itemId) {
+          await conn.execute(
+            `UPDATE items SET stock_qty = stock_qty + ? WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
+            [l.qty, l.itemId, req.company.id]
+          );
+        }
+      }
+      await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [req.company.id]);
+      if (aiScanId) {
+        await conn.execute(
+          `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ? WHERE id = ? AND company_id = ?`,
+          [ins.insertId, aiScanId, req.company.id]
+        );
+      }
+      return ins.insertId;
+    });
+
+    await logAudit({
+      companyId: req.company.id,
+      userId: req.user.id,
+      actorName: req.user.full_name,
+      entityType: 'PURCHASE_BILL',
+      entityId: billId,
+      action: entrySource === 'AI_SCAN' ? 'AI_BILL_APPROVED' : 'PURCHASE_BILL_CREATED',
+      details: { billNumber, vendorInvoiceNo, grandTotal: calc.grandTotal },
+    });
+
+    const rows = await query(`SELECT pb.*, p.name AS vendor_name FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.id = ?`, [billId]);
+    res.status(201).json({ bill: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// AI Purchase Bill Scanner (Gemini 2.5 Flash Pipeline)
+router.get('/scans', async (req, res, next) => {
+  try {
+    const scans = await query(
+      `SELECT s.*, p.name AS matched_vendor_name
+       FROM ai_bill_scans s
+       LEFT JOIN parties p ON p.id = s.matched_vendor_id
+       WHERE s.company_id = ?
+       ORDER BY s.id DESC
+       LIMIT 60`,
+      [req.company.id]
+    );
+    const enriched = await Promise.all(
+      scans.map(async (s) => ({
+        ...s,
+        signed_file_url: await createShortLivedDocumentUrl(s),
+      }))
+    );
+    const batches = await query(
+      `SELECT * FROM ai_scan_batches WHERE company_id = ? ORDER BY id DESC LIMIT 15`,
+      [req.company.id]
+    );
+    res.json({ scans: enriched, batches });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/scans/:id', async (req, res, next) => {
+  try {
+    const rows = await query(
+      `SELECT s.*, p.name AS matched_vendor_name
+       FROM ai_bill_scans s
+       LEFT JOIN parties p ON p.id = s.matched_vendor_id
+       WHERE s.id = ? AND s.company_id = ? LIMIT 1`,
+      [req.params.id, req.company.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Scan record not found.' });
+    const pages = await query(
+      `SELECT * FROM ai_scan_pages WHERE scan_id = ? ORDER BY page_number ASC`,
+      [rows[0].id]
+    );
+    const signed_file_url = await createShortLivedDocumentUrl(rows[0]);
+    res.json({ scan: { ...rows[0], signed_file_url }, pages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/scans/upload',
+  upload.fields([
+    { name: 'files', maxCount: 20 },
+    { name: 'file', maxCount: 1 },
+  ]),
+  async (req, res, next) => {
+    try {
+      const files = [...(req.files?.files || []), ...(req.files?.file || [])];
+      if (!files.length) {
+        return res.status(400).json({ error: 'Please select at least one PDF, PNG, JPG, or JPEG purchase invoice.' });
+      }
+
+      const allowDuplicate = String(req.body.allowDuplicate || '').toLowerCase() === 'true';
+      const sub = req.subscription;
+      let creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+
+      const uploadedScans = [];
+      const duplicates = [];
+      const rejected = [];
+
+      let batchId = null;
+      if (files.length > 1) {
+        const batchIns = await query(
+          `INSERT INTO ai_scan_batches (company_id, user_id, total_files, status) VALUES (?, ?, ?, 'QUEUED')`,
+          [req.company.id, req.user.id, files.length]
+        );
+        batchId = batchIns.insertId;
+      }
+
+      const seenBatchHashes = new Set();
+
+      for (const file of files) {
+        try {
+          const validated = validateUploadedFile(file);
+
+          if (seenBatchHashes.has(validated.sha256Hash)) {
+            duplicates.push({
+              fileName: file.originalname,
+              sha256Hash: validated.sha256Hash,
+              reason: 'Duplicate file within the same upload batch.',
+            });
+            continue;
+          }
+          seenBatchHashes.add(validated.sha256Hash);
+
+          const existingDup = await findDuplicateScanByHash(req.company.id, validated.sha256Hash);
+          if (existingDup && !allowDuplicate) {
+            duplicates.push({
+              fileName: file.originalname,
+              sha256Hash: validated.sha256Hash,
+              existingScanId: existingDup.id,
+              existingFileName: existingDup.file_name,
+              existingStatus: existingDup.status,
+              reason: `Identical document (${existingDup.file_name}, scan #${existingDup.id}) was already uploaded.`,
+            });
+            continue;
+          }
+
+          if (creditsRemaining < validated.estimatedPages) {
+            rejected.push({
+              fileName: file.originalname,
+              code: 'NO_AI_CREDITS',
+              error: `Insufficient AI scan credits (${creditsRemaining} remaining, ${validated.estimatedPages} page(s) estimated).`,
+            });
+            continue;
+          }
+
+          const stored = await storePrivateDocument({
+            companyId: req.company.id,
+            originalName: file.originalname,
+            mimeType: validated.canonicalMime,
+            buffer: file.buffer,
+          });
+
+          const scanId = await withTransaction(async (conn) => {
+            const [ins] = await conn.execute(
+              `INSERT INTO ai_bill_scans (
+                 company_id, user_id, batch_id, file_name, file_mime, file_size, file_path,
+                 sha256_hash, storage_provider, storage_key, is_duplicate, duplicate_of_scan_id,
+                 page_count, credits_used, status
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED')`,
+              [
+                req.company.id,
+                req.user.id,
+                batchId,
+                file.originalname,
+                validated.canonicalMime,
+                validated.fileSize,
+                stored.localPath || '',
+                validated.sha256Hash,
+                stored.storageProvider,
+                stored.storageKey,
+                existingDup ? 1 : 0,
+                existingDup?.id || null,
+                validated.estimatedPages,
+                validated.estimatedPages,
+              ]
+            );
+            if (sub) {
+              await conn.execute(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [
+                validated.estimatedPages,
+                sub.id,
+              ]);
+              creditsRemaining -= validated.estimatedPages;
+            }
+            return ins.insertId;
+          });
+
+          await enqueueScanJob(scanId);
+          const rows = await query(`SELECT * FROM ai_bill_scans WHERE id = ?`, [scanId]);
+          const scanRow = {
+            ...rows[0],
+            signed_file_url: await createShortLivedDocumentUrl(rows[0]),
+          };
+          uploadedScans.push(scanRow);
+        } catch (err) {
+          if (err instanceof UploadValidationError) {
+            rejected.push({
+              fileName: file.originalname,
+              code: err.code,
+              error: err.message,
+              status: err.status,
+            });
+          } else {
+            rejected.push({
+              fileName: file.originalname,
+              code: 'UPLOAD_FAILED',
+              error: err.message,
+              status: 500,
+            });
+          }
+        }
+      }
+
+      if (batchId) {
+        const failedCnt = rejected.length;
+        const batchStatus = uploadedScans.length === 0 ? 'FAILED' : 'PROCESSING';
+        await query(`UPDATE ai_scan_batches SET failed_files = ?, status = ? WHERE id = ?`, [
+          failedCnt,
+          batchStatus,
+          batchId,
+        ]);
+      }
+
+      // If single file upload failed validation or was a duplicate, surface clear HTTP status
+      if (files.length === 1 && uploadedScans.length === 0) {
+        if (duplicates.length > 0) {
+          return res.status(409).json({
+            error: duplicates[0].reason,
+            code: 'DUPLICATE_DOCUMENT',
+            duplicates,
+          });
+        }
+        if (rejected.length > 0) {
+          const st = rejected[0].code === 'NO_AI_CREDITS' ? 402 : rejected[0].status || 400;
+          return res.status(st).json({
+            error: rejected[0].error,
+            code: rejected[0].code,
+            rejected,
+          });
+        }
+      }
+
+      res.status(202).json({
+        batchId,
+        scan: uploadedScans[0] || null,
+        scans: uploadedScans,
+        duplicates,
+        rejected,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post('/scans/:id/cancel', async (req, res, next) => {
+  try {
+    const result = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute(
+        `SELECT * FROM ai_bill_scans WHERE id = ? AND company_id = ? LIMIT 1`,
+        [req.params.id, req.company.id]
+      );
+      if (!rows.length) return { notFound: true };
+      const scan = rows[0];
+      const [upd] = await conn.execute(
+        `UPDATE ai_bill_scans SET status = 'CANCELLED' WHERE id = ? AND company_id = ? AND status = 'QUEUED'`,
+        [scan.id, req.company.id]
+      );
+      if (!upd.affectedRows) {
+        return { conflict: true, currentStatus: scan.status };
+      }
+      if (Number(scan.credits_used || 0) > 0) {
+        await conn.execute(
+          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+          [scan.credits_used, req.user.id]
+        );
+        await conn.execute(`UPDATE ai_bill_scans SET credits_used = 0 WHERE id = ?`, [scan.id]);
+      }
+      return { cancelled: true };
+    });
+
+    if (result.notFound) return res.status(404).json({ error: 'Scan not found.' });
+    if (result.conflict) {
+      return res.status(409).json({
+        error: `Cannot cancel scan because it is already ${result.currentStatus}. Only QUEUED jobs can be cancelled.`,
+      });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/scans/:id/retry', async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT * FROM ai_bill_scans WHERE id = ? AND company_id = ? LIMIT 1`, [
+      req.params.id,
+      req.company.id,
+    ]);
+    if (!rows.length) return res.status(404).json({ error: 'Scan not found.' });
+    const scan = rows[0];
+    if (!['FAILED', 'CANCELLED'].includes(scan.status)) {
+      return res.status(409).json({ error: `Cannot retry scan in status ${scan.status}.` });
+    }
+
+    const pages = Math.max(1, Number(scan.page_count || 1));
+    const sub = req.subscription;
+    const creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+    if (creditsRemaining < pages) {
+      return res.status(402).json({ error: 'Insufficient AI scan credits to retry.', code: 'NO_AI_CREDITS' });
+    }
+
+    await withTransaction(async (conn) => {
+      await conn.execute(
+        `UPDATE ai_bill_scans SET status = 'QUEUED', credits_used = ?, error_message = NULL WHERE id = ?`,
+        [pages, scan.id]
+      );
+      if (sub) {
+        await conn.execute(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [
+          pages,
+          sub.id,
+        ]);
+      }
+    });
+
+    await enqueueScanJob(scan.id);
+    res.json({ success: true, status: 'QUEUED' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/scans/:id/reject', async (req, res, next) => {
+  try {
+    await query(`UPDATE ai_bill_scans SET status = 'REJECTED' WHERE id = ? AND company_id = ?`, [
+      req.params.id,
+      req.company.id,
+    ]);
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

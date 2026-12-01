@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /pricing
+Allow: /login
+Disallow: /admin
+Disallow: /dashboard
+Sitemap: https://techxinvoice.ai/sitemap.xml
