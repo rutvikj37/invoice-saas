@@ -26,8 +26,8 @@ async function bootstrap() {
     console.error('[OCR Queue] Initialization warning:', err.message);
   }
 
-  app.listen(env.port, () => {
-    console.log(`TechX Invoice AI backend running at http://localhost:${env.port}`);
+  app.listen(env.port, env.host, () => {
+    console.log(`TechX Invoice AI backend running at http://${env.host}:${env.port}`);
     startRecurringScheduler();
   });
 }

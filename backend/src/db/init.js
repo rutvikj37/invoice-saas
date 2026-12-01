@@ -12,8 +12,7 @@ async function init() {
   const sql = rawSql.replace(/`techx_invoice_ai`/g, `\`${env.db.database}\``);
 
   const connection = await mysql.createConnection({
-    host: env.db.host,
-    port: env.db.port,
+    ...(env.db.socket ? { socketPath: env.db.socket } : { host: env.db.host, port: env.db.port }),
     user: env.db.user,
     password: env.db.password,
     multipleStatements: true,
