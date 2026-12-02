@@ -482,6 +482,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Razorpay Checkout Orders ({(overview.paidOrders || []).length})
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -508,6 +509,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Platform Subscription Settlement History */}
@@ -515,6 +517,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Platform Subscription Payments & Razorpay Settlements
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -541,6 +544,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -779,6 +783,7 @@ export function AdminConsolePage() {
                 <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                   Recent Platform AI Bill Scans
                 </div>
+                <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -805,6 +810,7 @@ export function AdminConsolePage() {
                     )}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           );
@@ -855,6 +861,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Immutable Operator & Workspace Audit Trail
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -879,6 +886,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -922,7 +930,7 @@ export function AdminConsolePage() {
               <h3 className="font-title text-title-md mb-2 flex items-center gap-2">
                 <ShoppingBag className="w-4 h-4 text-light-primary" /> Client Purchase Bills ({selectedClient.purchases.length})
               </h3>
-              <div className="border border-light-outline-variant rounded-lg overflow-hidden">
+              <div className="border border-light-outline-variant rounded-lg overflow-x-auto">
                 <table className="w-full text-left border-collapse text-body-sm">
                   <thead>
                     <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -959,7 +967,7 @@ export function AdminConsolePage() {
               <h3 className="font-title text-title-md mb-2 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-success" /> Client Sales Invoices ({selectedClient.invoices.length})
               </h3>
-              <div className="border border-light-outline-variant rounded-lg overflow-hidden">
+              <div className="border border-light-outline-variant rounded-lg overflow-x-auto">
                 <table className="w-full text-left border-collapse text-body-sm">
                   <thead>
                     <tr className="bg-light-surface-container border-b border-light-outline-variant">

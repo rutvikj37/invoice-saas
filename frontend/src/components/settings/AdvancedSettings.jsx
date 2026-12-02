@@ -6,7 +6,7 @@ import { Toggle } from '../common/Modal.jsx';
 import { CURRENCIES, DATE_FORMATS, formatDateWith, INDIAN_STATES } from '../../utils/format.js';
 import { DOCUMENT_LANGUAGES, resolvePdfSettings, SECTION_LABELS, TEMPLATE_PRESETS } from '../../utils/pdfSettings.js';
 
-const card = 'bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5';
+const card = 'bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5';
 const saveBtn = 'h-10 px-5 rounded-lg bg-brand-crimson hover:bg-brand-crimson-dark text-white font-semibold text-[13.5px] shadow-sm transition-colors';
 
 function SaveBar({ saving, onSave }) {
@@ -32,8 +32,8 @@ function L({ label, children, className = '', labelCls }) {
 export function AddressSection({ form, setForm, fieldCls, labelCls }) {
   const same = form.shipping_same_as_billing !== 0 && form.shipping_same_as_billing !== false;
   return (
-    <div className="flex flex-col gap-4 pt-4 border-t border-slate-200">
-      <h3 className="font-headline text-[14px] font-semibold text-slate-900">Addresses & contact</h3>
+    <div className="flex flex-col gap-4 pt-4 border-t border-light-outline-variant">
+      <h3 className="font-headline text-[14px] font-semibold text-light-on-surface">Addresses & contact</h3>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <L label="Address line 2" labelCls={labelCls} className="sm:col-span-2">
           <input value={form.address_line2 || ''} onChange={(e) => setForm({ ...form, address_line2: e.target.value })} className={fieldCls} />
@@ -54,7 +54,7 @@ export function AddressSection({ form, setForm, fieldCls, labelCls }) {
       {!same && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <L label="Shipping address" labelCls={labelCls} className="sm:col-span-3">
-            <textarea rows={2} value={form.shipping_address || ''} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} className="p-2.5 rounded-lg border border-slate-200 bg-white text-[13px]" />
+            <textarea rows={2} value={form.shipping_address || ''} onChange={(e) => setForm({ ...form, shipping_address: e.target.value })} className="p-2.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px]" />
           </L>
           <L label="City" labelCls={labelCls}>
             <input value={form.shipping_city || ''} onChange={(e) => setForm({ ...form, shipping_city: e.target.value })} className={fieldCls} />
@@ -86,26 +86,26 @@ const SERIES = [
 
 export function SeriesSection({ form, setForm, fieldCls, labelCls, preview }) {
   return (
-    <div className="flex flex-col gap-4 pt-4 border-t border-slate-200">
+    <div className="flex flex-col gap-4 pt-4 border-t border-light-outline-variant">
       <div>
-        <h3 className="font-headline text-[14px] font-semibold text-slate-900">Other document series</h3>
-        <p className="text-[12px] text-slate-500">Each document type keeps its own numbering. Use {'{FY}'} for the financial year.</p>
+        <h3 className="font-headline text-[14px] font-semibold text-light-on-surface">Other document series</h3>
+        <p className="text-[12px] text-light-outline">Each document type keeps its own numbering. Use {'{FY}'} for the financial year.</p>
       </div>
       <div className="grid grid-cols-1 gap-2">
         {SERIES.map(([key, label]) => (
           <div key={key} className="grid grid-cols-12 gap-3 items-end">
-            <span className="col-span-12 sm:col-span-3 text-[12.5px] font-medium text-slate-700 sm:pb-2">{label}</span>
+            <span className="col-span-12 sm:col-span-3 text-[12.5px] font-medium text-light-on-surface-variant sm:pb-2">{label}</span>
             <L label="Prefix" labelCls={labelCls} className="col-span-5 sm:col-span-4">
               <input value={form[`${key}_prefix`] || ''} onChange={(e) => setForm({ ...form, [`${key}_prefix`]: e.target.value })} className={`${fieldCls} font-mono`} />
             </L>
             <L label="Next #" labelCls={labelCls} className="col-span-3 sm:col-span-2">
               <input type="number" min="1" value={form[`next_${key}_seq`] || 1} onChange={(e) => setForm({ ...form, [`next_${key}_seq`]: Number(e.target.value) })} className={fieldCls} />
             </L>
-            <span className="col-span-4 sm:col-span-3 font-mono text-[12px] text-slate-600 sm:pb-2.5 truncate">{preview(form[`${key}_prefix`], form[`next_${key}_seq`])}</span>
+            <span className="col-span-4 sm:col-span-3 font-mono text-[12px] text-light-on-surface-variant sm:pb-2.5 truncate">{preview(form[`${key}_prefix`], form[`next_${key}_seq`])}</span>
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-light-outline-variant">
         <L label="Payment terms (purchases)" labelCls={labelCls}>
           <input value={form.purchase_payment_terms || ''} onChange={(e) => setForm({ ...form, purchase_payment_terms: e.target.value })} placeholder="Net 30 Days" className={fieldCls} />
         </L>
@@ -127,8 +127,8 @@ export function CurrencyFormatTab({ form, setForm, saving, onSave, fieldCls, lab
   return (
     <div className={card}>
       <div>
-        <h2 className="font-headline text-[15px] font-semibold text-slate-900">Currency & format</h2>
-        <p className="text-[12px] text-slate-500 mt-0.5">How amounts and dates appear across the app and on documents.</p>
+        <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">Currency & format</h2>
+        <p className="text-[12px] text-light-outline mt-0.5">How amounts and dates appear across the app and on documents.</p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <L label="Base currency" labelCls={labelCls}>
@@ -168,7 +168,7 @@ export function CurrencyFormatTab({ form, setForm, saving, onSave, fieldCls, lab
         <Toggle checked={Boolean(form.show_currency_code)} onChange={(v) => setForm({ ...form, show_currency_code: v ? 1 : 0 })} label="Show currency code" />
         <Toggle checked={Boolean(form.multi_currency_enabled)} onChange={(v) => setForm({ ...form, multi_currency_enabled: v ? 1 : 0 })} label="Multi-currency invoices" description="Pick a currency & exchange rate per invoice." />
       </div>
-      <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[13px] flex flex-wrap gap-x-6 gap-y-1">
+      <div className="p-3 rounded-lg bg-light-surface border border-light-outline-variant text-[13px] flex flex-wrap gap-x-6 gap-y-1">
         <span>Amount: <strong className="tabular-nums">{formatted}</strong></span>
         <span>Date: <strong>{formatDateWith(new Date(), form.date_format || 'DD/MM/YYYY')}</strong></span>
       </div>
@@ -187,7 +187,7 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
   const s = useMemo(() => resolvePdfSettings(form.pdf_settings_json), [form.pdf_settings_json]);
   const setS = (patch) => setForm({ ...form, pdf_settings_json: { ...s, ...patch } });
   const setSection = (k, v) => setS({ sections: { ...s.sections, [k]: v } });
-  const sel = 'h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] w-full';
+  const sel = 'h-9 px-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px] w-full';
 
   const sampleInvoice = {
     doc_type: 'TAX_INVOICE', invoice_number: 'TX/26-27/001', invoice_date: new Date(), due_date: new Date(Date.now() + 15 * 86400000),
@@ -200,8 +200,8 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
       <div className={card}>
         <div>
-          <h2 className="font-headline text-[15px] font-semibold text-slate-900">PDF & print design</h2>
-          <p className="text-[12px] text-slate-500 mt-0.5">Applies to on-screen documents, printing, customer links and emailed PDFs.</p>
+          <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">PDF & print design</h2>
+          <p className="text-[12px] text-light-outline mt-0.5">Applies to on-screen documents, printing, customer links and emailed PDFs.</p>
         </div>
         <div>
           <span className={labelCls}>Template</span>
@@ -211,7 +211,7 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
                 key={t}
                 type="button"
                 onClick={() => { setS({ template: t, ...TEMPLATE_PRESETS[t] }); setForm((f) => ({ ...f, invoice_template: t, pdf_settings_json: { ...s, template: t, ...TEMPLATE_PRESETS[t] } })); }}
-                className={`h-16 rounded-lg border-2 text-[12.5px] font-semibold ${s.template === t ? 'border-brand-crimson' : 'border-slate-200'}`}
+                className={`h-16 rounded-lg border-2 text-[12.5px] font-semibold ${s.template === t ? 'border-brand-crimson' : 'border-light-outline-variant'}`}
                 style={{ background: TEMPLATE_PRESETS[t].fillColor, color: TEMPLATE_PRESETS[t].accentColor }}
               >
                 {t.charAt(0) + t.slice(1).toLowerCase()}
@@ -222,7 +222,7 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {[['accentColor', 'Accent / title'], ['textColor', 'Text'], ['borderColor', 'Border'], ['fillColor', 'Fill'], ['fillTextColor', 'Fill text']].map(([k, label]) => (
             <label key={k} className="flex items-center gap-2 text-[12.5px]">
-              <input type="color" value={s[k]} onChange={(e) => setS({ [k]: e.target.value })} className="w-9 h-9 rounded border border-slate-200 p-0.5" />
+              <input type="color" value={s[k]} onChange={(e) => setS({ [k]: e.target.value })} className="w-9 h-9 rounded border border-light-outline-variant p-0.5" />
               {label}
             </label>
           ))}
@@ -257,8 +257,8 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
         </div>
         <SaveBar saving={saving} onSave={onSave} />
       </div>
-      <div className="xl:sticky xl:top-20 bg-white border border-slate-200 rounded-xl p-4 shadow-sm max-h-[calc(100vh-6rem)] overflow-y-auto">
-        <div className="text-[12px] text-slate-500 mb-2">Live preview (sample data)</div>
+      <div className="xl:sticky xl:top-20 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 shadow-sm max-h-[calc(100vh-6rem)] overflow-y-auto">
+        <div className="text-[12px] text-light-outline mb-2">Live preview (sample data)</div>
         <TaxInvoiceSheet compact company={form} settingsOverride={s} invoice={sampleInvoice} items={SAMPLE_ITEMS} />
       </div>
     </div>
@@ -288,8 +288,8 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
   return (
     <div className={card}>
       <div>
-        <h2 className="font-headline text-[15px] font-semibold text-slate-900">Authorised signature</h2>
-        <p className="text-[12px] text-slate-500 mt-0.5">Printed in the signatory box on invoices, estimates, POs and emailed PDFs. Customers can also e-sign estimates from the shared link.</p>
+        <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">Authorised signature</h2>
+        <p className="text-[12px] text-light-outline mt-0.5">Printed in the signatory box on invoices, estimates, POs and emailed PDFs. Customers can also e-sign estimates from the shared link.</p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <L label="Signatory name" labelCls={labelCls}>
@@ -301,18 +301,18 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
       </div>
       {form.signature_image && !editingPad ? (
         <div className="flex flex-wrap items-center gap-3">
-          <img src={form.signature_image} alt="Current signature" className="h-20 max-w-[260px] object-contain border border-slate-200 rounded-lg bg-white p-2" />
+          <img src={form.signature_image} alt="Current signature" className="h-20 max-w-[260px] object-contain border border-light-outline-variant rounded-lg bg-light-surface-container-lowest p-2" />
           <button
             type="button"
             onClick={() => {
               setMode('DRAW');
               setEditingPad(true);
             }}
-            className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-slate-700 hover:bg-slate-50"
+            className="h-9 px-3 rounded-lg border border-light-outline-variant text-[12.5px] text-light-on-surface-variant hover:bg-light-surface"
           >
             Draw new
           </button>
-          <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5">
+          <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-3 rounded-lg border border-light-outline-variant text-[12.5px] text-light-on-surface-variant hover:bg-light-surface inline-flex items-center gap-1.5">
             <Upload className="w-3.5 h-3.5" /> Upload
           </button>
           <button
@@ -321,7 +321,7 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
               setForm({ ...form, signature_image: null });
               setEditingPad(true);
             }}
-            className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-red-700 hover:bg-red-50"
+            className="h-9 px-3 rounded-lg border border-light-outline-variant text-[12.5px] text-red-700 hover:bg-red-50"
           >
             Remove
           </button>
@@ -329,9 +329,9 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="inline-flex rounded-md bg-slate-100 p-1 self-start text-[12.5px]">
+          <div className="inline-flex rounded-md bg-light-surface-container p-1 self-start text-[12.5px]">
             {[['DRAW', 'Draw'], ['UPLOAD', 'Upload image']].map(([v, l]) => (
-              <button key={v} type="button" onClick={() => setMode(v)} className={`px-3 py-1 rounded ${mode === v ? 'bg-white shadow-sm font-semibold' : ''}`}>{l}</button>
+              <button key={v} type="button" onClick={() => setMode(v)} className={`px-3 py-1 rounded ${mode === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
             ))}
           </div>
           {mode === 'DRAW' ? (
@@ -345,7 +345,7 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
             </div>
           ) : (
             <div>
-              <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-4 rounded-lg border border-slate-200 text-[12.5px] inline-flex items-center gap-1.5"><Upload className="w-3.5 h-3.5" /> Choose image</button>
+              <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-4 rounded-lg border border-light-outline-variant text-[12.5px] inline-flex items-center gap-1.5"><Upload className="w-3.5 h-3.5" /> Choose image</button>
               <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
             </div>
           )}
@@ -384,18 +384,18 @@ export function EmailTemplateSection({ form, setForm, saving, onSave, fieldCls, 
   return (
     <div className={card}>
       <div>
-        <h2 className="font-headline text-[15px] font-semibold text-slate-900">Invoice email template</h2>
-        <p className="text-[12px] text-slate-500 mt-0.5">Used when you email a document and for automatic recurring invoices.</p>
+        <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">Invoice email template</h2>
+        <p className="text-[12px] text-light-outline mt-0.5">Used when you email a document and for automatic recurring invoices.</p>
       </div>
       <L label="Subject" labelCls={labelCls}>
         <input value={form.email_subject_template ?? DEFAULT_EMAIL_SUBJECT} onChange={(e) => setForm({ ...form, email_subject_template: e.target.value })} className={fieldCls} />
       </L>
       <L label="Message" labelCls={labelCls}>
-        <textarea ref={bodyRef} rows={9} value={form.email_body_template ?? DEFAULT_EMAIL_BODY} onChange={(e) => setForm({ ...form, email_body_template: e.target.value })} className="p-3 rounded-lg border border-slate-200 bg-white text-[13px] font-mono" />
+        <textarea ref={bodyRef} rows={9} value={form.email_body_template ?? DEFAULT_EMAIL_BODY} onChange={(e) => setForm({ ...form, email_body_template: e.target.value })} className="p-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px] font-mono" />
       </L>
       <div className="flex flex-wrap gap-1.5">
         {PLACEHOLDERS.map((p) => (
-          <button key={p} type="button" onClick={() => insert(p)} className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 font-mono text-[11.5px]">{p}</button>
+          <button key={p} type="button" onClick={() => insert(p)} className="px-2 py-0.5 rounded bg-light-surface-container hover:bg-light-surface-container-high font-mono text-[11.5px]">{p}</button>
         ))}
       </div>
       <Toggle checked={form.email_attach_pdf !== 0 && form.email_attach_pdf !== false} onChange={(v) => setForm({ ...form, email_attach_pdf: v ? 1 : 0 })} label="Attach the PDF to emails" description="Customers get the document as a PDF attachment plus a link to view it online." />
@@ -414,11 +414,11 @@ export const ROLE_INFO = {
 
 export function RoleGuide() {
   return (
-    <div className="bg-white border border-slate-200/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
+    <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
       {Object.entries(ROLE_INFO).map(([role, text]) => (
         <div key={role}>
-          <div className="font-semibold text-slate-900">{role.charAt(0) + role.slice(1).toLowerCase()}</div>
-          <div className="text-slate-600">{text}</div>
+          <div className="font-semibold text-light-on-surface">{role.charAt(0) + role.slice(1).toLowerCase()}</div>
+          <div className="text-light-on-surface-variant">{text}</div>
         </div>
       ))}
     </div>

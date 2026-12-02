@@ -93,10 +93,10 @@ export function ExcelImportButton({
 
       <Modal open={open} onClose={close} title={`Import ${meta?.label || entity} from Excel`} width="max-w-3xl">
         <div className="flex flex-col gap-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg bg-slate-50 border border-slate-200">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg bg-light-surface border border-light-outline-variant">
             <div>
-              <div className="font-semibold text-[13.5px] text-slate-900">1. Download Sample Excel Template (.xlsx)</div>
-              <p className="text-[12px] text-slate-600 mt-0.5">
+              <div className="font-semibold text-[13.5px] text-light-on-surface">1. Download Sample Excel Template (.xlsx)</div>
+              <p className="text-[12px] text-light-on-surface-variant mt-0.5">
                 Includes pre-filled sample data in <strong>Data</strong> sheet and exact field rules in <strong>Field Guide</strong> sheet.
               </p>
             </div>
@@ -104,15 +104,15 @@ export function ExcelImportButton({
               type="button"
               onClick={handleDownloadSample}
               disabled={downloading}
-              className="shrink-0 inline-flex items-center gap-2 h-9 px-3.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[12.5px] font-semibold text-slate-800"
+              className="shrink-0 inline-flex items-center gap-2 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-[12.5px] font-semibold text-light-on-surface"
             >
               <Download className="w-4 h-4 text-emerald-700" />
               {downloading ? 'Downloading…' : 'Download Sample (.xlsx)'}
             </button>
           </div>
 
-          <form onSubmit={handleImport} className="flex flex-col gap-3 p-4 rounded-lg border border-slate-200 bg-white">
-            <div className="font-semibold text-[13.5px] text-slate-900">2. Upload Your Filled Excel (.xlsx) or CSV (.csv)</div>
+          <form onSubmit={handleImport} className="flex flex-col gap-3 p-4 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest">
+            <div className="font-semibold text-[13.5px] text-light-on-surface">2. Upload Your Filled Excel (.xlsx) or CSV (.csv)</div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <input
                 ref={inputRef}
@@ -123,7 +123,7 @@ export function ExcelImportButton({
                   setError('');
                   setResult(null);
                 }}
-                className="flex-1 text-[12.5px] text-slate-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-md file:border file:border-slate-300 file:text-[12.5px] file:font-semibold file:bg-slate-50 file:text-slate-800 hover:file:bg-slate-100"
+                className="flex-1 text-[12.5px] text-light-on-surface-variant file:mr-3 file:py-2 file:px-3.5 file:rounded-md file:border file:border-light-outline-variant file:text-[12.5px] file:font-semibold file:bg-light-surface file:text-light-on-surface hover:file:bg-light-surface-container"
               />
               <button
                 type="submit"
@@ -164,28 +164,28 @@ export function ExcelImportButton({
 
           {meta?.fields?.length > 0 && (
             <div className="flex flex-col gap-2">
-              <div className="font-semibold text-[13px] text-slate-900">Excel Column Field Names Reference</div>
-              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-64 overflow-y-auto">
+              <div className="font-semibold text-[13px] text-light-on-surface">Excel Column Field Names Reference</div>
+              <div className="border border-light-outline-variant rounded-lg overflow-x-auto max-h-64 overflow-y-auto">
                 <table className="w-full text-left border-collapse text-[12px]">
-                  <thead className="bg-slate-100 sticky top-0">
+                  <thead className="bg-light-surface-container sticky top-0">
                     <tr>
-                      <th className="px-3 py-2 font-semibold text-slate-700">Field Name (Column Header)</th>
-                      <th className="px-3 py-2 font-semibold text-slate-700">Required</th>
-                      <th className="px-3 py-2 font-semibold text-slate-700">Example</th>
-                      <th className="px-3 py-2 font-semibold text-slate-700">Notes</th>
+                      <th className="px-3 py-2 font-semibold text-light-on-surface-variant">Field Name (Column Header)</th>
+                      <th className="px-3 py-2 font-semibold text-light-on-surface-variant">Required</th>
+                      <th className="px-3 py-2 font-semibold text-light-on-surface-variant">Example</th>
+                      <th className="px-3 py-2 font-semibold text-light-on-surface-variant">Notes</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-light-outline-variant">
                     {meta.fields.map((f) => (
-                      <tr key={f.key} className="hover:bg-slate-50">
-                        <td className="px-3 py-1.5 font-mono text-[11.5px] font-semibold text-slate-900">{f.key}</td>
+                      <tr key={f.key} className="hover:bg-light-surface">
+                        <td className="px-3 py-1.5 font-mono text-[11.5px] font-semibold text-light-on-surface">{f.key}</td>
                         <td className="px-3 py-1.5">
-                          <span className={`inline-block px-1.5 py-0.5 rounded text-[10.5px] font-semibold ${f.required ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>
+                          <span className={`inline-block px-1.5 py-0.5 rounded text-[10.5px] font-semibold ${f.required ? 'bg-red-100 text-red-800' : 'bg-light-surface-container text-light-on-surface-variant'}`}>
                             {f.required ? 'REQUIRED' : 'Optional'}
                           </span>
                         </td>
-                        <td className="px-3 py-1.5 font-mono text-[11px] text-slate-600">{f.example || '—'}</td>
-                        <td className="px-3 py-1.5 text-slate-600">{f.description}</td>
+                        <td className="px-3 py-1.5 font-mono text-[11px] text-light-on-surface-variant">{f.example || '—'}</td>
+                        <td className="px-3 py-1.5 text-light-on-surface-variant">{f.description}</td>
                       </tr>
                     ))}
                   </tbody>

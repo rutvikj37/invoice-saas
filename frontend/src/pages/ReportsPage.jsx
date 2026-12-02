@@ -207,7 +207,7 @@ function GstReports() {
       </div>
 
       {tab === 'GSTR1' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -236,7 +236,7 @@ function GstReports() {
       )}
 
       {tab === 'GSTR3B' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -275,7 +275,7 @@ function GstReports() {
       )}
 
       {tab === 'HSN' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -314,7 +314,7 @@ function GstReports() {
       )}
 
       {tab === 'SALES' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -341,7 +341,7 @@ function GstReports() {
       )}
 
       {tab === 'PURCHASES' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">

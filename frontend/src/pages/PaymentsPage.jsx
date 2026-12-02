@@ -25,6 +25,7 @@ export function PaymentsPage() {
   const [refNo, setRefNo] = useState('');
 
   const [remindingId, setRemindingId] = useState(null);
+  const [contactModal, setContactModal] = useState(null); // { channel: 'EMAIL'|'WHATSAPP', rec, value }
   const [receiptPay, setReceiptPay] = useState(null);
   const [notice, setNotice] = useState(null);
   const [error, setError] = useState('');
@@ -93,13 +94,7 @@ export function PaymentsPage() {
     }
   };
 
-  const handleSendReminder = async (rec) => {
-    let toEmail = rec.party_email || '';
-    if (!toEmail) {
-      const entered = window.prompt(`No email saved for "${rec.party_name}". Enter customer email for reminder:`);
-      if (!entered) return;
-      toEmail = entered.trim();
-    }
+  const submitEmailReminder = async (rec, toEmail) => {
     setError('');
     setRemindingId(rec.id);
     try {
@@ -119,13 +114,16 @@ export function PaymentsPage() {
     }
   };
 
-  const handleWhatsAppReminder = (rec) => {
-    let phone = rec.party_phone || '';
-    if (!phone) {
-      const entered = window.prompt(`No mobile number saved for "${rec.party_name}". Enter 10-digit WhatsApp number:`);
-      if (!entered) return;
-      phone = entered.trim();
+  const handleSendReminder = (rec) => {
+    const toEmail = String(rec.party_email || '').trim();
+    if (!toEmail) {
+      setContactModal({ channel: 'EMAIL', rec, value: '' });
+      return;
     }
+    submitEmailReminder(rec, toEmail);
+  };
+
+  const launchWhatsAppReminder = (rec, rawPhone) => {
     const shareUrl = rec.public_token ? `${window.location.origin}/preview/${rec.public_token}` : '';
     const msg = buildWhatsAppMessage({
       template: company?.whatsapp_reminder_template,
@@ -134,12 +132,21 @@ export function PaymentsPage() {
       company: company || {},
       shareUrl,
     });
-    const url = buildWhatsAppUrl(phone, msg);
+    const url = buildWhatsAppUrl(rawPhone, msg);
     if (!url) {
       setError('Invalid WhatsApp phone number. Enter a valid 10-digit mobile number.');
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleWhatsAppReminder = (rec) => {
+    const phone = String(rec.party_phone || '').trim();
+    if (!phone) {
+      setContactModal({ channel: 'WHATSAPP', rec, value: '' });
+      return;
+    }
+    launchWhatsAppReminder(rec, phone);
   };
 
   const exportCsv = () => {
@@ -504,6 +511,53 @@ export function PaymentsPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Missing Contact Modal for Reminders */}
+      {contactModal && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const val = contactModal.value.trim();
+              if (!val) return;
+              const { channel, rec } = contactModal;
+              setContactModal(null);
+              if (channel === 'EMAIL') submitEmailReminder(rec, val);
+              else launchWhatsAppReminder(rec, val);
+            }}
+            className="w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="font-title text-title-lg">
+                  {contactModal.channel === 'EMAIL' ? 'Enter Customer Email' : 'Enter WhatsApp Number'}
+                </h2>
+                <p className="text-body-sm text-light-on-surface-variant">
+                  No {contactModal.channel === 'EMAIL' ? 'email' : 'phone number'} is saved on {contactModal.rec.party_name} for {contactModal.rec.invoice_number}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setContactModal(null)} className="p-1 rounded hover:bg-light-surface-container">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type={contactModal.channel === 'EMAIL' ? 'email' : 'tel'}
+              required
+              autoFocus
+              value={contactModal.value}
+              onChange={(e) => setContactModal({ ...contactModal, value: e.target.value })}
+              placeholder={contactModal.channel === 'EMAIL' ? 'accounts@customer.in' : '9876543210'}
+              className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setContactModal(null)} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Cancel</button>
+              <button type="submit" className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+                {contactModal.channel === 'EMAIL' ? 'Send Reminder' : 'Open WhatsApp'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
