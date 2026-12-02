@@ -3,6 +3,7 @@ import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
 import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
+import { normalizeTopupPacks } from './billing.routes.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -298,7 +299,10 @@ router.patch('/admin/tenants/:companyId/subscription', requireSuperAdmin, async 
 router.get('/admin/config', requireSuperAdmin, async (_req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM platform_config WHERE id = 1 LIMIT 1`);
-    res.json({ config: rows[0] || null });
+    const row = rows[0] || null;
+    res.json({
+      config: row ? { ...row, topup_packs: normalizeTopupPacks(row.topup_packs_json) } : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -307,9 +311,12 @@ router.get('/admin/config', requireSuperAdmin, async (_req, res, next) => {
 router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
   try {
     const b = req.body;
+    const packsJson = Array.isArray(b.topup_packs)
+      ? JSON.stringify(normalizeTopupPacks(b.topup_packs, { strict: true }))
+      : null;
     await query(
-      `INSERT INTO platform_config (id, annual_base_price, gst_rate, subscription_days, annual_invoice_limit, default_ai_pages, grace_period_days, primary_domain, public_url, support_email, require_auto_renew_consent, retain_readonly_after_expiry, send_renewal_reminders)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO platform_config (id, annual_base_price, gst_rate, subscription_days, annual_invoice_limit, default_ai_pages, grace_period_days, primary_domain, public_url, support_email, require_auto_renew_consent, retain_readonly_after_expiry, send_renewal_reminders, topup_packs_json)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          annual_base_price = VALUES(annual_base_price),
          gst_rate = VALUES(gst_rate),
@@ -322,7 +329,8 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
          support_email = VALUES(support_email),
          require_auto_renew_consent = VALUES(require_auto_renew_consent),
          retain_readonly_after_expiry = VALUES(retain_readonly_after_expiry),
-         send_renewal_reminders = VALUES(send_renewal_reminders)`,
+         send_renewal_reminders = VALUES(send_renewal_reminders),
+         topup_packs_json = COALESCE(VALUES(topup_packs_json), topup_packs_json)`,
       [
         Number(b.annual_base_price ?? 999),
         Number(b.gst_rate ?? 18),
@@ -336,10 +344,13 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
         b.require_auto_renew_consent ? 1 : 0,
         b.retain_readonly_after_expiry ? 1 : 0,
         b.send_renewal_reminders ? 1 : 0,
+        packsJson,
       ]
     );
     const [cfg] = await query(`SELECT * FROM platform_config WHERE id = 1`);
-    res.json({ config: cfg });
+    res.json({
+      config: cfg ? { ...cfg, topup_packs: normalizeTopupPacks(cfg.topup_packs_json) } : null,
+    });
   } catch (err) {
     next(err);
   }

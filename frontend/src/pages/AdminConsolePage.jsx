@@ -17,6 +17,7 @@ import {
   ShoppingBag,
   Sparkles,
   Sun,
+  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -29,9 +30,15 @@ import { formatDate, formatINR } from '../utils/format.js';
 const TABS = [
   { id: 'OVERVIEW', label: 'Overview & Health', icon: Activity },
   { id: 'CLIENTS', label: 'Clients, Purchases & Revenue', icon: IndianRupee },
-  { id: 'CONFIG', label: 'Plan & Domain Config', icon: Building2 },
+  { id: 'CONFIG', label: 'Plan, Packages & Domain', icon: Building2 },
   { id: 'AI_OPS', label: 'AI Usage & Limits', icon: Cpu },
   { id: 'SUPPORT', label: 'Support & Audit Logs', icon: LifeBuoy },
+];
+
+const DEFAULT_TOPUP_PACKS = [
+  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack', featured: false, enabled: true },
+  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value', featured: true, enabled: true },
+  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume', featured: false, enabled: true },
 ];
 
 export function AdminConsolePage() {
@@ -48,6 +55,7 @@ export function AdminConsolePage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedClient, setSelectedClient] = useState(null); // Drill-down detail
   const [configSaved, setConfigSaved] = useState('');
+  const [configError, setConfigError] = useState('');
   const [ticketReply, setTicketReply] = useState({});
   const [error, setError] = useState('');
 
@@ -102,11 +110,57 @@ export function AdminConsolePage() {
 
   const saveConfig = async (e) => {
     e.preventDefault();
-    const res = await apiRequest('/workspace/admin/config', { method: 'PUT', body: config });
-    setConfig(res.config);
-    setConfigSaved('Commercial plan & domain configuration saved.');
-    setTimeout(() => setConfigSaved(''), 3000);
+    setConfigError('');
+    setConfigSaved('');
+    try {
+      const packs = Array.isArray(config?.topup_packs) && config.topup_packs.length
+        ? config.topup_packs
+        : DEFAULT_TOPUP_PACKS;
+      const res = await apiRequest('/workspace/admin/config', {
+        method: 'PUT',
+        body: { ...config, topup_packs: packs },
+      });
+      setConfig(res.config);
+      setConfigSaved('Commercial plan, AI top-up packs & domain configuration saved.');
+      setTimeout(() => setConfigSaved(''), 3500);
+    } catch (err) {
+      setConfigError(err.message || 'Could not save configuration.');
+    }
   };
+
+  const currentPacks = Array.isArray(config?.topup_packs) && config.topup_packs.length
+    ? config.topup_packs
+    : DEFAULT_TOPUP_PACKS;
+
+  const setPacks = (nextPacks) => setConfig((prev) => ({ ...(prev || {}), topup_packs: nextPacks }));
+
+  const updatePack = (index, patch) => {
+    setPacks(currentPacks.map((pack, i) => (i === index ? { ...pack, ...patch } : pack)));
+  };
+
+  const addPack = () => {
+    const nextCredits = 100;
+    const suffix = currentPacks.length + 1;
+    setPacks([
+      ...currentPacks,
+      {
+        code: `TOPUP_CUSTOM_${suffix}`,
+        name: `${nextCredits} AI Scan Credits`,
+        credits: nextCredits,
+        priceInr: 199,
+        badge: 'Custom Pack',
+        featured: false,
+        enabled: true,
+      },
+    ]);
+  };
+
+  const removePack = (index) => {
+    if (currentPacks.length <= 1) return;
+    setPacks(currentPacks.filter((_, i) => i !== index));
+  };
+
+  const resetPacks = () => setPacks(DEFAULT_TOPUP_PACKS.map((p) => ({ ...p })));
 
   const resolveTicket = async (id, status) => {
     await apiRequest(`/workspace/admin/tickets/${id}`, {
@@ -563,6 +617,12 @@ export function AdminConsolePage() {
               </div>
             </div>
 
+            {configError && (
+              <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">
+                {configError}
+              </div>
+            )}
+
             {configSaved && (
               <div className="p-3 rounded-md bg-success-container text-on-success-container text-body-sm flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4" /> {configSaved}
@@ -621,6 +681,139 @@ export function AdminConsolePage() {
                 <input type="checkbox" checked={Boolean(config.send_renewal_reminders)} onChange={(e) => setConfig({ ...config, send_renewal_reminders: e.target.checked })} />
                 <span>Send automated renewal reminders at 30d, 7d, and 1d</span>
               </label>
+            </div>
+
+            <div className="flex flex-col gap-3 pt-4 border-t border-light-outline-variant">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-title text-title-md flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-light-primary" /> AI Credit Top-Up Packs
+                  </h3>
+                  <p className="text-body-sm text-light-on-surface-variant">
+                    Customize the AI bill-scanner top-up packs, credits, ₹ pricing, and badges shown on client Billing pages.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetPacks}
+                    className="h-8 px-3 rounded-md border border-light-outline-variant text-label-sm hover:bg-light-surface-container-low"
+                  >
+                    Reset Defaults
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addPack}
+                    className="h-8 px-3 rounded-md bg-light-primary-container text-light-on-primary-container font-label text-label-sm inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Top-Up Pack
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                {currentPacks.map((pack, idx) => {
+                  const gstPct = Number(config.gst_rate ?? 18);
+                  const totalWithGst = Number(pack.priceInr || 0) * (1 + gstPct / 100);
+                  const perCredit = Number(pack.credits) > 0 ? Number(pack.priceInr || 0) / Number(pack.credits) : 0;
+                  return (
+                    <div
+                      key={`${pack.code || 'pack'}-${idx}`}
+                      className="rounded-lg border border-light-outline-variant bg-light-surface p-3.5 flex flex-col gap-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Pack Code</span>
+                          <input
+                            type="text"
+                            value={pack.code || ''}
+                            onChange={(e) => updatePack(idx, { code: e.target.value.toUpperCase() })}
+                            placeholder="TOPUP_150"
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[12px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 lg:col-span-2">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Display Name</span>
+                          <input
+                            type="text"
+                            value={pack.name || ''}
+                            onChange={(e) => updatePack(idx, { name: e.target.value })}
+                            placeholder="150 AI Scan Credits"
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">AI Credits</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            value={pack.credits ?? ''}
+                            onChange={(e) => updatePack(idx, { credits: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Base Price (₹)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            value={pack.priceInr ?? ''}
+                            onChange={(e) => updatePack(idx, { priceInr: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-light-outline-variant/60">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <label className="flex items-center gap-2">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Badge:</span>
+                            <input
+                              type="text"
+                              value={pack.badge || ''}
+                              onChange={(e) => updatePack(idx, { badge: e.target.value })}
+                              placeholder="Best Value"
+                              className="h-7 w-36 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[12px]"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(pack.featured)}
+                              onChange={(e) => updatePack(idx, { featured: e.target.checked })}
+                            />
+                            <span>Highlight (Featured)</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={pack.enabled !== false}
+                              onChange={(e) => updatePack(idx, { enabled: e.target.checked })}
+                            />
+                            <span>Active</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-3 text-[12px] text-light-on-surface-variant tabular-nums">
+                          <span>₹{perCredit.toFixed(2)}/credit</span>
+                          <span>Total w/ {gstPct}% GST: <strong className="text-light-on-surface">{formatINR(totalWithGst)}</strong></span>
+                          <button
+                            type="button"
+                            disabled={currentPacks.length <= 1}
+                            onClick={() => removePack(idx)}
+                            title={currentPacks.length <= 1 ? 'At least one pack required' : 'Remove pack'}
+                            className="h-7 px-2 rounded border border-light-outline-variant text-red-700 hover:bg-red-50 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex justify-end">

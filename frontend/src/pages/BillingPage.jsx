@@ -168,17 +168,19 @@ export function BillingPage() {
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {data.topupPacks.map((pack) => (
+            {data.topupPacks.map((pack) => {
+              const isFeatured = pack.featured ?? pack.code === 'TOPUP_150';
+              return (
               <div
                 key={pack.code}
                 className={`bg-light-surface-container-lowest rounded-xl p-5 border flex flex-col justify-between gap-4 ${
-                  pack.code === 'TOPUP_150' ? 'border-light-primary shadow-sm' : 'border-light-outline-variant'
+                  isFeatured ? 'border-light-primary shadow-sm' : 'border-light-outline-variant'
                 }`}
               >
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-title text-title-md">+{pack.credits} Credits</span>
-                    <Badge variant={pack.code === 'TOPUP_150' ? 'primary' : 'neutral'}>{pack.badge}</Badge>
+                    {pack.badge && <Badge variant={isFeatured ? 'primary' : 'neutral'}>{pack.badge}</Badge>}
                   </div>
                   <div className="font-headline text-headline-lg tabular-nums">
                     {formatINR(pack.priceInr)}{' '}
@@ -187,7 +189,7 @@ export function BillingPage() {
                     </span>
                   </div>
                   <div className="text-body-sm text-light-on-surface-variant">
-                    ₹{(pack.priceInr / pack.credits).toFixed(2)} per bill image · Instant activation
+                    ₹{(Number(pack.priceInr) / Math.max(1, Number(pack.credits))).toFixed(2)} per bill image · Instant activation
                   </div>
                 </div>
                 <button
@@ -200,7 +202,8 @@ export function BillingPage() {
                   {buyingPack === pack.code ? 'Opening Razorpay...' : `Buy +${pack.credits} Credits`}
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

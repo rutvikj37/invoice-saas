@@ -10,10 +10,84 @@ import { createNotification, logAudit } from '../services/auditService.js';
 const router = Router();
 
 export const TOPUP_PACKS = [
-  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack' },
-  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value' },
-  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume' },
+  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack', featured: false, enabled: true },
+  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value', featured: true, enabled: true },
+  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume', featured: false, enabled: true },
 ];
+
+export function normalizeTopupPacks(raw, { strict = false } = {}) {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      if (strict) throw Object.assign(new Error('Invalid AI top-up packs format.'), { status: 400 });
+      parsed = null;
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    if (strict) throw Object.assign(new Error('AI top-up packs must be an array.'), { status: 400 });
+    return TOPUP_PACKS.map((p) => ({ ...p }));
+  }
+
+  const usedCodes = new Set();
+  const normalized = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i] || {};
+    const credits = Math.round(Number(item.credits));
+    const priceInr = Number(Number(item.priceInr).toFixed(2));
+    if (!Number.isFinite(credits) || credits < 1 || credits > 100000) {
+      if (strict) throw Object.assign(new Error(`Pack #${i + 1}: credits must be between 1 and 100,000.`), { status: 400 });
+      continue;
+    }
+    if (!Number.isFinite(priceInr) || priceInr <= 0 || priceInr > 1000000) {
+      if (strict) throw Object.assign(new Error(`Pack #${i + 1}: price must be greater than 0.`), { status: 400 });
+      continue;
+    }
+
+    const baseCode =
+      String(item.code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 34) || `TOPUP_${credits}`;
+    let code = baseCode;
+    let suffix = 2;
+    while (usedCodes.has(code)) {
+      code = `${baseCode.slice(0, 34)}_${suffix}`;
+      suffix += 1;
+    }
+    usedCodes.add(code);
+
+    const name = String(item.name || '').trim().slice(0, 120) || `${credits} AI Scan Credits`;
+    const badge = String(item.badge || '').trim().slice(0, 40);
+    normalized.push({
+      code,
+      name,
+      credits,
+      priceInr,
+      badge,
+      featured: Boolean(item.featured),
+      enabled: item.enabled !== false,
+    });
+  }
+
+  if (!normalized.length) {
+    if (strict) throw Object.assign(new Error('Please configure at least one valid AI top-up pack.'), { status: 400 });
+    return TOPUP_PACKS.map((p) => ({ ...p }));
+  }
+  if (strict && !normalized.some((p) => p.enabled)) {
+    throw Object.assign(new Error('At least one AI top-up pack must be enabled.'), { status: 400 });
+  }
+  return normalized;
+}
+
+export async function getConfiguredTopupPacks({ includeDisabled = false } = {}) {
+  const rows = await query(`SELECT topup_packs_json FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []);
+  const all = normalizeTopupPacks(rows[0]?.topup_packs_json);
+  return includeDisabled ? all : all.filter((p) => p.enabled !== false);
+}
 
 export function verifyRazorpaySignature(orderId, paymentId, signature) {
   const expected = crypto
@@ -440,13 +514,14 @@ router.post('/razorpay/webhook', async (req, res, next) => {
 router.get('/subscription', requireAuth, async (req, res, next) => {
   try {
     const ownerId = req.company?.owner_user_id || req.user.id;
-    const [subs, plan, topups] = await Promise.all([
+    const [subs, plan, configuredPacks, topups] = await Promise.all([
       query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [ownerId]),
       getActivePlan(),
+      getConfiguredTopupPacks(),
       query(`SELECT * FROM ai_credit_topups WHERE user_id = ? AND status = 'PAID' ORDER BY id DESC LIMIT 20`, [ownerId]).catch(() => []),
     ]);
     const gstPct = Number(plan.gstPct ?? 18);
-    const topupPacks = TOPUP_PACKS.map((p) => {
+    const topupPacks = configuredPacks.map((p) => {
       const gstInr = Number(((p.priceInr * gstPct) / 100).toFixed(2));
       return { ...p, gstPct, gstInr, totalInr: Number((p.priceInr + gstInr).toFixed(2)) };
     });
@@ -471,7 +546,8 @@ router.post('/topup/create-order', requireAuth, requireActiveSubscription, requi
         code: 'RAZORPAY_NOT_CONFIGURED',
       });
     }
-    const pack = TOPUP_PACKS.find((p) => p.code === req.body?.packCode);
+    const activePacks = await getConfiguredTopupPacks();
+    const pack = activePacks.find((p) => p.code === req.body?.packCode);
     if (!pack) {
       return res.status(400).json({ error: 'Please select a valid AI credit top-up pack.' });
     }
@@ -539,7 +615,8 @@ router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePerm
       );
       let topup = rows[0];
       if (!topup) {
-        const pack = TOPUP_PACKS.find((p) => p.code === packCode) || TOPUP_PACKS[0];
+        const allPacks = await getConfiguredTopupPacks({ includeDisabled: true });
+        const pack = allPacks.find((p) => p.code === packCode) || allPacks[0] || TOPUP_PACKS[0];
         const sub = req.subscription;
         const [ins] = await conn.execute(
           `INSERT INTO ai_credit_topups

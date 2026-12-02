@@ -247,4 +247,9 @@ export async function ensureV2Schema() {
       created_at
     FROM ai_bill_scans
   `);
+
+  // ---------- Platform Config: Customizable AI Credit Top-Up Packs ----------
+  await addColumns('platform_config', [
+    ['topup_packs_json', 'ADD COLUMN topup_packs_json JSON NULL'],
+  ]);
 }
