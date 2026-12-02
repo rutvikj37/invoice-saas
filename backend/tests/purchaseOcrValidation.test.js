@@ -169,3 +169,67 @@ test('OpenAI API key powers AI scanner health and PDF/image extraction when Gemi
     globalThis.fetch = prevFetch;
   }
 });
+
+test('OpenAI extraction retries transient model access errors and falls back to gpt-4o-mini', async () => {
+  const prevGemini = env.geminiApiKey;
+  const prevOpenAi = env.openaiApiKey;
+  const prevModel = env.openaiModel;
+  const prevNodeEnv = env.nodeEnv;
+  const prevFetch = globalThis.fetch;
+
+  const modelsAttempted = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    modelsAttempted.push(body.model);
+    if (body.model === 'gpt-4o') {
+      return new Response(
+        JSON.stringify({ error: { message: 'Unable to verify model access right now. Please retry.' } }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        output_text: JSON.stringify({
+          documentType: 'GST_TAX_INVOICE',
+          pageCount: 1,
+          vendorName: 'Akash Enterprises',
+          vendorGstin: '08AALCR2857A1ZD',
+          invoiceNumber: '501',
+          invoiceDate: '2023-08-11',
+          placeOfSupplyCode: '08',
+          taxableTotal: 1100,
+          cgstTotal: 27.5,
+          sgstTotal: 27.5,
+          grandTotal: 1055,
+          items: [{ itemName: 'Apple normal', hsnSac: '0808', qty: 5, rate: 100, gstRate: 5, taxableAmount: 500, cgstAmount: 12.5, sgstAmount: 12.5, lineTotal: 525 }],
+        }),
+        usage: { input_tokens: 100, output_tokens: 60, total_tokens: 160 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    env.geminiApiKey = '';
+    env.openaiApiKey = 'sk-test-openai';
+    env.openaiModel = 'gpt-4o';
+    env.nodeEnv = 'test';
+
+    const out = await extractPurchaseInvoiceWithGemini({
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      fileName: 'images.jpeg',
+      mimeType: 'image/jpeg',
+      companyStateCode: '08',
+    });
+
+    assert.deepEqual(modelsAttempted, ['gpt-4o', 'gpt-4o', 'gpt-4o-mini']);
+    assert.equal(out.model_telemetry.model_id, 'gpt-4o-mini');
+    assert.equal(out.extracted_invoice.vendorName, 'Akash Enterprises');
+  } finally {
+    env.geminiApiKey = prevGemini;
+    env.openaiApiKey = prevOpenAi;
+    env.openaiModel = prevModel;
+    env.nodeEnv = prevNodeEnv;
+    globalThis.fetch = prevFetch;
+  }
+});

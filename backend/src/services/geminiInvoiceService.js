@@ -225,6 +225,22 @@ async function callGeminiExtraction({ prompt, buffer, mimeType, signal }) {
   };
 }
 
+function isTransientAiError(status, message = '') {
+  const msg = String(message || '');
+  if (status === 401 || /invalid_api_key|incorrect api key|insufficient_quota/i.test(msg)) {
+    return false;
+  }
+  return (
+    status === 429 ||
+    status >= 500 ||
+    /verify model access|model_not_found|temporarily|try again|please retry|overloaded|rate limit|timeout/i.test(msg)
+  );
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal }) {
   const mime = mimeType || 'application/pdf';
   const b64 = buffer.toString('base64');
@@ -276,52 +292,72 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
     ],
   })}`;
 
-  const res = await fetch('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    signal,
-    headers: {
-      Authorization: `Bearer ${env.openaiApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: env.openaiModel || 'gpt-4o',
-      temperature: 0,
-      input: [
-        {
-          role: 'user',
-          content: [{ type: 'input_text', text: jsonPrompt }, filePart],
-        },
-      ],
-      text: { format: { type: 'json_object' } },
-    }),
-  });
+  const primaryModel = env.openaiModel || 'gpt-4o';
+  const candidateModels = primaryModel === 'gpt-4o-mini'
+    ? [primaryModel, primaryModel]
+    : [primaryModel, primaryModel, 'gpt-4o-mini'];
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error?.message || `AI extraction service failed (${res.status}).`);
+  let lastError = null;
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i];
+    if (i > 0) {
+      await waitMs(env.nodeEnv === 'test' ? 10 : 600 * i);
+    }
+
+    const res = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      signal,
+      headers: {
+        Authorization: `Bearer ${env.openaiApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        input: [
+          {
+            role: 'user',
+            content: [{ type: 'input_text', text: jsonPrompt }, filePart],
+          },
+        ],
+        text: { format: { type: 'json_object' } },
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || `AI extraction service failed (${res.status}).`;
+      lastError = new Error(msg);
+      if (isTransientAiError(res.status, msg) && i < candidateModels.length - 1) {
+        continue;
+      }
+      throw lastError;
+    }
+
+    const outputText =
+      data?.output_text ||
+      (Array.isArray(data?.output)
+        ? data.output.flatMap((o) => o?.content || []).find((c) => c?.type === 'output_text')?.text
+        : '') ||
+      '';
+    if (!outputText) {
+      throw new Error('AI extraction engine returned an empty response.');
+    }
+
+    const usage = data?.usage || {};
+    return {
+      rawJson: parseJsonResponse(outputText),
+      processingPath: 'OPENAI_VISION',
+      modelId: model,
+      usage: {
+        prompt_tokens: usage.input_tokens || null,
+        output_tokens: usage.output_tokens || null,
+        total_tokens: usage.total_tokens || null,
+      },
+    };
   }
 
-  const outputText =
-    data?.output_text ||
-    (Array.isArray(data?.output)
-      ? data.output.flatMap((o) => o?.content || []).find((c) => c?.type === 'output_text')?.text
-      : '') ||
-    '';
-  if (!outputText) {
-    throw new Error('AI extraction engine returned an empty response.');
-  }
-
-  const usage = data?.usage || {};
-  return {
-    rawJson: parseJsonResponse(outputText),
-    processingPath: 'OPENAI_VISION',
-    modelId: env.openaiModel || 'gpt-4o',
-    usage: {
-      prompt_tokens: usage.input_tokens || null,
-      output_tokens: usage.output_tokens || null,
-      total_tokens: usage.total_tokens || null,
-    },
-  };
+  throw lastError || new Error('AI extraction service failed.');
 }
 
 export async function extractPurchaseInvoiceWithGemini({
