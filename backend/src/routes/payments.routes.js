@@ -55,7 +55,7 @@ router.get('/', async (req, res, next) => {
     const payments = await query(sql, params);
 
     const receivables = await query(
-      `SELECT si.id, si.invoice_number, si.invoice_date, si.due_date, si.grand_total, si.paid_amount, si.balance_due, si.payment_status, p.id AS party_id, p.name AS party_name, p.email AS party_email
+      `SELECT si.id, si.invoice_number, si.doc_type, si.public_token, si.invoice_date, si.due_date, si.grand_total, si.paid_amount, si.balance_due, si.payment_status, p.id AS party_id, p.name AS party_name, p.email AS party_email, p.phone AS party_phone
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
        WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.balance_due > 0
        ORDER BY si.due_date ASC`,

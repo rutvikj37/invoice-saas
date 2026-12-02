@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -49,6 +49,7 @@ export function AppShell({ children }) {
   const [purchasesOpen, setPurchasesOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
+  const searchInputRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -91,6 +92,22 @@ export function AppShell({ children }) {
     }, 220);
     return () => clearTimeout(t);
   }, [searchQuery, company]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSearchQuery('');
+        setSearchResults(null);
+        searchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -394,12 +411,18 @@ export function AppShell({ children }) {
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search invoices, GSTIN, customers, HSN..."
-              className="w-full h-9 pl-9 pr-3 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+              className="w-full h-9 pl-9 pr-14 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             />
+            {!searchQuery && (
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                Ctrl K
+              </kbd>
+            )}
             {searchResults && (
               <div className="absolute left-0 right-0 top-11 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50 max-h-96 overflow-y-auto">
                 <div className="flex items-center justify-between mb-2">
@@ -450,6 +473,19 @@ export function AppShell({ children }) {
                           <span className="font-mono text-mono-sm">{b.bill_number}</span> · {b.vendor_name}
                         </span>
                         <span className="tabular-nums">{formatINR(b.grand_total)}</span>
+                      </button>
+                    ))}
+                    {searchResults.items.map((it) => (
+                      <button
+                        key={`it-${it.id}`}
+                        type="button"
+                        onClick={() => navigate('/items')}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-light-surface-container text-left"
+                      >
+                        <span>
+                          {it.name} {it.hsn_sac ? <span className="font-mono text-mono-sm text-light-outline">· {it.hsn_sac}</span> : ''}
+                        </span>
+                        <span className="tabular-nums">{formatINR(it.sale_price)}</span>
                       </button>
                     ))}
                   </div>

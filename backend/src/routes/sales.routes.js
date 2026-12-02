@@ -5,6 +5,7 @@ import { requireActiveSubscription, requireAuth, requireCompany, requirePermissi
 import { createNotification, logAudit } from '../services/auditService.js';
 import { sendInvoiceEmail } from '../services/mailService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
+import { buildEwayBillJson } from '../services/ewayBillService.js';
 import {
   ALL_DOC_TYPES,
   CONVERTIBLE_DOC_TYPES,
@@ -348,6 +349,24 @@ router.get('/:id/pdf', async (req, res, next) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${pdfFileName(doc.invoice)}"`);
     res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/eway-bill', async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const payload = buildEwayBillJson({
+      company: req.company,
+      invoice: doc.invoice,
+      items: doc.items,
+    });
+    const safeNo = String(doc.invoice.invoice_number || doc.invoice.id).replace(/[^\w.-]+/g, '_');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="eway-bill-${safeNo}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
   } catch (err) {
     next(err);
   }

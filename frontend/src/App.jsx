@@ -1,34 +1,49 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppShell } from './components/layout/AppShell.jsx';
-import { LandingPage } from './pages/LandingPage.jsx';
-import { PricingCheckoutPage } from './pages/PricingCheckoutPage.jsx';
-import { ActivateAccountPage } from './pages/ActivateAccountPage.jsx';
-import { LoginPage } from './pages/LoginPage.jsx';
-import { OnboardingPage } from './pages/OnboardingPage.jsx';
-import { DashboardPage } from './pages/DashboardPage.jsx';
-import { SalesListPage } from './pages/SalesListPage.jsx';
-import { CreateInvoicePage } from './pages/CreateInvoicePage.jsx';
-import { InvoiceDetailPage } from './pages/InvoiceDetailPage.jsx';
-import { RecurringInvoicesPage } from './pages/RecurringInvoicesPage.jsx';
-import { ManualPurchasePage, PurchaseBillsPage } from './pages/PurchaseBillsPage.jsx';
-import { PurchaseScannerPage } from './pages/PurchaseScannerPage.jsx';
-import { PartiesPage } from './pages/PartiesPage.jsx';
-import { ItemsPage } from './pages/ItemsPage.jsx';
-import { PaymentsPage } from './pages/PaymentsPage.jsx';
-import { ExpensesPage } from './pages/ExpensesPage.jsx';
-import { ReportsPage } from './pages/ReportsPage.jsx';
-import { AiToolsPage } from './pages/AiToolsPage.jsx';
-import { BillingPage } from './pages/BillingPage.jsx';
-import { SettingsPage } from './pages/SettingsPage.jsx';
-import { SupportAuditPage } from './pages/SupportAuditPage.jsx';
-import { AdminConsolePage } from './pages/AdminConsolePage.jsx';
-import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage.jsx';
-import { PublicPreviewPage } from './pages/PublicPreviewPage.jsx';
-import { LegalPage } from './pages/LegalPage.jsx';
-import { PurchaseOrdersPage, PurchaseOrderEditorPage, PurchaseOrderDetailPage } from './pages/PurchaseOrdersPage.jsx';
+
+const lazyNamed = (loader, exportName) =>
+  lazy(() => loader().then((m) => ({ default: m[exportName] })));
+
+const LandingPage = lazyNamed(() => import('./pages/LandingPage.jsx'), 'LandingPage');
+const PricingCheckoutPage = lazyNamed(() => import('./pages/PricingCheckoutPage.jsx'), 'PricingCheckoutPage');
+const ActivateAccountPage = lazyNamed(() => import('./pages/ActivateAccountPage.jsx'), 'ActivateAccountPage');
+const LoginPage = lazyNamed(() => import('./pages/LoginPage.jsx'), 'LoginPage');
+const OnboardingPage = lazyNamed(() => import('./pages/OnboardingPage.jsx'), 'OnboardingPage');
+const DashboardPage = lazyNamed(() => import('./pages/DashboardPage.jsx'), 'DashboardPage');
+const SalesListPage = lazyNamed(() => import('./pages/SalesListPage.jsx'), 'SalesListPage');
+const CreateInvoicePage = lazyNamed(() => import('./pages/CreateInvoicePage.jsx'), 'CreateInvoicePage');
+const InvoiceDetailPage = lazyNamed(() => import('./pages/InvoiceDetailPage.jsx'), 'InvoiceDetailPage');
+const RecurringInvoicesPage = lazyNamed(() => import('./pages/RecurringInvoicesPage.jsx'), 'RecurringInvoicesPage');
+const PurchaseBillsPage = lazyNamed(() => import('./pages/PurchaseBillsPage.jsx'), 'PurchaseBillsPage');
+const ManualPurchasePage = lazyNamed(() => import('./pages/PurchaseBillsPage.jsx'), 'ManualPurchasePage');
+const PurchaseScannerPage = lazyNamed(() => import('./pages/PurchaseScannerPage.jsx'), 'PurchaseScannerPage');
+const PartiesPage = lazyNamed(() => import('./pages/PartiesPage.jsx'), 'PartiesPage');
+const ItemsPage = lazyNamed(() => import('./pages/ItemsPage.jsx'), 'ItemsPage');
+const PaymentsPage = lazyNamed(() => import('./pages/PaymentsPage.jsx'), 'PaymentsPage');
+const ExpensesPage = lazyNamed(() => import('./pages/ExpensesPage.jsx'), 'ExpensesPage');
+const ReportsPage = lazyNamed(() => import('./pages/ReportsPage.jsx'), 'ReportsPage');
+const AiToolsPage = lazyNamed(() => import('./pages/AiToolsPage.jsx'), 'AiToolsPage');
+const BillingPage = lazyNamed(() => import('./pages/BillingPage.jsx'), 'BillingPage');
+const SettingsPage = lazyNamed(() => import('./pages/SettingsPage.jsx'), 'SettingsPage');
+const SupportAuditPage = lazyNamed(() => import('./pages/SupportAuditPage.jsx'), 'SupportAuditPage');
+const AdminConsolePage = lazyNamed(() => import('./pages/AdminConsolePage.jsx'), 'AdminConsolePage');
+const SuperAdminLoginPage = lazyNamed(() => import('./pages/SuperAdminLoginPage.jsx'), 'SuperAdminLoginPage');
+const PublicPreviewPage = lazyNamed(() => import('./pages/PublicPreviewPage.jsx'), 'PublicPreviewPage');
+const LegalPage = lazyNamed(() => import('./pages/LegalPage.jsx'), 'LegalPage');
+const PurchaseOrdersPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrdersPage');
+const PurchaseOrderEditorPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrderEditorPage');
+const PurchaseOrderDetailPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrderDetailPage');
+
+function PageFallback() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center text-body-sm text-light-on-surface-variant">
+      Loading page...
+    </div>
+  );
+}
 
 function ProtectedApp({ children }) {
   const { user, company, loading } = useAuth();
@@ -76,6 +91,7 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
         <ScrollToTop />
+        <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/pricing" element={<PricingCheckoutPage />} />
@@ -129,6 +145,7 @@ export default function App() {
           <Route path="/admin" element={<ProtectedAdmin><AdminConsolePage /></ProtectedAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   </ThemeProvider>

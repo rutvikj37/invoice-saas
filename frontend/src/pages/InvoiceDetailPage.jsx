@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRightLeft, Ban, CheckCircle2, Copy, Download, ExternalLink, IndianRupee, Lock, Mail, MessageCircle, Pencil, PenLine, Printer, Send, Trash2,
+  ArrowLeft, ArrowRightLeft, Ban, CheckCircle2, Copy, Download, ExternalLink, FileJson, IndianRupee, Lock, Mail, MessageCircle, Pencil, PenLine, Printer, Send, Trash2,
 } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -185,6 +185,16 @@ export function InvoiceDetailPage() {
           <button type="button" onClick={() => openBlob(`/sales/${id}/pdf?download=1`, `${invoice.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`).catch((e) => setFeedback(e.message))} className={btn}>
             <Download className="w-4 h-4" /> PDF
           </button>
+          {invoice.status === 'FINALIZED' && isRevenue && Number(invoice.grand_total || 0) >= 50000 && (
+            <button
+              type="button"
+              onClick={() => openBlob(`/sales/${id}/eway-bill`, `eway-bill-${invoice.invoice_number.replace(/[^\w.-]+/g, '_')}.json`).catch((e) => setFeedback(e.message))}
+              className={btn}
+              title="Download NIC E-Way Bill JSON (required for goods > ₹50,000)"
+            >
+              <FileJson className="w-4 h-4 text-light-primary" /> E-Way JSON
+            </button>
+          )}
           <button type="button" onClick={() => printDocument(company?.pdf_settings_json)} className={btn}>
             <Printer className="w-4 h-4" /> Print
           </button>

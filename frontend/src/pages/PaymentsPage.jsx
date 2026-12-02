@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Mail, Plus, Printer, Search, Trash2, X } from 'lucide-react';
+import { Download, Mail, MessageCircle, Plus, Printer, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
 export function PaymentsPage() {
-  const { can } = useAuth();
+  const { can, company } = useAuth();
   const [data, setData] = useState({ payments: [], receivables: [], payables: [] });
   const [tab, setTab] = useState('RECEIVABLES'); // RECEIVABLES | PAYABLES | LEDGER
   const [search, setSearch] = useState('');
@@ -116,6 +117,29 @@ export function PaymentsPage() {
     } finally {
       setRemindingId(null);
     }
+  };
+
+  const handleWhatsAppReminder = (rec) => {
+    let phone = rec.party_phone || '';
+    if (!phone) {
+      const entered = window.prompt(`No mobile number saved for "${rec.party_name}". Enter 10-digit WhatsApp number:`);
+      if (!entered) return;
+      phone = entered.trim();
+    }
+    const shareUrl = rec.public_token ? `${window.location.origin}/preview/${rec.public_token}` : '';
+    const msg = buildWhatsAppMessage({
+      template: company?.whatsapp_reminder_template,
+      mode: 'REMINDER',
+      invoice: rec,
+      company: company || {},
+      shareUrl,
+    });
+    const url = buildWhatsAppUrl(phone, msg);
+    if (!url) {
+      setError('Invalid WhatsApp phone number. Enter a valid 10-digit mobile number.');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const exportCsv = () => {
@@ -294,6 +318,16 @@ export function PaymentsPage() {
                         <td className="px-4 py-3.5 text-right tabular-nums font-medium">{formatINR(r.balance_due)}</td>
                         <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-2">
+                            {company?.whatsapp_enabled !== 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleWhatsAppReminder(r)}
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-label text-label-sm"
+                                title="Send WhatsApp payment reminder"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={remindingId === r.id}
