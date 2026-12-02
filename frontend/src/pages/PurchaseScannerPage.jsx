@@ -112,13 +112,13 @@ export function PurchaseScannerPage() {
       items:
         Array.isArray(ex.items) && ex.items.length > 0
           ? ex.items.map((it) => ({
-              itemName: it.itemName || 'Scanned Line Item',
-              hsnSac: it.hsnSac || '',
-              qty: Number(it.qty || 1),
-              unit: it.unit || 'Nos',
-              rate: Number(it.rate || 0),
-              gstRate: Number(it.gstRate ?? 18),
-            }))
+            itemName: it.itemName || 'Scanned Line Item',
+            hsnSac: it.hsnSac || '',
+            qty: Number(it.qty || 1),
+            unit: it.unit || 'Nos',
+            rate: Number(it.rate || 0),
+            gstRate: Number(it.gstRate ?? 18),
+          }))
           : [{ itemName: 'Extracted Line Item', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
     };
   }, [vendors]);
@@ -179,7 +179,7 @@ export function PurchaseScannerPage() {
     if (!hasPending) return;
     const timer = setInterval(() => {
       loadAll(activeScan?.id).then(() => {
-        refreshMe().catch(() => {});
+        refreshMe().catch(() => { });
         window.dispatchEvent(new Event('techx:notifications-refresh'));
       });
     }, 2500);
@@ -308,7 +308,29 @@ export function PurchaseScannerPage() {
   const handleReject = async () => {
     if (!activeScan) return;
     await apiRequest(`/purchases/scans/${activeScan.id}/reject`, { method: 'POST' });
-    await loadAll();
+    await loadAll(activeScan.id);
+  };
+
+  const handleDeleteScan = async (scanId) => {
+    setError('');
+    try {
+      await apiRequest(`/purchases/scans/${scanId}`, { method: 'DELETE' });
+      await refreshMe();
+      await loadAll(activeScan?.id === scanId ? null : activeScan?.id);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleClearQueue = async (scope = 'finished') => {
+    setError('');
+    try {
+      await apiRequest('/purchases/scans/clear', { method: 'POST', body: { scope } });
+      await refreshMe();
+      await loadAll(null);
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   const extracted = useMemo(() => safeParse(activeScan?.extracted_json, {}), [activeScan]);
@@ -429,11 +451,10 @@ export function PurchaseScannerPage() {
           setDragActive(false);
           if (e.dataTransfer.files?.length) handleFilesSelected(e.dataTransfer.files);
         }}
-        className={`border-2 border-dashed rounded-xl p-6 transition-colors flex flex-col gap-4 ${
-          dragActive
-            ? 'border-light-primary bg-light-primary-container/25'
-            : 'border-light-outline-variant bg-light-surface-container-lowest'
-        }`}
+        className={`border-2 border-dashed rounded-xl p-6 transition-colors flex flex-col gap-4 ${dragActive
+          ? 'border-light-primary bg-light-primary-container/25'
+          : 'border-light-outline-variant bg-light-surface-container-lowest'
+          }`}
       >
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
@@ -475,16 +496,40 @@ export function PurchaseScannerPage() {
 
       {/* Scan Queue Strip */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 flex flex-col gap-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-light-primary" />
             <span className="font-title text-title-md">Processing Queue & Uploaded Invoices ({scans.length})</span>
           </div>
-          {batches.length > 0 && (
-            <span className="text-body-sm text-light-outline">
-              Latest batch #{batches[0].id}: {batches[0].completed_files}/{batches[0].total_files} processed ({batches[0].status})
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {batches.length > 0 && (
+              <span className="text-body-sm text-light-outline">
+                Latest batch #{batches[0].id}: {batches[0].completed_files}/{batches[0].total_files} processed ({batches[0].status})
+              </span>
+            )}
+            {scans.some((s) => ['APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'].includes(s.status)) && (
+              <button
+                type="button"
+                onClick={() => handleClearQueue('finished')}
+                className="h-8 px-3 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-light-error" /> Clear Completed / Rejected
+              </button>
+            )}
+            {scans.length > 0 && scans.some((s) => s.status !== 'PROCESSING') && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Clear all uploaded scans from the queue? (Unstarted queued credits are refunded automatically.)')) {
+                    handleClearQueue('all');
+                  }
+                }}
+                className="h-8 px-3 rounded-md border border-light-error/40 text-light-error hover:bg-light-error-container text-label-sm font-label inline-flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Clear All
+              </button>
+            )}
+          </div>
         </div>
 
         {scans.length === 0 ? (
@@ -497,11 +542,10 @@ export function PurchaseScannerPage() {
               <div
                 key={s.id}
                 onClick={() => loadScanDetails(s)}
-                className={`p-3 rounded-lg border cursor-pointer flex items-center justify-between gap-2 transition-colors ${
-                  s.id === activeScan?.id
-                    ? 'border-light-primary bg-light-primary-container/25'
-                    : 'border-light-outline-variant hover:bg-light-surface-container-low'
-                }`}
+                className={`p-3 rounded-lg border cursor-pointer flex items-center justify-between gap-2 transition-colors ${s.id === activeScan?.id
+                  ? 'border-light-primary bg-light-primary-container/25'
+                  : 'border-light-outline-variant hover:bg-light-surface-container-low'
+                  }`}
               >
                 <div className="min-w-0">
                   <div className="font-label text-label-md truncate">#{s.id} · {s.file_name}</div>
@@ -537,6 +581,19 @@ export function PurchaseScannerPage() {
                       <RefreshCw className="w-3.5 h-3.5" />
                     </button>
                   )}
+                  {s.status !== 'PROCESSING' && (
+                    <button
+                      type="button"
+                      title="Remove from queue"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteScan(s.id);
+                      }}
+                      className="p-1 rounded hover:bg-light-error-container text-light-outline hover:text-light-error"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -562,11 +619,10 @@ export function PurchaseScannerPage() {
                       key={t.id}
                       type="button"
                       onClick={() => setLeftTab(t.id)}
-                      className={`h-8 px-3 rounded-md font-label text-label-sm inline-flex items-center gap-1.5 ${
-                        leftTab === t.id
-                          ? 'bg-light-primary text-light-on-primary'
-                          : 'bg-light-surface-container text-light-on-surface-variant'
-                      }`}
+                      className={`h-8 px-3 rounded-md font-label text-label-sm inline-flex items-center gap-1.5 ${leftTab === t.id
+                        ? 'bg-light-primary text-light-on-primary'
+                        : 'bg-light-surface-container text-light-on-surface-variant'
+                        }`}
                     >
                       <Icon className="w-3.5 h-3.5" /> {t.label}
                     </button>
@@ -635,11 +691,10 @@ export function PurchaseScannerPage() {
                           key={p.page_number}
                           type="button"
                           onClick={() => setSelectedPageIdx(idx)}
-                          className={`px-2.5 py-1 rounded text-label-sm border ${
-                            selectedPageIdx === idx
-                              ? 'border-light-primary bg-light-primary-container text-light-on-primary-container'
-                              : 'border-light-outline-variant bg-light-surface'
-                          }`}
+                          className={`px-2.5 py-1 rounded text-label-sm border ${selectedPageIdx === idx
+                            ? 'border-light-primary bg-light-primary-container text-light-on-primary-container'
+                            : 'border-light-outline-variant bg-light-surface'
+                            }`}
                         >
                           Page {p.page_number} ({p.processing_path})
                         </button>
@@ -921,8 +976,15 @@ export function PurchaseScannerPage() {
                 </div>
               </div>
 
-              {activeScan.status === 'READY_FOR_REVIEW' && (
+              {activeScan.status === 'READY_FOR_REVIEW' ? (
                 <div className="flex flex-wrap justify-end gap-3 pt-3 border-t border-light-outline-variant">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteScan(activeScan.id)}
+                    className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-outline-variant text-light-on-surface-variant hover:bg-light-surface-container font-label text-label-md"
+                  >
+                    <Trash2 className="w-4 h-4" /> Remove
+                  </button>
                   <button
                     type="button"
                     onClick={handleReject}
@@ -939,6 +1001,37 @@ export function PurchaseScannerPage() {
                     <CheckCircle2 className="w-4 h-4" />
                     {submitting ? 'Posting Bill...' : 'Approve & Post Purchase'}
                   </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap justify-end gap-3 pt-3 border-t border-light-outline-variant">
+                  {activeScan.status === 'REJECTED' && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleApprove}
+                      className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-primary text-light-primary hover:bg-light-primary-container font-label text-label-md"
+                    >
+                      <CheckCircle2 className="w-4 h-4" /> Approve Anyway
+                    </button>
+                  )}
+                  {['FAILED', 'CANCELLED'].includes(activeScan.status) && (
+                    <button
+                      type="button"
+                      onClick={() => handleRetry(activeScan.id)}
+                      className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md"
+                    >
+                      <RefreshCw className="w-4 h-4" /> Retry Scan
+                    </button>
+                  )}
+                  {activeScan.status !== 'PROCESSING' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteScan(activeScan.id)}
+                      className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-error text-light-error hover:bg-light-error-container font-label text-label-md"
+                    >
+                      <Trash2 className="w-4 h-4" /> Clear / Delete
+                    </button>
+                  )}
                 </div>
               )}
             </div>

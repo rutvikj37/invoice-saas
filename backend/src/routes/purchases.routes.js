@@ -532,4 +532,107 @@ router.post('/scans/:id/reject', async (req, res, next) => {
   }
 });
 
+router.delete('/scans/:id', async (req, res, next) => {
+  try {
+    const result = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute(
+        `SELECT * FROM ai_bill_scans WHERE id = ? AND company_id = ? LIMIT 1`,
+        [req.params.id, req.company.id]
+      );
+      if (!rows.length) return { notFound: true };
+      const scan = rows[0];
+      if (scan.status === 'PROCESSING') {
+        return { conflict: 'Scan is currently processing. Wait a moment or refresh.' };
+      }
+      if (scan.status === 'QUEUED' && Number(scan.credits_used || 0) > 0) {
+        if (req.subscription?.id) {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE id = ?`,
+            [scan.credits_used, req.subscription.id]
+          );
+        } else {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+            [scan.credits_used, req.company.owner_user_id || req.user.id]
+          );
+        }
+      }
+      await conn.execute(`UPDATE purchase_bills SET ai_scan_id = NULL WHERE company_id = ? AND ai_scan_id = ?`, [
+        req.company.id,
+        scan.id,
+      ]);
+      await conn.execute(`DELETE FROM ai_bill_scans WHERE id = ? AND company_id = ?`, [scan.id, req.company.id]);
+      return { deleted: true, batchId: scan.batch_id };
+    });
+
+    if (result.notFound) return res.status(404).json({ error: 'Scan record not found.' });
+    if (result.conflict) return res.status(409).json({ error: result.conflict });
+    if (result.batchId) {
+      const [rem] = await query(`SELECT COUNT(*) AS cnt FROM ai_bill_scans WHERE batch_id = ?`, [result.batchId]);
+      if (Number(rem.cnt || 0) === 0) {
+        await query(`DELETE FROM ai_scan_batches WHERE id = ? AND company_id = ?`, [result.batchId, req.company.id]);
+      }
+    }
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/scans/clear', async (req, res, next) => {
+  try {
+    const scope = String(req.body?.scope || 'finished').toLowerCase();
+    const statuses =
+      scope === 'all'
+        ? ['READY_FOR_REVIEW', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'QUEUED']
+        : ['APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'];
+
+    const clearedCount = await withTransaction(async (conn) => {
+      const placeholders = statuses.map(() => '?').join(',');
+      const [targets] = await conn.execute(
+        `SELECT id, status, credits_used FROM ai_bill_scans WHERE company_id = ? AND status IN (${placeholders})`,
+        [req.company.id, ...statuses]
+      );
+      if (!targets.length) return 0;
+
+      const refundCredits = targets
+        .filter((s) => s.status === 'QUEUED')
+        .reduce((acc, s) => acc + Number(s.credits_used || 0), 0);
+      if (refundCredits > 0) {
+        if (req.subscription?.id) {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE id = ?`,
+            [refundCredits, req.subscription.id]
+          );
+        } else {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+            [refundCredits, req.company.owner_user_id || req.user.id]
+          );
+        }
+      }
+
+      const ids = targets.map((t) => t.id);
+      const idPh = ids.map(() => '?').join(',');
+      await conn.execute(
+        `UPDATE purchase_bills SET ai_scan_id = NULL WHERE company_id = ? AND ai_scan_id IN (${idPh})`,
+        [req.company.id, ...ids]
+      );
+      await conn.execute(
+        `DELETE FROM ai_bill_scans WHERE company_id = ? AND id IN (${idPh})`,
+        [req.company.id, ...ids]
+      );
+      await conn.execute(
+        `DELETE FROM ai_scan_batches WHERE company_id = ? AND id NOT IN (SELECT DISTINCT batch_id FROM ai_bill_scans WHERE batch_id IS NOT NULL AND company_id = ?)`,
+        [req.company.id, req.company.id]
+      );
+      return ids.length;
+    });
+
+    res.json({ success: true, clearedCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
