@@ -268,6 +268,7 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
 // ---------------------------------------------------------------- Signature
 export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls }) {
   const [mode, setMode] = useState('DRAW');
+  const [editingPad, setEditingPad] = useState(() => !form.signature_image);
   const fileRef = useRef(null);
   const [err, setErr] = useState('');
 
@@ -277,7 +278,10 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return setErr('Use a PNG, JPG or WEBP image.');
     if (file.size > 500 * 1024) return setErr('Signature image must be under 500 KB.');
     const reader = new FileReader();
-    reader.onload = () => setForm({ ...form, signature_image: reader.result });
+    reader.onload = () => {
+      setForm({ ...form, signature_image: reader.result });
+      setEditingPad(false);
+    };
     reader.readAsDataURL(file);
   };
 
@@ -295,10 +299,33 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
           <Toggle checked={form.show_signature !== 0 && form.show_signature !== false} onChange={(v) => setForm({ ...form, show_signature: v ? 1 : 0 })} label="Print signature on documents" />
         </div>
       </div>
-      {form.signature_image ? (
-        <div className="flex items-center gap-4">
+      {form.signature_image && !editingPad ? (
+        <div className="flex flex-wrap items-center gap-3">
           <img src={form.signature_image} alt="Current signature" className="h-20 max-w-[260px] object-contain border border-slate-200 rounded-lg bg-white p-2" />
-          <button type="button" onClick={() => setForm({ ...form, signature_image: null })} className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-red-700">Remove</button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('DRAW');
+              setEditingPad(true);
+            }}
+            className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-slate-700 hover:bg-slate-50"
+          >
+            Draw new
+          </button>
+          <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5">
+            <Upload className="w-3.5 h-3.5" /> Upload
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setForm({ ...form, signature_image: null });
+              setEditingPad(true);
+            }}
+            className="h-9 px-3 rounded-lg border border-slate-200 text-[12.5px] text-red-700 hover:bg-red-50"
+          >
+            Remove
+          </button>
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
         </div>
       ) : (
         <div className="flex flex-col gap-3">
@@ -308,7 +335,14 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
             ))}
           </div>
           {mode === 'DRAW' ? (
-            <div className="max-w-md"><SignaturePad onChange={(d) => setForm((f) => ({ ...f, signature_image: d }))} /></div>
+            <div className="max-w-md">
+              <SignaturePad
+                onChange={(d) => {
+                  setEditingPad(true);
+                  setForm((f) => ({ ...f, signature_image: d }));
+                }}
+              />
+            </div>
           ) : (
             <div>
               <button type="button" onClick={() => fileRef.current?.click()} className="h-9 px-4 rounded-lg border border-slate-200 text-[12.5px] inline-flex items-center gap-1.5"><Upload className="w-3.5 h-3.5" /> Choose image</button>
