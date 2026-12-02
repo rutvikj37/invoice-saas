@@ -4,11 +4,15 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Eye,
   FileText,
   FileUp,
   Layers,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   RefreshCw,
@@ -97,6 +101,13 @@ export function PurchaseScannerPage() {
   const [duplicateAlert, setDuplicateAlert] = useState(null);
   const [batchFeedback, setBatchFeedback] = useState(null);
 
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [viewMode, setViewMode] = useState('cards'); // cards | table
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [autoCreateVendors, setAutoCreateVendors] = useState(true);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState(null);
+
   const buildEditForm = useCallback((scan, vendorList) => {
     const ex = safeParse(scan?.extracted_json, {});
     const vList = vendorList || vendors;
@@ -152,9 +163,10 @@ export function PurchaseScannerPage() {
       setScans(list);
       setBatches(sRes.batches || []);
       setVendors(vList);
+      setSelectedIds((prev) => prev.filter((id) => list.some((s) => s.id === id && s.status === 'READY_FOR_REVIEW')));
       if (hRes) setOcrHealth(hRes);
 
-      const targetId = preserveActiveId || activeScan?.id;
+      const targetId = preserveActiveId === 'NEXT_PENDING' ? null : (preserveActiveId || activeScan?.id);
       const found = targetId ? list.find((x) => x.id === targetId) : null;
       const nextActive = found || list.find((x) => x.status === 'READY_FOR_REVIEW') || list[0] || null;
       if (nextActive) {
@@ -252,7 +264,7 @@ export function PurchaseScannerPage() {
     }
   };
 
-  const handleApprove = async () => {
+  const handleApprove = async ({ stayInQueue = true } = {}) => {
     if (!activeScan || !editForm) return;
     if (!editForm.vendorId) {
       setError('Please select a vendor or click "Create Extracted Vendor" first.');
@@ -261,7 +273,7 @@ export function PurchaseScannerPage() {
     setError('');
     setSubmitting(true);
     try {
-      await apiRequest('/purchases/bills', {
+      const res = await apiRequest('/purchases/bills', {
         method: 'POST',
         body: {
           vendorId: Number(editForm.vendorId),
@@ -275,7 +287,16 @@ export function PurchaseScannerPage() {
           items: editForm.items,
         },
       });
-      navigate('/purchases/bills');
+      if (!stayInQueue) {
+        navigate('/purchases/bills');
+        return;
+      }
+      const nextPending = scans.find((s) => s.id !== activeScan.id && s.status === 'READY_FOR_REVIEW');
+      setActionNotice({
+        type: 'success',
+        text: `Posted Purchase Bill ${res.bill?.bill_number || editForm.vendorInvoiceNo}. ${nextPending ? 'Loaded next invoice awaiting review.' : 'All pending reviews complete!'}`,
+      });
+      await loadAll(nextPending ? nextPending.id : 'NEXT_PENDING');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -307,8 +328,14 @@ export function PurchaseScannerPage() {
 
   const handleReject = async () => {
     if (!activeScan) return;
-    await apiRequest(`/purchases/scans/${activeScan.id}/reject`, { method: 'POST' });
-    await loadAll(activeScan.id);
+    const rejectedId = activeScan.id;
+    await apiRequest(`/purchases/scans/${rejectedId}/reject`, { method: 'POST' });
+    const nextPending = scans.find((s) => s.id !== rejectedId && s.status === 'READY_FOR_REVIEW');
+    setActionNotice({
+      type: 'info',
+      text: `Marked #${rejectedId} as Rejected. ${nextPending ? 'Loaded next invoice awaiting review.' : ''}`,
+    });
+    await loadAll(nextPending ? nextPending.id : 'NEXT_PENDING');
   };
 
   const handleDeleteScan = async (scanId) => {
@@ -316,7 +343,7 @@ export function PurchaseScannerPage() {
     try {
       await apiRequest(`/purchases/scans/${scanId}`, { method: 'DELETE' });
       await refreshMe();
-      await loadAll(activeScan?.id === scanId ? null : activeScan?.id);
+      await loadAll(activeScan?.id === scanId ? 'NEXT_PENDING' : activeScan?.id);
     } catch (err) {
       setError(err.message);
     }
@@ -327,10 +354,88 @@ export function PurchaseScannerPage() {
     try {
       await apiRequest('/purchases/scans/clear', { method: 'POST', body: { scope } });
       await refreshMe();
-      await loadAll(null);
+      await loadAll('NEXT_PENDING');
     } catch (err) {
       setError(err.message);
     }
+  };
+
+  const handleBulkApprove = async ({ onlyMathVerified = false, explicitIds = null } = {}) => {
+    const idsToApprove = explicitIds || selectedIds;
+    if (!idsToApprove.length) return;
+    setError('');
+    setBulkBusy(true);
+    try {
+      const res = await apiRequest('/purchases/scans/bulk-approve', {
+        method: 'POST',
+        body: {
+          scanIds: idsToApprove,
+          autoCreateVendors,
+          onlyMathVerified,
+        },
+      });
+      setSelectedIds([]);
+      const skippedMsg =
+        res.skippedCount > 0
+          ? ` Skipped ${res.skippedCount}: ${res.skipped.slice(0, 3).map((x) => `#${x.scanId} (${x.reason})`).join('; ')}`
+          : '';
+      setActionNotice({
+        type: res.approvedCount > 0 ? 'success' : 'warning',
+        text: `Bulk approved ${res.approvedCount} purchase bill(s).${skippedMsg}`,
+      });
+      await loadAll('NEXT_PENDING');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const pendingReviewScans = useMemo(
+    () => scans.filter((s) => s.status === 'READY_FOR_REVIEW'),
+    [scans]
+  );
+
+  const queueCounts = useMemo(() => ({
+    ALL: scans.length,
+    NEEDS_REVIEW: scans.filter((s) => s.status === 'READY_FOR_REVIEW').length,
+    PROCESSING: scans.filter((s) => ['QUEUED', 'PROCESSING'].includes(s.status)).length,
+    APPROVED: scans.filter((s) => s.status === 'APPROVED').length,
+    FAILED: scans.filter((s) => ['FAILED', 'REJECTED', 'CANCELLED'].includes(s.status)).length,
+  }), [scans]);
+
+  const filteredScans = useMemo(() => {
+    if (statusFilter === 'NEEDS_REVIEW') return scans.filter((s) => s.status === 'READY_FOR_REVIEW');
+    if (statusFilter === 'PROCESSING') return scans.filter((s) => ['QUEUED', 'PROCESSING'].includes(s.status));
+    if (statusFilter === 'APPROVED') return scans.filter((s) => s.status === 'APPROVED');
+    if (statusFilter === 'FAILED') return scans.filter((s) => ['FAILED', 'REJECTED', 'CANCELLED'].includes(s.status));
+    return scans;
+  }, [scans, statusFilter]);
+
+  const mathVerifiedReadyIds = useMemo(
+    () =>
+      pendingReviewScans
+        .filter((s) => Boolean(safeParse(s.gst_validation_json, {}).math_verified))
+        .map((s) => s.id),
+    [pendingReviewScans]
+  );
+
+  const toggleSelectScan = (scanId) => {
+    setSelectedIds((prev) =>
+      prev.includes(scanId) ? prev.filter((id) => id !== scanId) : [...prev, scanId]
+    );
+  };
+
+  const activePendingIdx = useMemo(
+    () => (activeScan ? pendingReviewScans.findIndex((s) => s.id === activeScan.id) : -1),
+    [pendingReviewScans, activeScan]
+  );
+
+  const goToAdjacentPending = (offset) => {
+    if (!pendingReviewScans.length) return;
+    const base = activePendingIdx >= 0 ? activePendingIdx : 0;
+    const nextIdx = (base + offset + pendingReviewScans.length) % pendingReviewScans.length;
+    loadScanDetails(pendingReviewScans[nextIdx]);
   };
 
   const extracted = useMemo(() => safeParse(activeScan?.extracted_json, {}), [activeScan]);
@@ -495,6 +600,28 @@ export function PurchaseScannerPage() {
         )}
       </div>
 
+      {actionNotice && (
+        <div
+          className={`rounded-xl px-4 py-3 text-body-sm flex flex-wrap items-center justify-between gap-2 border ${
+            actionNotice.type === 'success'
+              ? 'bg-success/10 border-success/30 text-light-on-surface'
+              : actionNotice.type === 'warning'
+                ? 'bg-warning/10 border-warning/30 text-light-on-surface'
+                : 'bg-light-surface-container border-light-outline-variant text-light-on-surface'
+          }`}
+        >
+          <span>{actionNotice.text}</span>
+          <div className="flex items-center gap-3">
+            <Link to="/purchases/bills" className="font-label text-label-md text-light-primary hover:underline">
+              View Posted Purchase Bills
+            </Link>
+            <button type="button" onClick={() => setActionNotice(null)} className="text-light-outline hover:text-light-on-surface text-label-sm">
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Scan Queue Strip */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -508,6 +635,24 @@ export function PurchaseScannerPage() {
                 Latest batch #{batches[0].id}: {batches[0].completed_files}/{batches[0].total_files} processed ({batches[0].status})
               </span>
             )}
+            <div className="inline-flex rounded-md border border-light-outline-variant bg-light-surface p-0.5">
+              <button
+                type="button"
+                title="Card view"
+                onClick={() => setViewMode('cards')}
+                className={`h-7 px-2 rounded text-label-sm font-label inline-flex items-center gap-1 ${viewMode === 'cards' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant'}`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Cards
+              </button>
+              <button
+                type="button"
+                title="Table view for bulk batches"
+                onClick={() => setViewMode('table')}
+                className={`h-7 px-2 rounded text-label-sm font-label inline-flex items-center gap-1 ${viewMode === 'table' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant'}`}
+              >
+                <List className="w-3.5 h-3.5" /> Table
+              </button>
+            </div>
             {scans.some((s) => ['APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'].includes(s.status)) && (
               <button
                 type="button"
@@ -533,71 +678,237 @@ export function PurchaseScannerPage() {
           </div>
         </div>
 
+        {/* Queue Status Tabs & Bulk Review Controls */}
+        {scans.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-light-outline-variant">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'ALL', label: `All (${queueCounts.ALL})` },
+                { id: 'NEEDS_REVIEW', label: `Needs Review (${queueCounts.NEEDS_REVIEW})` },
+                { id: 'PROCESSING', label: `Processing (${queueCounts.PROCESSING})` },
+                { id: 'APPROVED', label: `Approved (${queueCounts.APPROVED})` },
+                { id: 'FAILED', label: `Failed / Rejected (${queueCounts.FAILED})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`h-7 px-2.5 rounded-full text-label-sm font-label border transition-colors ${
+                    statusFilter === tab.id
+                      ? 'bg-light-primary text-light-on-primary border-light-primary'
+                      : 'bg-light-surface text-light-on-surface-variant border-light-outline-variant hover:bg-light-surface-container'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {pendingReviewScans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-body-sm text-light-on-surface-variant cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoCreateVendors}
+                    onChange={(e) => setAutoCreateVendors(e.target.checked)}
+                    className="rounded border-light-outline-variant"
+                  />
+                  <span>Auto-create vendors</span>
+                </label>
+                {mathVerifiedReadyIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkApprove({ onlyMathVerified: true, explicitIds: mathVerifiedReadyIds })}
+                    className="h-8 px-3 rounded-md border border-success/40 bg-success/10 text-success hover:bg-success/20 text-label-sm font-label inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Approve All Math Verified ({mathVerifiedReadyIds.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds((prev) =>
+                      prev.length === pendingReviewScans.length ? [] : pendingReviewScans.map((s) => s.id)
+                    )
+                  }
+                  className="h-8 px-2.5 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label"
+                >
+                  {selectedIds.length === pendingReviewScans.length ? 'Unselect All' : `Select All Ready (${pendingReviewScans.length})`}
+                </button>
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkApprove({ onlyMathVerified: false })}
+                    className="h-8 px-3 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container text-label-sm font-label inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {bulkBusy ? 'Posting...' : `Bulk Approve Selected (${selectedIds.length})`}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {scans.length === 0 ? (
           <div className="py-6 text-center text-body-sm text-light-on-surface-variant">
             No purchase invoices scanned yet. Drop PDF, JPG, or PNG bills above to start extraction.
           </div>
+        ) : filteredScans.length === 0 ? (
+          <div className="py-6 text-center text-body-sm text-light-on-surface-variant">
+            No invoices match this filter tab.
+          </div>
+        ) : viewMode === 'table' ? (
+          <div className="overflow-x-auto max-h-72 border border-light-outline-variant rounded-lg">
+            <table className="w-full text-left border-collapse text-body-sm">
+              <thead className="bg-light-surface-container sticky top-0 text-label-sm font-label text-light-on-surface-variant">
+                <tr>
+                  <th className="p-2.5 w-8"></th>
+                  <th className="p-2.5">Scan / File</th>
+                  <th className="p-2.5">Vendor</th>
+                  <th className="p-2.5">Invoice #</th>
+                  <th className="p-2.5">Net Total</th>
+                  <th className="p-2.5">Verification</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-light-outline-variant">
+                {filteredScans.map((s) => {
+                  const ex = safeParse(s.extracted_json, {});
+                  const gv = safeParse(s.gst_validation_json, {});
+                  const isReady = s.status === 'READY_FOR_REVIEW';
+                  return (
+                    <tr
+                      key={s.id}
+                      onClick={() => loadScanDetails(s)}
+                      className={`cursor-pointer transition-colors ${
+                        s.id === activeScan?.id ? 'bg-light-primary-container/25' : 'hover:bg-light-surface-container-low'
+                      }`}
+                    >
+                      <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
+                        {isReady && (
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(s.id)}
+                            onChange={() => toggleSelectScan(s.id)}
+                          />
+                        )}
+                      </td>
+                      <td className="p-2.5 font-label text-label-md max-w-[180px] truncate">#{s.id} · {s.file_name}</td>
+                      <td className="p-2.5 max-w-[180px] truncate">{s.matched_vendor_name || ex.vendorName || '—'}</td>
+                      <td className="p-2.5 tabular-nums">{ex.invoiceNumber || '—'}</td>
+                      <td className="p-2.5 tabular-nums font-medium">{ex.grandTotal ? formatINR(ex.grandTotal) : '—'}</td>
+                      <td className="p-2.5">
+                        {isReady || s.status === 'APPROVED' ? (
+                          <Badge variant={gv.math_verified ? 'success' : 'warning'}>
+                            {gv.math_verified ? 'Math Verified' : 'Check Total'}
+                          </Badge>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="p-2.5"><Badge dot variant={statusVariant(s.status)}>{s.status}</Badge></td>
+                      <td className="p-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        {s.status === 'FAILED' && (
+                          <button type="button" onClick={() => handleRetry(s.id)} className="p-1 rounded hover:bg-light-primary-container text-light-primary mr-1" title="Retry">
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {s.status !== 'PROCESSING' && (
+                          <button type="button" onClick={() => handleDeleteScan(s.id)} className="p-1 rounded hover:bg-light-error-container text-light-outline hover:text-light-error" title="Remove">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
-            {scans.map((s) => (
-              <div
-                key={s.id}
-                onClick={() => loadScanDetails(s)}
-                className={`p-3 rounded-lg border cursor-pointer flex items-center justify-between gap-2 transition-colors ${s.id === activeScan?.id
-                  ? 'border-light-primary bg-light-primary-container/25'
-                  : 'border-light-outline-variant hover:bg-light-surface-container-low'
-                  }`}
-              >
-                <div className="min-w-0">
-                  <div className="font-label text-label-md truncate">#{s.id} · {s.file_name}</div>
-                  <div className="text-body-sm text-light-outline truncate">
-                    {s.page_count}p · {s.credits_used} cr · {s.processing_path || s.status}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+            {filteredScans.map((s) => {
+              const ex = safeParse(s.extracted_json, {});
+              const gv = safeParse(s.gst_validation_json, {});
+              const isReady = s.status === 'READY_FOR_REVIEW';
+              return (
+                <div
+                  key={s.id}
+                  onClick={() => loadScanDetails(s)}
+                  className={`p-3 rounded-lg border cursor-pointer flex items-center justify-between gap-2 transition-colors ${s.id === activeScan?.id
+                    ? 'border-light-primary bg-light-primary-container/25'
+                    : 'border-light-outline-variant hover:bg-light-surface-container-low'
+                    }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isReady && (
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(s.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelectScan(s.id)}
+                        className="shrink-0 rounded border-light-outline-variant"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-label text-label-md truncate">
+                        #{s.id} · {ex.vendorName || s.file_name}
+                      </div>
+                      <div className="text-body-sm text-light-outline truncate">
+                        {ex.invoiceNumber ? `${ex.invoiceNumber} · ` : ''}{ex.grandTotal ? `${formatINR(ex.grandTotal)} · ` : ''}{s.page_count}p · {gv.math_verified ? 'Math Verified' : (s.processing_path || s.status)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Badge dot variant={statusVariant(s.status)}>{s.status}</Badge>
+                    {s.status === 'QUEUED' && (
+                      <button
+                        type="button"
+                        title="Cancel queued job before processing"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCancelQueued(s.id);
+                        }}
+                        className="p-1 rounded hover:bg-light-error-container text-light-error"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {s.status === 'FAILED' && (
+                      <button
+                        type="button"
+                        title="Retry extraction"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRetry(s.id);
+                        }}
+                        className="p-1 rounded hover:bg-light-primary-container text-light-primary"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {s.status !== 'PROCESSING' && (
+                      <button
+                        type="button"
+                        title="Remove from queue"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteScan(s.id);
+                        }}
+                        className="p-1 rounded hover:bg-light-error-container text-light-outline hover:text-light-error"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Badge dot variant={statusVariant(s.status)}>{s.status}</Badge>
-                  {s.status === 'QUEUED' && (
-                    <button
-                      type="button"
-                      title="Cancel queued job before processing"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCancelQueued(s.id);
-                      }}
-                      className="p-1 rounded hover:bg-light-error-container text-light-error"
-                    >
-                      <Ban className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {s.status === 'FAILED' && (
-                    <button
-                      type="button"
-                      title="Retry extraction"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRetry(s.id);
-                      }}
-                      className="p-1 rounded hover:bg-light-primary-container text-light-primary"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {s.status !== 'PROCESSING' && (
-                    <button
-                      type="button"
-                      title="Remove from queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteScan(s.id);
-                      }}
-                      className="p-1 rounded hover:bg-light-error-container text-light-outline hover:text-light-error"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -761,11 +1072,36 @@ export function PurchaseScannerPage() {
                     Verify extracted supplier, invoice number, GSTIN, place of supply, and line items before posting.
                   </p>
                 </div>
-                {gstVal.math_verified ? (
-                  <Badge variant="success">Math Verified</Badge>
-                ) : (
-                  <Badge variant="warning">Review Needed</Badge>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {pendingReviewScans.length > 1 && (
+                    <div className="inline-flex items-center gap-1 rounded-md border border-light-outline-variant bg-light-surface px-1.5 py-0.5 text-label-sm font-label">
+                      <button
+                        type="button"
+                        onClick={() => goToAdjacentPending(-1)}
+                        title="Previous pending invoice"
+                        className="p-1 rounded hover:bg-light-surface-container"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="px-1 tabular-nums">
+                        {activePendingIdx >= 0 ? `${activePendingIdx + 1} / ${pendingReviewScans.length} pending` : `${pendingReviewScans.length} pending`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => goToAdjacentPending(1)}
+                        title="Next pending invoice"
+                        className="p-1 rounded hover:bg-light-surface-container"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {gstVal.math_verified ? (
+                    <Badge variant="success">Math Verified</Badge>
+                  ) : (
+                    <Badge variant="warning">Review Needed</Badge>
+                  )}
+                </div>
               </div>
 
               {['QUEUED', 'PROCESSING'].includes(activeScan.status) && (
@@ -997,11 +1333,15 @@ export function PurchaseScannerPage() {
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={handleApprove}
+                    onClick={() => handleApprove({ stayInQueue: true })}
                     className="inline-flex items-center gap-1.5 h-10 px-5 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    {submitting ? 'Posting Bill...' : 'Approve & Post Purchase'}
+                    {submitting
+                      ? 'Posting Bill...'
+                      : pendingReviewScans.length > 1
+                        ? 'Approve & Next Pending'
+                        : 'Approve & Post Purchase'}
                   </button>
                 </div>
               ) : (
@@ -1010,7 +1350,7 @@ export function PurchaseScannerPage() {
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={handleApprove}
+                      onClick={() => handleApprove({ stayInQueue: true })}
                       className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-primary text-light-primary hover:bg-light-primary-container font-label text-label-md"
                     >
                       <CheckCircle2 className="w-4 h-4" /> Approve Anyway

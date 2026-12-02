@@ -23,7 +23,7 @@ import { enqueueScanJob, getQueueStatus } from '../services/ocrQueueService.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: env.maxUploadSizeBytes, files: 20 },
+  limits: { fileSize: env.maxUploadSizeBytes, files: 50 },
 });
 
 const router = Router();
@@ -134,6 +134,78 @@ router.get('/bills/:id', async (req, res, next) => {
   }
 });
 
+function safeJsonParse(val, fallback) {
+  if (!val) return fallback;
+  if (typeof val === 'object') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return fallback;
+  }
+}
+
+async function createPurchaseBillFromPayload({
+  company,
+  user,
+  vendor,
+  vendorInvoiceNo,
+  billDate,
+  dueDate,
+  placeOfSupplyCode,
+  status = 'APPROVED',
+  entrySource = 'MANUAL',
+  aiScanId = null,
+  notes = '',
+  items = [],
+}) {
+  const posCode = String(placeOfSupplyCode || vendor.state_code || company.state_code || '27').padStart(2, '0');
+  const posName = getStateName(posCode);
+
+  const calc = calculateInvoiceTotals({
+    companyStateCode: company.state_code || '27',
+    placeOfSupplyCode: posCode,
+    priceMode: 'EXCLUSIVE',
+    autoRoundOff: Boolean(company.auto_round_off),
+    items,
+  });
+
+  const dueFallback = new Date(
+    Date.parse(`${billDate || new Date().toISOString().slice(0, 10)}T00:00:00Z`) +
+      Number(company.purchase_due_days ?? 30) * 86400000
+  )
+    .toISOString()
+    .slice(0, 10);
+
+  const { billId, billNumber } = await withTransaction((conn) =>
+    insertPurchaseBill(conn, company, {
+      vendorId: vendor.id,
+      vendorInvoiceNo,
+      billDate,
+      dueDate: dueDate || dueFallback,
+      posCode,
+      posName,
+      calc,
+      status,
+      entrySource,
+      aiScanId,
+      notes,
+      userId: user.id,
+    })
+  );
+
+  await logAudit({
+    companyId: company.id,
+    userId: user.id,
+    actorName: user.full_name,
+    entityType: 'PURCHASE_BILL',
+    entityId: billId,
+    action: entrySource === 'AI_SCAN' ? 'AI_BILL_APPROVED' : 'PURCHASE_BILL_CREATED',
+    details: { billNumber, vendorInvoiceNo, grandTotal: calc.grandTotal },
+  });
+
+  return { billId, billNumber, grandTotal: calc.grandTotal };
+}
+
 router.post('/bills', async (req, res, next) => {
   try {
     const {
@@ -163,43 +235,20 @@ router.post('/bills', async (req, res, next) => {
 
     const vendors = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [vendorId, req.company.id]);
     if (!vendors.length) return res.status(404).json({ error: 'Vendor not found.' });
-    const vendor = vendors[0];
 
-    const posCode = String(placeOfSupplyCode || vendor.state_code || req.company.state_code || '27').padStart(2, '0');
-    const posName = getStateName(posCode);
-
-    const calc = calculateInvoiceTotals({
-      companyStateCode: req.company.state_code || '27',
-      placeOfSupplyCode: posCode,
-      priceMode: 'EXCLUSIVE',
-      autoRoundOff: Boolean(req.company.auto_round_off),
-      items,
-    });
-
-    const dueFallback = new Date(Date.parse(`${billDate || new Date().toISOString().slice(0, 10)}T00:00:00Z`) + Number(req.company.purchase_due_days ?? 30) * 86400000).toISOString().slice(0, 10);
-    const { billId, billNumber } = await withTransaction((conn) => insertPurchaseBill(conn, req.company, {
-      vendorId,
+    const { billId } = await createPurchaseBillFromPayload({
+      company: req.company,
+      user: req.user,
+      vendor: vendors[0],
       vendorInvoiceNo,
       billDate,
-      dueDate: dueDate || dueFallback,
-      posCode,
-      posName,
-      calc,
+      dueDate,
+      placeOfSupplyCode,
       status,
       entrySource,
       aiScanId,
       notes,
-      userId: req.user.id,
-    }));
-
-    await logAudit({
-      companyId: req.company.id,
-      userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'PURCHASE_BILL',
-      entityId: billId,
-      action: entrySource === 'AI_SCAN' ? 'AI_BILL_APPROVED' : 'PURCHASE_BILL_CREATED',
-      details: { billNumber, vendorInvoiceNo, grandTotal: calc.grandTotal },
+      items,
     });
 
     const rows = await query(`SELECT pb.*, p.name AS vendor_name FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.id = ?`, [billId]);
@@ -218,7 +267,7 @@ router.get('/scans', async (req, res, next) => {
        LEFT JOIN parties p ON p.id = s.matched_vendor_id
        WHERE s.company_id = ?
        ORDER BY s.id DESC
-       LIMIT 60`,
+       LIMIT 120`,
       [req.company.id]
     );
     const enriched = await Promise.all(
@@ -630,6 +679,148 @@ router.post('/scans/clear', async (req, res, next) => {
     });
 
     res.json({ success: true, clearedCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/scans/bulk-approve', async (req, res, next) => {
+  try {
+    const rawIds = Array.isArray(req.body?.scanIds) ? req.body.scanIds : [];
+    const scanIds = [...new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!scanIds.length) {
+      return res.status(400).json({ error: 'Select at least one ready invoice scan to approve.' });
+    }
+    const autoCreateVendors = req.body?.autoCreateVendors !== false;
+    const onlyMathVerified = Boolean(req.body?.onlyMathVerified);
+
+    const placeholders = scanIds.map(() => '?').join(',');
+    const scans = await query(
+      `SELECT * FROM ai_bill_scans WHERE company_id = ? AND id IN (${placeholders}) ORDER BY id ASC`,
+      [req.company.id, ...scanIds]
+    );
+    const vendors = await query(
+      `SELECT * FROM parties WHERE company_id = ? AND type IN ('VENDOR', 'BOTH')`,
+      [req.company.id]
+    );
+
+    const vendorById = new Map(vendors.map((v) => [Number(v.id), v]));
+    const vendorByGstin = new Map(
+      vendors.filter((v) => v.gstin).map((v) => [String(v.gstin).trim().toUpperCase(), v])
+    );
+    const vendorByName = new Map(
+      vendors.filter((v) => v.name).map((v) => [String(v.name).trim().toLowerCase(), v])
+    );
+
+    const approved = [];
+    const skipped = [];
+
+    for (const scan of scans) {
+      if (scan.status !== 'READY_FOR_REVIEW') {
+        skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: `Status is ${scan.status}` });
+        continue;
+      }
+
+      const ex = safeJsonParse(scan.extracted_json, {});
+      const gstVal = safeJsonParse(scan.gst_validation_json, {});
+      if (onlyMathVerified && !gstVal.math_verified) {
+        skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: 'Math verification requires human review' });
+        continue;
+      }
+
+      const vendorInvoiceNo = String(ex.invoiceNumber || '').trim();
+      const items = Array.isArray(ex.items) ? ex.items : [];
+      if (!vendorInvoiceNo || !items.length) {
+        skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: 'Missing invoice number or line items' });
+        continue;
+      }
+
+      const vGstin = String(ex.vendorGstin || '').trim().toUpperCase();
+      const vName = String(ex.vendorName || '').trim();
+      let vendor =
+        (scan.matched_vendor_id && vendorById.get(Number(scan.matched_vendor_id))) ||
+        (vGstin && vendorByGstin.get(vGstin)) ||
+        (vName && vendorByName.get(vName.toLowerCase())) ||
+        null;
+
+      if (!vendor) {
+        if (!autoCreateVendors || !vName) {
+          skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: 'No matching vendor found' });
+          continue;
+        }
+        const stateCode = String((vGstin.length >= 2 ? vGstin.slice(0, 2) : ex.placeOfSupplyCode) || req.company.state_code || '27').padStart(2, '0');
+        const stateName = getStateName(stateCode);
+        const insVendor = await query(
+          `INSERT INTO parties (company_id, type, name, gstin, state_code, state_name) VALUES (?, 'VENDOR', ?, ?, ?, ?)`,
+          [req.company.id, vName.slice(0, 190), vGstin || null, stateCode, stateName]
+        );
+        vendor = {
+          id: insVendor.insertId,
+          company_id: req.company.id,
+          type: 'VENDOR',
+          name: vName.slice(0, 190),
+          gstin: vGstin || null,
+          state_code: stateCode,
+          state_name: stateName,
+        };
+        vendorById.set(Number(vendor.id), vendor);
+        if (vGstin) vendorByGstin.set(vGstin, vendor);
+        vendorByName.set(vName.toLowerCase(), vendor);
+      }
+
+      const dup = await query(
+        `SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND vendor_invoice_no = ? LIMIT 1`,
+        [req.company.id, vendor.id, vendorInvoiceNo]
+      );
+      if (dup.length) {
+        skipped.push({
+          scanId: scan.id,
+          fileName: scan.file_name,
+          reason: `Duplicate bill ${vendorInvoiceNo} already exists for ${vendor.name}`,
+        });
+        continue;
+      }
+
+      const posted = await createPurchaseBillFromPayload({
+        company: req.company,
+        user: req.user,
+        vendor,
+        vendorInvoiceNo,
+        billDate: ex.invoiceDate,
+        dueDate: ex.dueDate,
+        placeOfSupplyCode: ex.placeOfSupplyCode || ex.stateCode || vendor.state_code,
+        status: 'APPROVED',
+        entrySource: 'AI_SCAN',
+        aiScanId: scan.id,
+        notes: 'Posted via AI Bulk Approve',
+        items: items.map((it) => ({
+          itemName: it.itemName || 'Scanned Line Item',
+          hsnSac: it.hsnSac || '',
+          qty: Number(it.qty || 1),
+          unit: it.unit || 'Nos',
+          rate: Number(it.rate || 0),
+          gstRate: Number(it.gstRate ?? 18),
+        })),
+      });
+
+      approved.push({
+        scanId: scan.id,
+        fileName: scan.file_name,
+        billId: posted.billId,
+        billNumber: posted.billNumber,
+        vendorName: vendor.name,
+        vendorInvoiceNo,
+        grandTotal: posted.grandTotal,
+      });
+    }
+
+    res.json({
+      success: true,
+      approvedCount: approved.length,
+      skippedCount: skipped.length,
+      approved,
+      skipped,
+    });
   } catch (err) {
     next(err);
   }
