@@ -93,7 +93,7 @@ router.get('/ocr-health', async (_req, res, next) => {
 
 router.get('/bills', async (req, res, next) => {
   try {
-    const { status, search } = req.query;
+    const { status, paymentStatus, search } = req.query;
     let sql = `
       SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
       FROM purchase_bills pb
@@ -104,6 +104,10 @@ router.get('/bills', async (req, res, next) => {
     if (status && status !== 'ALL') {
       sql += ` AND pb.status = ?`;
       params.push(status);
+    }
+    if (paymentStatus && paymentStatus !== 'ALL') {
+      sql += ` AND pb.payment_status = ?`;
+      params.push(paymentStatus);
     }
     if (search) {
       sql += ` AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?)`;
@@ -127,8 +131,72 @@ router.get('/bills/:id', async (req, res, next) => {
       [req.params.id, req.company.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Purchase bill not found.' });
-    const items = await query(`SELECT * FROM purchase_bill_items WHERE bill_id = ?`, [rows[0].id]);
-    res.json({ bill: rows[0], items });
+    const bill = rows[0];
+    const [items, billPayments, scanRows] = await Promise.all([
+      query(`SELECT * FROM purchase_bill_items WHERE bill_id = ? ORDER BY id ASC`, [bill.id]),
+      query(`SELECT * FROM payments WHERE company_id = ? AND purchase_bill_id = ? ORDER BY payment_date DESC, id DESC`, [req.company.id, bill.id]),
+      bill.ai_scan_id
+        ? query(`SELECT id, company_id, file_name, file_mime, storage_provider, storage_key FROM ai_bill_scans WHERE id = ? AND company_id = ? LIMIT 1`, [bill.ai_scan_id, req.company.id])
+        : Promise.resolve([]),
+    ]);
+    const scanDoc = scanRows.length
+      ? {
+          id: scanRows[0].id,
+          file_name: scanRows[0].file_name,
+          file_mime: scanRows[0].file_mime,
+          signed_file_url: await createShortLivedDocumentUrl(scanRows[0]),
+        }
+      : null;
+    res.json({ bill, items, payments: billPayments, scanDoc });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/bills/:id', async (req, res, next) => {
+  try {
+    const deleted = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute(
+        `SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? LIMIT 1`,
+        [req.params.id, req.company.id]
+      );
+      if (!rows.length) return null;
+      const bill = rows[0];
+      if (bill.status === 'APPROVED') {
+        const [items] = await conn.execute(`SELECT item_id, qty FROM purchase_bill_items WHERE bill_id = ?`, [bill.id]);
+        for (const it of items) {
+          if (it.item_id) {
+            await conn.execute(
+              `UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
+              [it.qty, it.item_id, req.company.id]
+            );
+          }
+        }
+      }
+      await conn.execute(`DELETE FROM payments WHERE company_id = ? AND purchase_bill_id = ?`, [req.company.id, bill.id]);
+      if (bill.ai_scan_id) {
+        await conn.execute(
+          `UPDATE ai_bill_scans SET status = 'READY_FOR_REVIEW', linked_bill_id = NULL WHERE id = ? AND company_id = ?`,
+          [bill.ai_scan_id, req.company.id]
+        );
+      }
+      await conn.execute(`DELETE FROM purchase_bills WHERE id = ? AND company_id = ?`, [bill.id, req.company.id]);
+      return bill;
+    });
+
+    if (!deleted) return res.status(404).json({ error: 'Purchase bill not found.' });
+
+    await logAudit({
+      companyId: req.company.id,
+      userId: req.user.id,
+      actorName: req.user.full_name,
+      entityType: 'PURCHASE_BILL',
+      entityId: deleted.id,
+      action: 'PURCHASE_BILL_DELETED',
+      details: { billNumber: deleted.bill_number, vendorInvoiceNo: deleted.vendor_invoice_no },
+    });
+
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
