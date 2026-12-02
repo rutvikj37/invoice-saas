@@ -62,10 +62,21 @@ export function AppShell({ children }) {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!company) return;
-    apiRequest('/workspace/notifications')
-      .then((d) => setNotifications(d.notifications || []))
-      .catch(() => {});
+    if (!company) return undefined;
+    const fetchNotifications = () => {
+      apiRequest('/workspace/notifications')
+        .then((d) => setNotifications(d.notifications || []))
+        .catch(() => {});
+    };
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 12000);
+    window.addEventListener('focus', fetchNotifications);
+    window.addEventListener('techx:notifications-refresh', fetchNotifications);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', fetchNotifications);
+      window.removeEventListener('techx:notifications-refresh', fetchNotifications);
+    };
   }, [company, location.pathname]);
 
   useEffect(() => {
@@ -499,6 +510,10 @@ export function AppShell({ children }) {
                           key={n.id}
                           onClick={() => {
                             setNotifOpen(false);
+                            if (!n.is_read) {
+                              apiRequest(`/workspace/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {});
+                              setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: 1 } : x)));
+                            }
                             if (n.link_path) navigate(n.link_path);
                           }}
                           className={`py-2.5 cursor-pointer hover:bg-light-surface-container-low px-1.5 rounded ${

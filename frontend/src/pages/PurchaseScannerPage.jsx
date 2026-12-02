@@ -178,7 +178,10 @@ export function PurchaseScannerPage() {
     const hasPending = scans.some((s) => ['QUEUED', 'PROCESSING'].includes(s.status));
     if (!hasPending) return;
     const timer = setInterval(() => {
-      loadAll(activeScan?.id).then(() => refreshMe().catch(() => {}));
+      loadAll(activeScan?.id).then(() => {
+        refreshMe().catch(() => {});
+        window.dispatchEvent(new Event('techx:notifications-refresh'));
+      });
     }, 2500);
     return () => clearInterval(timer);
   }, [scans, activeScan?.id, loadAll, refreshMe]);
@@ -436,7 +439,7 @@ export function PurchaseScannerPage() {
                 Drag & drop supplier invoices here, or browse multiple files
               </div>
               <div className="text-body-sm text-light-on-surface-variant">
-                Supports GST/Non-GST Digital PDF, Scanned Multi-Page PDF, PNG, JPG, JPEG · Max 25 MB / 25 pages · SHA-256 duplicate protection
+                Supports GST/Non-GST Digital PDF, Scanned Multi-Page PDF, PNG, JPG, JPEG · Max 25 MB / 25 pages · <strong>1 image = 1 credit</strong> · Background queue keeps running even if you close this tab and notifies you when done.
               </div>
             </div>
           </div>

@@ -261,7 +261,7 @@ router.get('/scans/:id', async (req, res, next) => {
 router.post(
   '/scans/upload',
   upload.fields([
-    { name: 'files', maxCount: 20 },
+    { name: 'files', maxCount: 50 },
     { name: 'file', maxCount: 1 },
   ]),
   async (req, res, next) => {
@@ -452,10 +452,17 @@ router.post('/scans/:id/cancel', async (req, res, next) => {
         return { conflict: true, currentStatus: scan.status };
       }
       if (Number(scan.credits_used || 0) > 0) {
-        await conn.execute(
-          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
-          [scan.credits_used, req.user.id]
-        );
+        if (req.subscription?.id) {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE id = ?`,
+            [scan.credits_used, req.subscription.id]
+          );
+        } else {
+          await conn.execute(
+            `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+            [scan.credits_used, req.company.owner_user_id || req.user.id]
+          );
+        }
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = 0 WHERE id = ?`, [scan.id]);
       }
       return { cancelled: true };
@@ -485,7 +492,8 @@ router.post('/scans/:id/retry', async (req, res, next) => {
       return res.status(409).json({ error: `Cannot retry scan in status ${scan.status}.` });
     }
 
-    const pages = Math.max(1, Number(scan.page_count || 1));
+    const isImage = String(scan.file_mime || '').startsWith('image/');
+    const pages = isImage ? 1 : Math.max(1, Number(scan.page_count || 1));
     const sub = req.subscription;
     const creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
     if (creditsRemaining < pages) {
