@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 
 export function PaymentsPage() {
+  const { can } = useAuth();
   const [data, setData] = useState({ payments: [], receivables: [], payables: [] });
   const [tab, setTab] = useState('RECEIVABLES'); // RECEIVABLES | PAYABLES | LEDGER
   const [modalDoc, setModalDoc] = useState(null); // { direction, partyId, partyName, docId, docNumber, balance }
@@ -40,9 +43,12 @@ export function PaymentsPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div>
-        <h1 className="font-headline text-headline-lg">Payments, Receipts & Outstanding</h1>
-        <p className="text-body-md text-light-on-surface-variant">Track customer receipts, vendor payouts, and overdue balances.</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-headline text-headline-lg">Payments, Receipts & Outstanding</h1>
+          <p className="text-body-md text-light-on-surface-variant">Track customer receipts, vendor payouts, and overdue balances.</p>
+        </div>
+        {can('payments.write') && <ExcelImportButton entity="payments" onImported={load} />}
       </div>
 
       <div className="flex rounded-md bg-light-surface-container p-1 w-fit">

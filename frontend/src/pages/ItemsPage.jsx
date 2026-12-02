@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal } from '../components/common/Modal.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { formatINR } from '../utils/format.js';
 
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
@@ -123,9 +124,12 @@ export function ItemsPage({ mode = 'GOODS' }) {
           </p>
         </div>
         {canWrite && (
-          <button type="button" onClick={openNew} className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-            <Plus className="w-4 h-4" /> {isService ? 'Add Service' : 'Add Product'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <ExcelImportButton entity="items" queryParams={{ itemType: mode }} onImported={load} />
+            <button type="button" onClick={openNew} className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+              <Plus className="w-4 h-4" /> {isService ? 'Add Service' : 'Add Product'}
+            </button>
+          </div>
         )}
       </div>
 

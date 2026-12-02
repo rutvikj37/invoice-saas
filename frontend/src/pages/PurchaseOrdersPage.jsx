@@ -8,6 +8,7 @@ import { TaxInvoiceSheet } from '../components/invoice/TaxInvoiceSheet.jsx';
 import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { Modal } from '../components/common/Modal.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { computeGstPreview } from '../utils/gstCalc.js';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 import { resolveFieldSettings } from '../utils/docTypes.js';
@@ -46,9 +47,12 @@ export function PurchaseOrdersPage() {
           <p className="text-body-md text-light-on-surface-variant">Order from vendors, email the PO as a PDF, then convert it into a bill when goods arrive (stock is added automatically).</p>
         </div>
         {can('purchases.write') && (
-          <Link to="/purchases/orders/new" className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-            <FilePlus2 className="w-4 h-4" /> New Purchase Order
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <ExcelImportButton entity="purchase_orders" onImported={load} />
+            <Link to="/purchases/orders/new" className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+              <FilePlus2 className="w-4 h-4" /> New Purchase Order
+            </Link>
+          </div>
         )}
       </div>
 

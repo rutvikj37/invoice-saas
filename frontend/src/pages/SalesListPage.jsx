@@ -5,6 +5,7 @@ import { apiRequest, downloadText, openBlob } from '../api/client.js';
 import { DOC_TYPES } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 
@@ -74,7 +75,7 @@ export function SalesListPage({ mode = 'SALES' }) {
           <h1 className="font-headline text-headline-lg">{title}</h1>
           <p className="text-body-md text-light-on-surface-variant">{cfg.description}</p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {mode === 'SALES' && can('reports.view') && <button
             type="button"
             onClick={handleExportCsv}
@@ -83,6 +84,7 @@ export function SalesListPage({ mode = 'SALES' }) {
             <Download className="w-4 h-4" />
             <span>Export CSV</span>
           </button>}
+          {can('sales.write') && <ExcelImportButton entity="sales_invoices" onImported={load} />}
           {can('sales.write') && <Link
             to={`/sales/new?docType=${createDocType}`}
             className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md"

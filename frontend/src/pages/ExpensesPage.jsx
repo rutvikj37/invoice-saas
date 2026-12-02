@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { PAYMENT_MODES } from '../utils/docTypes.js';
@@ -123,9 +124,12 @@ export function ExpensesPage() {
           <p className="text-body-md text-light-on-surface-variant">Track operating expenses, GST input credit and recurring costs like rent, salaries and subscriptions.</p>
         </div>
         {canWrite && (
-          <button type="button" onClick={openNew} className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-            <Plus className="w-4 h-4" /> Log Expense
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <ExcelImportButton entity="expenses" onImported={load} />
+            <button type="button" onClick={openNew} className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+              <Plus className="w-4 h-4" /> Log Expense
+            </button>
+          </div>
         )}
       </div>
 

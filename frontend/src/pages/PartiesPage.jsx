@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { formatINR, INDIAN_STATES } from '../utils/format.js';
 
 export function PartiesPage() {
@@ -53,13 +54,16 @@ export function PartiesPage() {
           <h1 className="font-headline text-headline-lg">Parties — Customers & Vendors</h1>
           <p className="text-body-md text-light-on-surface-variant">Manage GSTINs, billing states, receivables, and payables.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowForm((s) => !s)}
-          className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md"
-        >
-          <Plus className="w-4 h-4" /> Add Party
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ExcelImportButton entity="parties" onImported={load} />
+          <button
+            type="button"
+            onClick={() => setShowForm((s) => !s)}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md"
+          >
+            <Plus className="w-4 h-4" /> Add Party
+          </button>
+        </div>
       </div>
 
       {showForm && (

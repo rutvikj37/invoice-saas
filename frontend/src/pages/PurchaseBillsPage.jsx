@@ -3,9 +3,12 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Download, Plus, ScanLine, Search } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 
 export function PurchaseBillsPage() {
+  const { can } = useAuth();
   const [bills, setBills] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -45,6 +48,7 @@ export function PurchaseBillsPage() {
           <button type="button" onClick={handleExport} className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <Download className="w-4 h-4" /> Export CSV
           </button>
+          {can('purchases.write') && <ExcelImportButton entity="purchase_bills" onImported={load} />}
           <Link to="/purchases/scanner" className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <ScanLine className="w-4 h-4 text-light-primary" /> AI Bill Scanner
           </Link>
