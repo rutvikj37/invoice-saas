@@ -48,6 +48,9 @@ export function AiToolsPage() {
     'How much did I sell this month?',
     'Highest purchases this month?',
     'Top-selling products',
+    'Expenses this month',
+    'Low stock items',
+    'Net GST & Profit summary',
   ];
 
   const pct = usage && usage.creditsTotal ? Math.min(100, Math.round((usage.creditsUsed / usage.creditsTotal) * 100)) : 0;
@@ -106,7 +109,7 @@ export function AiToolsPage() {
                             <div className="text-[12px] text-light-outline">{r.subtitle}</div>
                           </div>
                           <div className="flex items-center gap-2 font-medium tabular-nums text-body-sm text-light-primary">
-                            <span>{formatINR(r.amount)}</span>
+                            <span>{r.amountLabel || formatINR(r.amount)}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
                           </div>
                         </Link>
