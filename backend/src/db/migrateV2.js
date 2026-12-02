@@ -200,6 +200,29 @@ export async function ensureV2Schema() {
     ) ENGINE=InnoDB
   `);
 
+  // ---------- AI Credit Top-Up Purchases ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS ai_credit_topups (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NULL,
+      user_id INT NOT NULL,
+      subscription_id INT NOT NULL,
+      pack_code VARCHAR(40) NOT NULL,
+      pack_name VARCHAR(120) NOT NULL,
+      credits_added INT NOT NULL,
+      amount_inr DECIMAL(12,2) NOT NULL,
+      gst_inr DECIMAL(12,2) NOT NULL,
+      total_inr DECIMAL(12,2) NOT NULL,
+      razorpay_order_id VARCHAR(120) NOT NULL UNIQUE,
+      razorpay_payment_id VARCHAR(120) NULL,
+      status ENUM('PENDING', 'PAID') NOT NULL DEFAULT 'PENDING',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      paid_at DATETIME NULL,
+      INDEX idx_topup_user (user_id, created_at),
+      CONSTRAINT fk_topup_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+
   // Idempotently backfill historical bill scans into ai_usage_logs once.
   await query(`
     INSERT IGNORE INTO ai_usage_logs (company_id, user_id, request_type, provider, model_id, credits_used, total_tokens, status, source_scan_id, created_at)

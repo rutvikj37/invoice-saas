@@ -161,9 +161,14 @@ export function AiToolsPage() {
             <div className="text-body-sm text-light-on-surface-variant">
               1 credit = 1 scanned vendor bill page. Manual purchase entry and GST invoicing always use 0 credits.
             </div>
-            <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">
-              Open AI Bill Scanner
-            </Link>
+            <div className="grid grid-cols-2 gap-2">
+              <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">
+                Open Bill Scanner
+              </Link>
+              <Link to="/billing" className="h-9 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md inline-flex items-center justify-center">
+                + Buy Credits
+              </Link>
+            </div>
           </div>
         </div>
       </div>

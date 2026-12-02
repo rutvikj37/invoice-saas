@@ -1,25 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { CheckCircle2, RefreshCw, Sparkles, Zap } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
-
-function loadRazorpayScript() {
-  return new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
+import { loadRazorpayScript } from '../utils/razorpayCheckout.js';
 
 export function BillingPage() {
   const { user, refreshMe } = useAuth();
-  const [data, setData] = useState({ current: null, history: [], plans: [], razorpayConfigured: false });
+  const [data, setData] = useState({
+    current: null,
+    history: [],
+    plans: [],
+    topupPacks: [],
+    topups: [],
+    razorpayConfigured: false,
+  });
   const [renewing, setRenewing] = useState(false);
+  const [buyingPack, setBuyingPack] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
 
   const load = () => apiRequest('/billing/subscription').then(setData).catch(() => {});
@@ -29,6 +28,7 @@ export function BillingPage() {
 
   const handleRenew = async () => {
     setError('');
+    setSuccessMsg('');
     setRenewing(true);
     try {
       const ok = await loadRazorpayScript();
@@ -50,6 +50,7 @@ export function BillingPage() {
           });
           await refreshMe();
           load();
+          setSuccessMsg('Subscription renewed successfully.');
         },
       });
       rzp.open();
@@ -60,17 +61,77 @@ export function BillingPage() {
     }
   };
 
+  const handleTopUp = async (pack) => {
+    setError('');
+    setSuccessMsg('');
+    setBuyingPack(pack.code);
+    try {
+      const ok = await loadRazorpayScript();
+      if (!ok) throw new Error('Failed to load Razorpay SDK.');
+      const order = await apiRequest('/billing/topup/create-order', {
+        method: 'POST',
+        body: { packCode: pack.code },
+      });
+
+      const rzp = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amountPaise,
+        currency: order.currency,
+        name: 'TechX Invoice AI',
+        description: `${pack.name} (+${pack.gstPct}% GST)`,
+        order_id: order.orderId,
+        prefill: { name: user?.full_name || '', email: user?.email || '' },
+        theme: { color: '#1D4ED8' },
+        modal: {
+          ondismiss: () => setBuyingPack(''),
+        },
+        handler: async (resp) => {
+          try {
+            const verified = await apiRequest('/billing/topup/verify', {
+              method: 'POST',
+              body: { ...resp, packCode: pack.code },
+            });
+            await refreshMe();
+            load();
+            window.dispatchEvent(new Event('techx:notifications-refresh'));
+            setSuccessMsg(verified.message || `Added +${pack.credits} AI scan credits.`);
+          } catch (vErr) {
+            setError(vErr.message);
+          } finally {
+            setBuyingPack('');
+          }
+        },
+      });
+      rzp.on('payment.failed', (resp) => {
+        setBuyingPack('');
+        setError(resp?.error?.description || 'Top-up payment failed.');
+      });
+      rzp.open();
+    } catch (err) {
+      setBuyingPack('');
+      setError(err.message);
+    }
+  };
+
   const cur = data.current;
   const plan = data.plans?.[0];
+  const remaining = cur ? Math.max(0, Number(cur.ai_credits_total || 0) - Number(cur.ai_credits_used || 0)) : 0;
 
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="font-headline text-headline-lg">Subscription & Billing</h1>
-        <p className="text-body-md text-light-on-surface-variant">Manage your TechX ₹999/year annual subscription and AI scan credits.</p>
+        <h1 className="font-headline text-headline-lg">Subscription & AI Credit Top-Ups</h1>
+        <p className="text-body-md text-light-on-surface-variant">
+          Manage your annual TechX plan, check AI scan balance, and purchase instant AI credit top-up packs.
+        </p>
       </div>
 
       {error && <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
+      {successMsg && (
+        <div className="p-3 rounded-md bg-success-container text-on-success-container text-body-sm flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" /> {successMsg}
+        </div>
+      )}
 
       {cur && (
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -80,18 +141,100 @@ export function BillingPage() {
               <Badge dot variant={statusVariant(cur.status)}>{cur.status}</Badge>
             </div>
             <div className="text-body-sm text-light-on-surface-variant">
-              Valid until {formatDate(cur.expires_at)} · AI Credits: {cur.ai_credits_used} / {cur.ai_credits_total} used
+              Valid until {formatDate(cur.expires_at)} · AI Credits: <strong>{remaining} remaining</strong> ({cur.ai_credits_used} / {cur.ai_credits_total} used)
             </div>
           </div>
           <button
             type="button"
             disabled={renewing}
             onClick={handleRenew}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md"
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
           >
             <RefreshCw className="w-4 h-4" />
-            <span>{renewing ? 'Opening Razorpay...' : `Renew with Razorpay (${formatINR(plan?.priceInr || 999)})`}</span>
+            <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 999)})`}</span>
           </button>
+        </div>
+      )}
+
+      {/* AI Credit Top-Up Packs */}
+      {data.topupPacks?.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <div>
+            <h2 className="font-title text-title-lg inline-flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-light-primary" /> Buy Extra AI Credits (Top-Up)
+            </h2>
+            <p className="text-body-sm text-light-on-surface-variant">
+              Need more invoice scans? Top-up credits stack onto your existing subscription immediately (1 credit = 1 scanned image).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {data.topupPacks.map((pack) => (
+              <div
+                key={pack.code}
+                className={`bg-light-surface-container-lowest rounded-xl p-5 border flex flex-col justify-between gap-4 ${
+                  pack.code === 'TOPUP_150' ? 'border-light-primary shadow-sm' : 'border-light-outline-variant'
+                }`}
+              >
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-title text-title-md">+{pack.credits} Credits</span>
+                    <Badge variant={pack.code === 'TOPUP_150' ? 'primary' : 'neutral'}>{pack.badge}</Badge>
+                  </div>
+                  <div className="font-headline text-headline-lg tabular-nums">
+                    {formatINR(pack.priceInr)}{' '}
+                    <span className="text-body-sm font-normal text-light-outline">
+                      +{pack.gstPct}% GST ({formatINR(pack.totalInr)} total)
+                    </span>
+                  </div>
+                  <div className="text-body-sm text-light-on-surface-variant">
+                    ₹{(pack.priceInr / pack.credits).toFixed(2)} per bill image · Instant activation
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(buyingPack) || !cur}
+                  onClick={() => handleTopUp(pack)}
+                  className="h-10 px-4 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Zap className="w-4 h-4" />
+                  {buyingPack === pack.code ? 'Opening Razorpay...' : `Buy +${pack.credits} Credits`}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Top-Up Purchase History */}
+      {data.topups?.length > 0 && (
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
+            AI Credit Top-Up History
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                  <th className="px-4 py-3 font-label text-label-md">Date</th>
+                  <th className="px-4 py-3 font-label text-label-md">Pack</th>
+                  <th className="px-4 py-3 font-label text-label-md">Credits Added</th>
+                  <th className="px-4 py-3 font-label text-label-md">Paid (incl. GST)</th>
+                  <th className="px-4 py-3 font-label text-label-md">Payment ID</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-light-outline-variant">
+                {data.topups.map((t) => (
+                  <tr key={t.id}>
+                    <td className="px-4 py-3 text-body-sm">{formatDate(t.paid_at || t.created_at)}</td>
+                    <td className="px-4 py-3 font-medium">{t.pack_name}</td>
+                    <td className="px-4 py-3 font-semibold text-success tabular-nums">+{t.credits_added}</td>
+                    <td className="px-4 py-3 tabular-nums">{formatINR(t.total_inr)}</td>
+                    <td className="px-4 py-3 font-mono text-mono-sm text-light-outline">{t.razorpay_payment_id}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

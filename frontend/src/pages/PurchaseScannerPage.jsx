@@ -353,6 +353,12 @@ export function PurchaseScannerPage() {
             </div>
           )}
           <Link
+            to="/billing"
+            className="h-9 px-3.5 rounded-md border border-light-primary/40 bg-light-primary-container/50 text-light-primary hover:bg-light-primary-container font-label text-label-md inline-flex items-center"
+          >
+            + Top Up Credits
+          </Link>
+          <Link
             to="/purchases/manual"
             className="h-9 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md inline-flex items-center"
           >

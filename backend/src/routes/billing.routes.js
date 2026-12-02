@@ -3,10 +3,39 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireAuth, signToken, requirePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, signToken, requirePermission } from '../middleware/auth.js';
 import { getMailStatus, sendActivationEmail } from '../services/mailService.js';
+import { createNotification, logAudit } from '../services/auditService.js';
 
 const router = Router();
+
+export const TOPUP_PACKS = [
+  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack' },
+  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value' },
+  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume' },
+];
+
+export function verifyRazorpaySignature(orderId, paymentId, signature) {
+  const expected = crypto
+    .createHmac('sha256', env.razorpayKeySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  return expected === signature;
+}
+
+async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
+  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+  const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt, notes }),
+  });
+  const rzpData = await rzpRes.json().catch(() => ({}));
+  if (!rzpRes.ok) {
+    throw Object.assign(new Error(rzpData?.error?.description || 'Failed to create Razorpay order.'), { status: 502 });
+  }
+  return rzpData;
+}
 
 export async function verifyGoogleCredential(credential) {
   if (!credential) {
@@ -410,13 +439,163 @@ router.post('/razorpay/webhook', async (req, res, next) => {
 
 router.get('/subscription', requireAuth, async (req, res, next) => {
   try {
-    const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [req.user.id]);
-    const plan = await getActivePlan();
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const [subs, plan, topups] = await Promise.all([
+      query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [ownerId]),
+      getActivePlan(),
+      query(`SELECT * FROM ai_credit_topups WHERE user_id = ? AND status = 'PAID' ORDER BY id DESC LIMIT 20`, [ownerId]).catch(() => []),
+    ]);
+    const gstPct = Number(plan.gstPct ?? 18);
+    const topupPacks = TOPUP_PACKS.map((p) => {
+      const gstInr = Number(((p.priceInr * gstPct) / 100).toFixed(2));
+      return { ...p, gstPct, gstInr, totalInr: Number((p.priceInr + gstInr).toFixed(2)) };
+    });
     res.json({
-      current: subs[0] || null,
+      current: req.subscription || subs[0] || null,
       history: subs,
       plans: [plan],
+      topupPacks,
+      topups,
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/topup/create-order', requireAuth, requireActiveSubscription, requirePermission('billing.manage'), async (req, res, next) => {
+  try {
+    if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+      return res.status(503).json({
+        error: 'Online credit top-up checkout is currently unavailable. Please configure Razorpay keys.',
+        code: 'RAZORPAY_NOT_CONFIGURED',
+      });
+    }
+    const pack = TOPUP_PACKS.find((p) => p.code === req.body?.packCode);
+    if (!pack) {
+      return res.status(400).json({ error: 'Please select a valid AI credit top-up pack.' });
+    }
+    const sub = req.subscription;
+    if (!sub) {
+      return res.status(400).json({ error: 'No active subscription found to credit.' });
+    }
+
+    const plan = await getActivePlan();
+    const gstPct = Number(plan.gstPct ?? 18);
+    const subtotal = pack.priceInr;
+    const gstAmount = Number(((subtotal * gstPct) / 100).toFixed(2));
+    const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+    const amountPaise = Math.round(totalAmount * 100);
+
+    const rzpData = await createRazorpayOrder({
+      amountPaise,
+      receipt: `topup_${sub.id}_${Date.now()}`,
+      notes: {
+        type: 'AI_CREDIT_TOPUP',
+        packCode: pack.code,
+        credits: String(pack.credits),
+        companyId: String(req.company?.id || ''),
+        subscriptionId: String(sub.id),
+      },
+    });
+
+    await query(
+      `INSERT INTO ai_credit_topups
+         (company_id, user_id, subscription_id, pack_code, pack_name, credits_added, amount_inr, gst_inr, total_inr, razorpay_order_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+      [req.company?.id || null, sub.user_id, sub.id, pack.code, pack.name, pack.credits, subtotal, gstAmount, totalAmount, rzpData.id]
+    );
+
+    res.json({
+      orderId: rzpData.id,
+      amountPaise: rzpData.amount,
+      currency: rzpData.currency,
+      keyId: env.razorpayKeyId,
+      pack: { ...pack, gstPct, gstInr: gstAmount, totalInr: totalAmount },
+      subtotal,
+      gstAmount,
+      totalAmount,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePermission('billing.manage'), async (req, res, next) => {
+  try {
+    if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, packCode } = req.body || {};
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: 'Incomplete Razorpay payment verification payload.' });
+    }
+    if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
+      return res.status(400).json({ error: 'Invalid Razorpay signature. Top-up rejected.' });
+    }
+
+    const result = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute(
+        `SELECT * FROM ai_credit_topups WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`,
+        [razorpay_order_id]
+      );
+      let topup = rows[0];
+      if (!topup) {
+        const pack = TOPUP_PACKS.find((p) => p.code === packCode) || TOPUP_PACKS[0];
+        const sub = req.subscription;
+        const [ins] = await conn.execute(
+          `INSERT INTO ai_credit_topups
+             (company_id, user_id, subscription_id, pack_code, pack_name, credits_added, amount_inr, gst_inr, total_inr, razorpay_order_id, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+          [req.company?.id || null, sub.user_id, sub.id, pack.code, pack.name, pack.credits, pack.priceInr, 0, pack.priceInr, razorpay_order_id]
+        );
+        const [created] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE id = ?`, [ins.insertId]);
+        topup = created[0];
+      }
+
+      if (topup.status === 'PAID') {
+        const [subs] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [topup.subscription_id]);
+        return { alreadyProcessed: true, topup, subscription: subs[0] };
+      }
+
+      await conn.execute(
+        `UPDATE ai_credit_topups SET status = 'PAID', razorpay_payment_id = ?, paid_at = NOW() WHERE id = ?`,
+        [razorpay_payment_id, topup.id]
+      );
+      await conn.execute(
+        `UPDATE subscriptions SET ai_credits_total = ai_credits_total + ? WHERE id = ?`,
+        [topup.credits_added, topup.subscription_id]
+      );
+
+      const [updatedTopup] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE id = ?`, [topup.id]);
+      const [updatedSub] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [topup.subscription_id]);
+      return { alreadyProcessed: false, topup: updatedTopup[0], subscription: updatedSub[0] };
+    });
+
+    if (!result.alreadyProcessed && req.company?.id) {
+      await logAudit({
+        companyId: req.company.id,
+        userId: req.user.id,
+        actorName: req.user.full_name,
+        entityType: 'SUBSCRIPTION',
+        entityId: String(result.subscription.id),
+        action: 'AI_CREDITS_TOPPED_UP',
+        details: { packCode: result.topup.pack_code, creditsAdded: result.topup.credits_added, paymentId: razorpay_payment_id },
+      });
+      await createNotification({
+        companyId: req.company.id,
+        userId: req.user.id,
+        category: 'SUBSCRIPTION',
+        title: `AI Credits Top-Up Confirmed (+${result.topup.credits_added} Credits)`,
+        message: `${result.topup.pack_name} added to your workspace. Remaining AI credits updated immediately.`,
+        linkPath: '/purchases/scanner',
+      });
+    }
+
+    res.json({
+      success: true,
+      creditsAdded: result.topup.credits_added,
+      topup: result.topup,
+      subscription: result.subscription,
+      message: `Added +${result.topup.credits_added} AI scan credits to your account.`,
     });
   } catch (err) {
     next(err);
