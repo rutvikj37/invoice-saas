@@ -212,6 +212,51 @@ function safeJsonParse(val, fallback) {
   }
 }
 
+async function resolveCatalogItems(companyId, rawItems, { autoCreateItems = false } = {}) {
+  const existing = await query(`SELECT id, name, hsn_sac, unit FROM items WHERE company_id = ?`, [companyId]);
+  const byId = new Map(existing.map((c) => [Number(c.id), c]));
+  const byKey = new Map();
+  for (const c of existing) {
+    const lower = String(c.name || '').trim().toLowerCase();
+    if (lower) {
+      byKey.set(lower, c);
+      byKey.set(lower.replace(/s$/, ''), c);
+    }
+  }
+
+  const resolved = [];
+  for (const it of rawItems || []) {
+    const rawId = Number(it.itemId || it.item_id || 0);
+    let matched = rawId && byId.get(rawId) ? byId.get(rawId) : null;
+    const rawName = String(it.itemName || it.item_name || 'Scanned Line Item').trim();
+    const key = rawName.toLowerCase();
+    if (!matched && key) {
+      matched = byKey.get(key) || byKey.get(key.replace(/s$/, '')) || null;
+    }
+    if (!matched && autoCreateItems && rawName) {
+      const rateNum = Number(it.rate || 0);
+      const gstNum = Number(it.gstRate ?? 18);
+      const unitStr = String(it.unit || 'Nos').trim().slice(0, 24) || 'Nos';
+      const hsnStr = String(it.hsnSac || '').trim().slice(0, 20);
+      const ins = await query(
+        `INSERT INTO items (company_id, item_type, name, hsn_sac, unit, purchase_price, sale_price, gst_rate, stock_qty)
+         VALUES (?, 'GOODS', ?, ?, ?, ?, ?, ?, 0)`,
+        [companyId, rawName.slice(0, 190), hsnStr || null, unitStr, rateNum, rateNum, gstNum]
+      );
+      matched = { id: ins.insertId, name: rawName.slice(0, 190), hsn_sac: hsnStr, unit: unitStr };
+      byId.set(Number(matched.id), matched);
+      byKey.set(key, matched);
+      byKey.set(key.replace(/s$/, ''), matched);
+    }
+    resolved.push({
+      ...it,
+      itemId: matched?.id || null,
+      itemName: rawName,
+    });
+  }
+  return resolved;
+}
+
 async function createPurchaseBillFromPayload({
   company,
   user,
@@ -224,17 +269,24 @@ async function createPurchaseBillFromPayload({
   entrySource = 'MANUAL',
   aiScanId = null,
   notes = '',
+  discountTotal = 0,
+  autoCreateItems = false,
   items = [],
 }) {
   const posCode = String(placeOfSupplyCode || vendor.state_code || company.state_code || '27').padStart(2, '0');
   const posName = getStateName(posCode);
+  const resolvedItems = await resolveCatalogItems(company.id, items, { autoCreateItems });
+  const discAmt = Math.abs(Number(discountTotal || 0));
 
   const calc = calculateInvoiceTotals({
     companyStateCode: company.state_code || '27',
     placeOfSupplyCode: posCode,
     priceMode: 'EXCLUSIVE',
     autoRoundOff: Boolean(company.auto_round_off),
-    items,
+    invoiceDiscountType: 'AMOUNT',
+    invoiceDiscountValue: discAmt,
+    discountBeforeTax: false,
+    items: resolvedItems,
   });
 
   const dueFallback = new Date(
@@ -286,6 +338,8 @@ router.post('/bills', async (req, res, next) => {
       entrySource = 'MANUAL',
       aiScanId = null,
       notes = '',
+      discountTotal = 0,
+      autoCreateItems = false,
       items = [],
     } = req.body;
 
@@ -316,6 +370,8 @@ router.post('/bills', async (req, res, next) => {
       entrySource,
       aiScanId,
       notes,
+      discountTotal,
+      autoCreateItems: Boolean(autoCreateItems),
       items,
     });
 
@@ -637,6 +693,54 @@ router.post('/scans/:id/retry', async (req, res, next) => {
   }
 });
 
+router.post('/scans/retry-failed', async (req, res, next) => {
+  try {
+    const targets = await query(
+      `SELECT id, file_mime, page_count FROM ai_bill_scans WHERE company_id = ? AND status IN ('FAILED', 'CANCELLED') ORDER BY id ASC`,
+      [req.company.id]
+    );
+    if (!targets.length) {
+      return res.json({ success: true, retriedCount: 0 });
+    }
+
+    const withCosts = targets.map((s) => ({
+      id: s.id,
+      pages: String(s.file_mime || '').startsWith('image/') ? 1 : Math.max(1, Number(s.page_count || 1)),
+    }));
+    const neededCredits = withCosts.reduce((sum, x) => sum + x.pages, 0);
+    const sub = req.subscription;
+    const creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+    if (creditsRemaining < neededCredits) {
+      return res.status(402).json({
+        error: `Need ${neededCredits} AI credits to retry ${targets.length} scan(s), but only ${creditsRemaining} remain.`,
+        code: 'NO_AI_CREDITS',
+      });
+    }
+
+    await withTransaction(async (conn) => {
+      for (const t of withCosts) {
+        await conn.execute(
+          `UPDATE ai_bill_scans SET status = 'QUEUED', credits_used = ?, error_message = NULL WHERE id = ? AND company_id = ?`,
+          [t.pages, t.id, req.company.id]
+        );
+      }
+      if (sub && neededCredits > 0) {
+        await conn.execute(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [
+          neededCredits,
+          sub.id,
+        ]);
+      }
+    });
+
+    for (const t of withCosts) {
+      await enqueueScanJob(t.id);
+    }
+    res.json({ success: true, retriedCount: withCosts.length, creditsUsed: neededCredits });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/scans/:id/reject', async (req, res, next) => {
   try {
     await query(`UPDATE ai_bill_scans SET status = 'REJECTED' WHERE id = ? AND company_id = ?`, [
@@ -760,6 +864,7 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
       return res.status(400).json({ error: 'Select at least one ready invoice scan to approve.' });
     }
     const autoCreateVendors = req.body?.autoCreateVendors !== false;
+    const autoCreateItems = Boolean(req.body?.autoCreateItems);
     const onlyMathVerified = Boolean(req.body?.onlyMathVerified);
 
     const placeholders = scanIds.map(() => '?').join(',');
@@ -861,7 +966,10 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
         entrySource: 'AI_SCAN',
         aiScanId: scan.id,
         notes: 'Posted via AI Bulk Approve',
+        discountTotal: Math.abs(Number(ex.discountTotal || 0)),
+        autoCreateItems,
         items: items.map((it) => ({
+          itemId: it.itemId || null,
           itemName: it.itemName || 'Scanned Line Item',
           hsnSac: it.hsnSac || '',
           qty: Number(it.qty || 1),

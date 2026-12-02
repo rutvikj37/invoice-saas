@@ -16,7 +16,7 @@ let queueMode = 'MYSQL_WORKER';
 
 const localQueue = [];
 let activeWorkers = 0;
-const MAX_LOCAL_CONCURRENCY = 3;
+const MAX_LOCAL_CONCURRENCY = 5;
 
 async function updateBatchProgress(batchId) {
   if (!batchId) return;
@@ -89,10 +89,31 @@ export async function processScanJob(scanId) {
     });
 
     const extracted = result.extracted_invoice;
-    const vendors = await query(
-      `SELECT id, name, gstin, state_code FROM parties WHERE company_id = ? AND type IN ('VENDOR','BOTH')`,
-      [scan.company_id]
-    );
+    const [vendors, catalogItems] = await Promise.all([
+      query(
+        `SELECT id, name, gstin, state_code FROM parties WHERE company_id = ? AND type IN ('VENDOR','BOTH')`,
+        [scan.company_id]
+      ),
+      query(
+        `SELECT id, name, hsn_sac, unit FROM items WHERE company_id = ?`,
+        [scan.company_id]
+      ),
+    ]);
+    const itemByKey = new Map();
+    for (const c of catalogItems) {
+      const lower = String(c.name || '').trim().toLowerCase();
+      if (lower) {
+        itemByKey.set(lower, c);
+        itemByKey.set(lower.replace(/s$/, ''), c);
+      }
+    }
+    if (Array.isArray(extracted.items)) {
+      extracted.items = extracted.items.map((it) => {
+        const key = String(it.itemName || '').trim().toLowerCase();
+        const match = itemByKey.get(key) || itemByKey.get(key.replace(/s$/, '')) || null;
+        return match ? { ...it, itemId: match.id, matchedItemName: match.name } : it;
+      });
+    }
     const exGstin = (extracted.vendorGstin || '').trim().toUpperCase();
     const exName = (extracted.vendorName || '').trim().toLowerCase();
     const matchedVendor =

@@ -1,10 +1,14 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { SALES_DOC_SQL, NON_GST_RETURN_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 
 import { REPORT_CATALOG, reportsToCsv, runBusinessReport } from '../services/businessReports.js';
+import { parseGstr2bInput, reconcileGstr2bWithPurchases } from '../services/gstr2bService.js';
 import { sendReportEmail } from '../services/mailService.js';
+
+const uploadGstr2b = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -569,6 +573,52 @@ router.get('/export/csv', async (req, res, next) => {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="techx-${type}-register.csv"`);
     res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/gstr2b/reconcile', uploadGstr2b.single('file'), async (req, res, next) => {
+  try {
+    const fromDate = req.body?.fromDate || null;
+    const toDate = req.body?.toDate || null;
+
+    let gstr2bRows = [];
+    if (req.file) {
+      gstr2bRows = await parseGstr2bInput({
+        buffer: req.file.buffer,
+        fileName: req.file.originalname,
+      });
+    } else if (req.body?.csvText) {
+      gstr2bRows = await parseGstr2bInput({ csvText: String(req.body.csvText) });
+    } else if (req.body?.jsonPayload || req.body?.rows) {
+      const payload = req.body.jsonPayload || req.body.rows;
+      const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
+      gstr2bRows = await parseGstr2bInput({ jsonPayload: parsed });
+    } else {
+      return res.status(400).json({ error: 'Upload a GSTR-2B file (.json, .csv, or .xlsx) or provide JSON data.' });
+    }
+
+    let sql = `
+      SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
+      FROM purchase_bills pb
+      JOIN parties p ON p.id = pb.vendor_id
+      WHERE pb.company_id = ? AND pb.status = 'APPROVED'
+    `;
+    const params = [req.company.id];
+    if (fromDate) {
+      sql += ` AND pb.bill_date >= ?`;
+      params.push(fromDate);
+    }
+    if (toDate) {
+      sql += ` AND pb.bill_date <= ?`;
+      params.push(toDate);
+    }
+    sql += ` ORDER BY pb.bill_date DESC, pb.id DESC`;
+
+    const purchaseBills = await query(sql, params);
+    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills);
+    res.json(result);
   } catch (err) {
     next(err);
   }

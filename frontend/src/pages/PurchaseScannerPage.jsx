@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { apiRequest, getToken } from '../api/client.js';
+import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatINR, INDIAN_STATES } from '../utils/format.js';
@@ -83,6 +84,7 @@ export function PurchaseScannerPage() {
   const [scans, setScans] = useState([]);
   const [batches, setBatches] = useState([]);
   const [vendors, setVendors] = useState([]);
+  const [catalogItems, setCatalogItems] = useState([]);
   const [ocrHealth, setOcrHealth] = useState(null);
 
   const [activeScan, setActiveScan] = useState(null);
@@ -105,10 +107,24 @@ export function PurchaseScannerPage() {
   const [viewMode, setViewMode] = useState('cards'); // cards | table
   const [selectedIds, setSelectedIds] = useState([]);
   const [autoCreateVendors, setAutoCreateVendors] = useState(true);
+  const [autoCreateItems, setAutoCreateItems] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [retryingAll, setRetryingAll] = useState(false);
   const [actionNotice, setActionNotice] = useState(null);
 
-  const buildEditForm = useCallback((scan, vendorList) => {
+  const matchCatalogItemId = useCallback((itemName, listOverride) => {
+    const list = listOverride || catalogItems;
+    const key = String(itemName || '').trim().toLowerCase();
+    if (!key) return null;
+    const singular = key.replace(/s$/, '');
+    const found = list.find((c) => {
+      const cname = String(c.name || '').trim().toLowerCase();
+      return cname === key || cname.replace(/s$/, '') === singular;
+    });
+    return found ? found.id : null;
+  }, [catalogItems]);
+
+  const buildEditForm = useCallback((scan, vendorList, itemListOverride) => {
     const ex = safeParse(scan?.extracted_json, {});
     const vList = vendorList || vendors;
     const defaultVendorId = scan?.matched_vendor_id || '';
@@ -119,10 +135,12 @@ export function PurchaseScannerPage() {
       billDate: ex.invoiceDate || new Date().toISOString().slice(0, 10),
       dueDate: ex.dueDate || ex.invoiceDate || new Date().toISOString().slice(0, 10),
       stateCode: ex.placeOfSupplyCode || ex.stateCode || matchedV?.state_code || '27',
+      discountTotal: Math.abs(Number(ex.discountTotal || 0)),
       notes: '',
       items:
         Array.isArray(ex.items) && ex.items.length > 0
           ? ex.items.map((it) => ({
+            itemId: it.itemId || matchCatalogItemId(it.itemName, itemListOverride),
             itemName: it.itemName || 'Scanned Line Item',
             hsnSac: it.hsnSac || '',
             qty: Number(it.qty || 1),
@@ -130,20 +148,20 @@ export function PurchaseScannerPage() {
             rate: Number(it.rate || 0),
             gstRate: Number(it.gstRate ?? 18),
           }))
-          : [{ itemName: 'Extracted Line Item', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
+          : [{ itemId: null, itemName: 'Extracted Line Item', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
     };
-  }, [vendors]);
+  }, [vendors, matchCatalogItemId]);
 
-  const loadScanDetails = useCallback(async (scan, vendorListOverride) => {
+  const loadScanDetails = useCallback(async (scan, vendorListOverride, itemListOverride) => {
     if (!scan) return;
     setActiveScan(scan);
     setSelectedPageIdx(0);
-    setEditForm(buildEditForm(scan, vendorListOverride));
+    setEditForm(buildEditForm(scan, vendorListOverride, itemListOverride));
     try {
       const detail = await apiRequest(`/purchases/scans/${scan.id}`);
       if (detail.scan) {
         setActiveScan(detail.scan);
-        setEditForm(buildEditForm(detail.scan, vendorListOverride));
+        setEditForm(buildEditForm(detail.scan, vendorListOverride, itemListOverride));
       }
       setActivePages(detail.pages || []);
     } catch {
@@ -153,16 +171,19 @@ export function PurchaseScannerPage() {
 
   const loadAll = useCallback(async (preserveActiveId = null) => {
     try {
-      const [sRes, vRes, hRes] = await Promise.all([
+      const [sRes, vRes, iRes, hRes] = await Promise.all([
         apiRequest('/purchases/scans'),
         apiRequest('/parties?type=VENDOR'),
+        apiRequest('/items').catch(() => ({ items: [] })),
         apiRequest('/purchases/ocr-health').catch(() => null),
       ]);
       const list = sRes.scans || [];
       const vList = vRes.parties || [];
+      const iList = iRes.items || [];
       setScans(list);
       setBatches(sRes.batches || []);
       setVendors(vList);
+      setCatalogItems(iList);
       setSelectedIds((prev) => prev.filter((id) => list.some((s) => s.id === id && s.status === 'READY_FOR_REVIEW')));
       if (hRes) setOcrHealth(hRes);
 
@@ -170,7 +191,7 @@ export function PurchaseScannerPage() {
       const found = targetId ? list.find((x) => x.id === targetId) : null;
       const nextActive = found || list.find((x) => x.status === 'READY_FOR_REVIEW') || list[0] || null;
       if (nextActive) {
-        await loadScanDetails(nextActive, vList);
+        await loadScanDetails(nextActive, vList, iList);
       } else {
         setActiveScan(null);
         setEditForm(null);
@@ -283,6 +304,8 @@ export function PurchaseScannerPage() {
           placeOfSupplyCode: editForm.stateCode,
           entrySource: 'AI_SCAN',
           aiScanId: activeScan.id,
+          discountTotal: Math.abs(Number(editForm.discountTotal || 0)),
+          autoCreateItems,
           notes: editForm.notes,
           items: editForm.items,
         },
@@ -323,6 +346,24 @@ export function PurchaseScannerPage() {
       await loadAll(scanId);
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const handleRetryAllFailed = async () => {
+    setError('');
+    setRetryingAll(true);
+    try {
+      const res = await apiRequest('/purchases/scans/retry-failed', { method: 'POST' });
+      await refreshMe();
+      setActionNotice({
+        type: 'info',
+        text: `Re-queued ${res.retriedCount || 0} failed/cancelled invoice(s) for extraction (${res.creditsUsed || 0} credit(s)).`,
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRetryingAll(false);
     }
   };
 
@@ -371,6 +412,7 @@ export function PurchaseScannerPage() {
         body: {
           scanIds: idsToApprove,
           autoCreateVendors,
+          autoCreateItems,
           onlyMathVerified,
         },
       });
@@ -455,7 +497,7 @@ export function PurchaseScannerPage() {
       taxable += lineTaxable;
       tax += lineTax;
     });
-    const discount = Math.abs(Number(extracted.discountTotal || 0));
+    const discount = Math.abs(Number(editForm.discountTotal ?? extracted.discountTotal ?? 0));
     return { taxable, tax, discount, grand: Math.round(taxable + tax - discount) };
   }, [editForm, extracted.discountTotal]);
 
@@ -653,6 +695,17 @@ export function PurchaseScannerPage() {
                 <List className="w-3.5 h-3.5" /> Table
               </button>
             </div>
+            {scans.some((s) => ['FAILED', 'CANCELLED'].includes(s.status)) && (
+              <button
+                type="button"
+                disabled={retryingAll}
+                onClick={handleRetryAllFailed}
+                className="h-8 px-3 rounded-md border border-light-primary/40 bg-light-primary-container/30 text-light-primary hover:bg-light-primary-container text-label-sm font-label inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingAll ? 'animate-spin' : ''}`} />
+                {retryingAll ? 'Retrying...' : `Retry All Failed (${scans.filter((s) => ['FAILED', 'CANCELLED'].includes(s.status)).length})`}
+              </button>
+            )}
             {scans.some((s) => ['APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'].includes(s.status)) && (
               <button
                 type="button"
@@ -714,6 +767,15 @@ export function PurchaseScannerPage() {
                     className="rounded border-light-outline-variant"
                   />
                   <span>Auto-create vendors</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-body-sm text-light-on-surface-variant cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoCreateItems}
+                    onChange={(e) => setAutoCreateItems(e.target.checked)}
+                    className="rounded border-light-outline-variant"
+                  />
+                  <span>Auto-create stock items</span>
                 </label>
                 {mathVerifiedReadyIds.length > 0 && (
                   <button
@@ -1206,7 +1268,7 @@ export function PurchaseScannerPage() {
                         ...editForm,
                         items: [
                           ...editForm.items,
-                          { itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 },
+                          { itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 },
                         ],
                       })
                     }
@@ -1221,18 +1283,42 @@ export function PurchaseScannerPage() {
                     key={idx}
                     className="grid grid-cols-2 sm:grid-cols-12 gap-2 p-3 rounded-lg bg-light-surface border border-light-outline-variant items-center"
                   >
-                    <input
-                      type="text"
-                      placeholder="Item Name"
-                      value={it.itemName}
-                      onChange={(e) =>
-                        setEditForm({
-                          ...editForm,
-                          items: editForm.items.map((x, i) => (i === idx ? { ...x, itemName: e.target.value } : x)),
-                        })
-                      }
-                      className="col-span-2 sm:col-span-4 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm"
-                    />
+                    <div className="col-span-2 sm:col-span-4 flex flex-col gap-0.5">
+                      <ItemPicker
+                        value={it.itemName}
+                        catalog={catalogItems}
+                        suggestions={{ buyPrice: true, stock: true }}
+                        onType={(val) =>
+                          setEditForm({
+                            ...editForm,
+                            items: editForm.items.map((x, i) =>
+                              i === idx ? { ...x, itemId: matchCatalogItemId(val), itemName: val } : x
+                            ),
+                          })
+                        }
+                        onSelect={(picked) =>
+                          setEditForm({
+                            ...editForm,
+                            items: editForm.items.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    itemId: picked.id,
+                                    itemName: picked.name,
+                                    hsnSac: x.hsnSac || picked.hsn_sac || '',
+                                    unit: x.unit || picked.unit || 'Nos',
+                                    gstRate: x.gstRate ?? Number(picked.gst_rate ?? 18),
+                                  }
+                                : x
+                            ),
+                          })
+                        }
+                        placeholder="Item Name (match catalog for stock)"
+                      />
+                      {it.itemId && (
+                        <span className="text-[11px] text-success font-label">Linked to inventory item #{it.itemId}</span>
+                      )}
+                    </div>
                     <input
                       type="text"
                       placeholder="HSN/SAC"
@@ -1303,9 +1389,20 @@ export function PurchaseScannerPage() {
                   </div>
                 ))}
 
-                <div className="flex flex-wrap justify-between items-center gap-2 pt-2 text-body-sm">
-                  <div className="text-light-on-surface-variant">
-                    Extracted Grand Total: <strong>{formatINR(extracted.grandTotal || 0)}</strong>
+                <div className="flex flex-wrap justify-between items-center gap-3 pt-2 text-body-sm">
+                  <div className="flex flex-wrap items-center gap-3 text-light-on-surface-variant">
+                    <span>Extracted Grand Total: <strong>{formatINR(extracted.grandTotal || 0)}</strong></span>
+                    <label className="inline-flex items-center gap-1.5">
+                      <span>Bill Discount (₹):</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editForm.discountTotal ?? 0}
+                        onChange={(e) => setEditForm({ ...editForm, discountTotal: Math.max(0, Number(e.target.value)) })}
+                        className="w-24 h-8 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums"
+                      />
+                    </label>
                   </div>
                   <div className="text-right font-title text-title-md tabular-nums">
                     Taxable: {formatINR(formSummary.taxable)} · GST: {formatINR(formSummary.tax)}
