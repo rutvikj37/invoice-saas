@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany } from '../middleware/auth.js';
 import { answerAssistantQuery } from '../services/assistantService.js';
+import { recordAiUsage } from '../services/aiTelemetryService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -34,7 +35,17 @@ router.post('/assistant', async (req, res, next) => {
   try {
     const prompt = String(req.body.prompt || '').trim();
     if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
-    const result = await answerAssistantQuery({ company: req.company, prompt });
+    const { _meta, ...result } = await answerAssistantQuery({ company: req.company, prompt });
+    await recordAiUsage({
+      companyId: req.company.id,
+      userId: req.user.id,
+      requestType: 'ASSISTANT',
+      provider: _meta?.provider || 'ledger',
+      modelId: _meta?.modelId || null,
+      creditsUsed: 0,
+      totalTokens: _meta?.totalTokens || 0,
+      status: 'SUCCESS',
+    });
     res.json(result);
   } catch (err) {
     next(err);

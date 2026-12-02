@@ -42,7 +42,7 @@ export function AdminConsolePage() {
   const [tab, setTab] = useState('OVERVIEW');
   const [overview, setOverview] = useState(null);
   const [config, setConfig] = useState(null);
-  const [aiScans, setAiScans] = useState([]);
+  const [aiTelemetry, setAiTelemetry] = useState({ scans: [], summary: {}, dailyUsage: [], clientUsage: [] });
   const [supportAudit, setSupportAudit] = useState({ tickets: [], auditLogs: [] });
   const [clientSearch, setClientSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -61,7 +61,12 @@ export function AdminConsolePage() {
       ]);
       setOverview(ov);
       setConfig(cfg.config || {});
-      setAiScans(ai.scans || []);
+      setAiTelemetry({
+        scans: ai.scans || [],
+        summary: ai.summary || {},
+        dailyUsage: ai.dailyUsage || [],
+        clientUsage: ai.clientUsage || [],
+      });
       setSupportAudit(sa);
     } catch (err) {
       setError(err.message);
@@ -623,93 +628,187 @@ export function AdminConsolePage() {
         )}
 
         {/* TAB 4: AI USAGE & LIMITS */}
-        {tab === 'AI_OPS' && (
-          <div className="flex flex-col gap-6">
-            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
-                <div>
-                  <h2 className="font-title text-title-md">Tenant AI Allowance & Credit Overrides</h2>
-                  <p className="text-body-sm text-light-on-surface-variant">Grant bonus AI scan pages per tenant without affecting deterministic GST invoicing.</p>
-                </div>
-                <Sparkles className="w-5 h-5 text-light-primary" />
-              </div>
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                    <th className="px-4 py-3 font-label text-label-md">Client Workspace</th>
-                    <th className="px-4 py-3 font-label text-label-md">Used / Allowance</th>
-                    <th className="px-4 py-3 font-label text-label-md">Utilization</th>
-                    <th className="px-4 py-3 font-label text-label-md text-right">Operator Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant">
-                  {(overview.tenants || []).length === 0 ? (
-                    <tr><td colSpan={4} className="px-4 py-8 text-center text-body-sm text-light-outline">No client workspaces yet.</td></tr>
-                  ) : (
-                    (overview.tenants || []).map((t) => {
-                      const tot = t.ai_credits_total || 0;
-                      const used = t.ai_credits_used || 0;
-                      const pct = tot > 0 ? Math.min(100, Math.round((used / tot) * 100)) : 0;
-                      return (
-                        <tr key={t.id}>
-                          <td className="px-4 py-3.5">
-                            <div className="font-medium">{t.legal_name}</div>
-                            <div className="font-mono text-mono-sm text-light-outline">{t.gstin || '—'}</div>
-                          </td>
-                          <td className="px-4 py-3.5 tabular-nums font-medium">{used} / {tot}</td>
-                          <td className="px-4 py-3.5">
-                            <Badge variant={pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success'}>{pct}% Used</Badge>
-                          </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => grantCredits(t.id, 25)}
-                              className="inline-flex items-center gap-1 h-8 px-3 rounded-md bg-light-primary-container text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary"
-                            >
-                              <Plus className="w-3.5 h-3.5" /> Grant +25 Pages
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+        {tab === 'AI_OPS' && (() => {
+          const aiSum = aiTelemetry.summary || {};
+          const daily = aiTelemetry.dailyUsage || [];
+          const byClient = aiTelemetry.clientUsage || [];
+          const aiScans = aiTelemetry.scans || [];
+          const maxDaily = Math.max(1, ...daily.map((d) => Number(d.total_requests || 0)));
 
-            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
-                Platform AI Bill Scan Telemetry
+          return (
+            <div className="flex flex-col gap-6">
+              {/* Top AI Usage Summary KPIs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">AI Requests Today</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1 text-light-primary">{Number(aiSum.today_requests || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{aiSum.active_clients_today || 0} active client(s) today</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">Total AI Requests (All Time)</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.total_requests || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.last_7d_requests || 0).toLocaleString('en-IN')} in last 7 days</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">By Feature</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.bill_scan_requests || 0)} / {Number(aiSum.assistant_requests || 0)}</div>
+                  <div className="text-body-sm text-light-outline mt-1">Bill OCR scans / Assistant queries</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">AI Tokens & Credits Used</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.total_tokens || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.total_credits_used || 0)} scan credits consumed</div>
+                </div>
               </div>
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                    <th className="px-4 py-3 font-label text-label-md">Client</th>
-                    <th className="px-4 py-3 font-label text-label-md">Document</th>
-                    <th className="px-4 py-3 font-label text-label-md">Pages / Credits</th>
-                    <th className="px-4 py-3 font-label text-label-md">Status</th>
-                    <th className="px-4 py-3 font-label text-label-md">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant">
-                  {aiScans.length === 0 ? (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI bill scans processed yet.</td></tr>
-                  ) : (
-                    aiScans.map((sc) => (
-                      <tr key={sc.id}>
-                        <td className="px-4 py-3 font-medium">{sc.client_name}</td>
-                        <td className="px-4 py-3 font-mono text-mono-sm">{sc.file_name}</td>
-                        <td className="px-4 py-3 tabular-nums">{sc.page_count} pg ({sc.credits_used} cr)</td>
-                        <td className="px-4 py-3"><Badge variant={statusVariant(sc.status)}>{sc.status}</Badge></td>
-                        <td className="px-4 py-3 text-body-sm">{formatDate(sc.created_at)}</td>
+
+              {/* Per-Day AI Request Volume */}
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
+                  <div>
+                    <h2 className="font-title text-title-md">Daily AI Requests (Per Day Total — Last 30 Days)</h2>
+                    <p className="text-body-sm text-light-on-surface-variant">Total AI calls across Bill Scanner and Business Assistant grouped by day.</p>
+                  </div>
+                  <TrendingUp className="w-5 h-5 text-light-primary" />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                        <th className="px-4 py-3 font-label text-label-md">Date</th>
+                        <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
+                        <th className="px-4 py-3 font-label text-label-md w-48">Volume</th>
+                        <th className="px-4 py-3 font-label text-label-md">Bill Scans</th>
+                        <th className="px-4 py-3 font-label text-label-md">Assistant</th>
+                        <th className="px-4 py-3 font-label text-label-md">Active Clients</th>
+                        <th className="px-4 py-3 font-label text-label-md">Tokens</th>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-light-outline-variant">
+                      {daily.length === 0 ? (
+                        <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI requests recorded yet.</td></tr>
+                      ) : (
+                        daily.map((d) => {
+                          const w = Math.max(6, Math.round((Number(d.total_requests || 0) / maxDaily) * 100));
+                          return (
+                            <tr key={d.day}>
+                              <td className="px-4 py-3 font-mono text-mono-sm font-medium">{d.day}</td>
+                              <td className="px-4 py-3 font-semibold tabular-nums">{Number(d.total_requests || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3">
+                                <div className="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
+                                  <div className="h-full bg-light-primary rounded-full" style={{ width: `${w}%` }} />
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.bill_scans || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.assistant_requests || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.active_clients || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums text-body-sm">{Number(d.total_tokens || 0).toLocaleString('en-IN')}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Per-Client AI Usage & Allowance Overrides */}
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
+                  <div>
+                    <h2 className="font-title text-title-md">AI Requests by Client & Credit Allowance</h2>
+                    <p className="text-body-sm text-light-on-surface-variant">See which client used how many AI requests (today & total) and grant bonus scan pages.</p>
+                  </div>
+                  <Sparkles className="w-5 h-5 text-light-primary" />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                        <th className="px-4 py-3 font-label text-label-md">Client Workspace</th>
+                        <th className="px-4 py-3 font-label text-label-md">Today</th>
+                        <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
+                        <th className="px-4 py-3 font-label text-label-md">Scans / Asst</th>
+                        <th className="px-4 py-3 font-label text-label-md">Tokens</th>
+                        <th className="px-4 py-3 font-label text-label-md">Credits Used</th>
+                        <th className="px-4 py-3 font-label text-label-md">Last Used</th>
+                        <th className="px-4 py-3 font-label text-label-md text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-light-outline-variant">
+                      {byClient.length === 0 ? (
+                        <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm text-light-outline">No client workspaces yet.</td></tr>
+                      ) : (
+                        byClient.map((t) => {
+                          const tot = Number(t.ai_credits_total || 0);
+                          const used = Number(t.ai_credits_used || 0);
+                          const pct = tot > 0 ? Math.min(100, Math.round((used / tot) * 100)) : 0;
+                          return (
+                            <tr key={t.company_id}>
+                              <td className="px-4 py-3.5">
+                                <div className="font-medium">{t.legal_name}</div>
+                                <div className="text-[12px] text-light-outline">{t.owner_email} · {t.gstin || 'No GSTIN'}</div>
+                              </td>
+                              <td className="px-4 py-3.5 font-semibold tabular-nums text-light-primary">{Number(t.today_requests || 0)}</td>
+                              <td className="px-4 py-3.5 font-semibold tabular-nums">{Number(t.total_requests || 0)}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.bill_scans || 0)} / {Number(t.assistant_requests || 0)}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.total_tokens || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3.5">
+                                <div className="tabular-nums text-body-sm font-medium">{used} / {tot}</div>
+                                <Badge variant={pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success'}>{pct}%</Badge>
+                              </td>
+                              <td className="px-4 py-3.5 text-body-sm">{t.last_request_at ? formatDate(t.last_request_at) : '—'}</td>
+                              <td className="px-4 py-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => grantCredits(t.company_id, 25)}
+                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-md bg-light-primary-container text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary"
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> +25 Pages
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
+                  Recent Platform AI Bill Scans
+                </div>
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                      <th className="px-4 py-3 font-label text-label-md">Client</th>
+                      <th className="px-4 py-3 font-label text-label-md">Document</th>
+                      <th className="px-4 py-3 font-label text-label-md">Pages / Credits</th>
+                      <th className="px-4 py-3 font-label text-label-md">Status</th>
+                      <th className="px-4 py-3 font-label text-label-md">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline-variant">
+                    {aiScans.length === 0 ? (
+                      <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI bill scans processed yet.</td></tr>
+                    ) : (
+                      aiScans.map((sc) => (
+                        <tr key={sc.id}>
+                          <td className="px-4 py-3 font-medium">{sc.client_name}</td>
+                          <td className="px-4 py-3 font-mono text-mono-sm">{sc.file_name}</td>
+                          <td className="px-4 py-3 tabular-nums">{sc.page_count} pg ({sc.credits_used} cr)</td>
+                          <td className="px-4 py-3"><Badge variant={statusVariant(sc.status)}>{sc.status}</Badge></td>
+                          <td className="px-4 py-3 text-body-sm">{formatDate(sc.created_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* TAB 5: SUPPORT & AUDIT LOGS */}
         {tab === 'SUPPORT' && (

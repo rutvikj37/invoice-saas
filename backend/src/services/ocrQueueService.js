@@ -5,6 +5,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { createNotification } from './auditService.js';
 import { readPrivateDocumentBytes } from './documentStorageService.js';
 import { extractPurchaseInvoiceWithGemini } from './geminiInvoiceService.js';
+import { recordAiUsage } from './aiTelemetryService.js';
 
 const QUEUE_NAME = 'purchase-invoice-ocr';
 
@@ -165,6 +166,18 @@ export async function processScanJob(scanId) {
       }
     });
 
+    await recordAiUsage({
+      companyId: scan.company_id,
+      userId: scan.user_id,
+      requestType: 'BILL_SCAN',
+      provider: String(result.processing_path || '').includes('OPENAI') ? 'openai' : 'gemini',
+      modelId: telemetry.model_id || null,
+      creditsUsed: actualPages,
+      totalTokens: telemetry.total_tokens || 0,
+      status: 'SUCCESS',
+      sourceScanId: scan.id,
+    });
+
     await createNotification({
       companyId: scan.company_id,
       userId: scan.user_id,
@@ -191,6 +204,16 @@ export async function processScanJob(scanId) {
         );
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = 0 WHERE id = ?`, [scan.id]);
       }
+    });
+    await recordAiUsage({
+      companyId: scan.company_id,
+      userId: scan.user_id,
+      requestType: 'BILL_SCAN',
+      provider: 'ai',
+      creditsUsed: 0,
+      totalTokens: 0,
+      status: 'FAILED',
+      sourceScanId: scan.id,
     });
   } finally {
     await updateBatchProgress(scan.batch_id);

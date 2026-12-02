@@ -271,13 +271,16 @@ async function synthesizeWithLlm(prompt, snapshot) {
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     let text = '';
+    let modelId = null;
+    let totalTokens = 0;
     if (provider === 'openai') {
+      modelId = env.openaiModel || 'gpt-4o';
       const res = await fetch('https://api.openai.com/v1/responses', {
         method: 'POST',
         signal: controller.signal,
         headers: { Authorization: `Bearer ${env.openaiApiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: env.openaiModel || 'gpt-4o-mini',
+          model: modelId,
           temperature: 0.2,
           input: [
             { role: 'system', content: sysPrompt },
@@ -289,9 +292,11 @@ async function synthesizeWithLlm(prompt, snapshot) {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         text = data?.output_text || data?.output?.flatMap((o) => o?.content || []).find((c) => c?.type === 'output_text')?.text || '';
+        totalTokens = Number(data?.usage?.total_tokens || 0);
       }
     } else if (provider === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiModel)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+      modelId = env.geminiModel || 'gemini-2.5-flash';
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         signal: controller.signal,
@@ -302,11 +307,14 @@ async function synthesizeWithLlm(prompt, snapshot) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (res.ok) {
+        text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        totalTokens = Number(data?.usageMetadata?.totalTokenCount || 0);
+      }
     }
     if (!text) return null;
     const parsed = JSON.parse(text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
-    return parsed?.summary ? String(parsed.summary) : null;
+    return parsed?.summary ? { summary: String(parsed.summary), provider, modelId, totalTokens } : null;
   } catch {
     return null;
   } finally {
@@ -592,7 +600,7 @@ export async function answerAssistantQuery({ company, prompt }) {
 
   // 9. Full tenant database snapshot + optional LLM synthesis (or deterministic summary)
   const snapshot = await fetchTenantSnapshot(company);
-  const aiSummary = await synthesizeWithLlm(prompt, snapshot);
+  const aiOut = await synthesizeWithLlm(prompt, snapshot);
 
   const deterministicSummary =
     `${company.legal_name} (${snapshot.company.gstin}) · ${snapshot.sales.count} finalized invoices totaling ${inr(snapshot.sales.total)} ` +
@@ -602,7 +610,7 @@ export async function answerAssistantQuery({ company, prompt }) {
 
   return {
     badge: ASSISTANT_BADGE,
-    summary: aiSummary || deterministicSummary,
+    summary: aiOut?.summary || deterministicSummary,
     records: snapshot.topCustomers.slice(0, 4).map((c) => ({
       id: `top-c-${c.id}`,
       title: `Top Customer: ${c.name}`,
@@ -610,5 +618,6 @@ export async function answerAssistantQuery({ company, prompt }) {
       amount: Number(c.total_billed),
       link: '/parties',
     })),
+    _meta: aiOut ? { provider: aiOut.provider, modelId: aiOut.modelId, totalTokens: aiOut.totalTokens } : null,
   };
 }

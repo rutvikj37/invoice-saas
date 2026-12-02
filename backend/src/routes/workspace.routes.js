@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
+import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -344,15 +345,18 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
   }
 });
 
-router.get('/admin/ai-telemetry', requireSuperAdmin, async (_req, res, next) => {
+router.get('/admin/ai-telemetry', requireSuperAdmin, async (req, res, next) => {
   try {
-    const scans = await query(
-      `SELECT s.*, c.legal_name AS client_name, c.gstin AS client_gstin
-       FROM ai_bill_scans s
-       JOIN companies c ON c.id = s.company_id
-       ORDER BY s.id DESC LIMIT 40`
-    );
-    res.json({ scans });
+    const [scans, analytics] = await Promise.all([
+      query(
+        `SELECT s.*, c.legal_name AS client_name, c.gstin AS client_gstin
+         FROM ai_bill_scans s
+         JOIN companies c ON c.id = s.company_id
+         ORDER BY s.id DESC LIMIT 40`
+      ),
+      getAdminAiAnalytics(req.query.days),
+    ]);
+    res.json({ scans, ...analytics });
   } catch (err) {
     next(err);
   }

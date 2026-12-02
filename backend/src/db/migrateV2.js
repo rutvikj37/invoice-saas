@@ -178,4 +178,42 @@ export async function ensureV2Schema() {
       CONSTRAINT fk_att_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
     ) ENGINE=InnoDB
   `);
+
+  // ---------- AI Request Usage Logs (Daily & Per-Client Telemetry) ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      user_id INT NULL,
+      request_type ENUM('BILL_SCAN', 'ASSISTANT') NOT NULL,
+      provider VARCHAR(24) NOT NULL DEFAULT 'openai',
+      model_id VARCHAR(80) NULL,
+      credits_used INT NOT NULL DEFAULT 0,
+      total_tokens INT NOT NULL DEFAULT 0,
+      status ENUM('SUCCESS', 'FAILED') NOT NULL DEFAULT 'SUCCESS',
+      source_scan_id INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_ai_usage_scan (source_scan_id),
+      INDEX idx_ai_usage_comp_date (company_id, created_at),
+      INDEX idx_ai_usage_date (created_at),
+      CONSTRAINT fk_ai_usage_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+
+  // Idempotently backfill historical bill scans into ai_usage_logs once.
+  await query(`
+    INSERT IGNORE INTO ai_usage_logs (company_id, user_id, request_type, provider, model_id, credits_used, total_tokens, status, source_scan_id, created_at)
+    SELECT
+      company_id,
+      user_id,
+      'BILL_SCAN',
+      CASE WHEN processing_path LIKE '%OPENAI%' THEN 'openai' ELSE 'gemini' END,
+      model_id,
+      credits_used,
+      COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(inference_config_json, '$.total_tokens')) AS UNSIGNED), 0),
+      CASE WHEN status = 'FAILED' THEN 'FAILED' ELSE 'SUCCESS' END,
+      id,
+      created_at
+    FROM ai_bill_scans
+  `);
 }
