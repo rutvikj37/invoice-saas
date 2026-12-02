@@ -10,7 +10,13 @@ import {
   signLocalFileAccess,
   verifyLocalFileAccess,
 } from '../src/services/documentStorageService.js';
-import { normalizeDateString, normalizeGeminiInvoicePayload } from '../src/services/geminiInvoiceService.js';
+import {
+  extractPurchaseInvoiceWithGemini,
+  getGeminiHealth,
+  normalizeDateString,
+  normalizeGeminiInvoicePayload,
+} from '../src/services/geminiInvoiceService.js';
+import { env } from '../src/config/env.js';
 import {
   computeExtractionConfidence,
   validateExtractedPurchaseInvoice,
@@ -98,4 +104,67 @@ test('Gemini payload normalization and GST validation verify intra/inter-state i
 
   const conf = computeExtractionConfidence(normalized, gstVal);
   assert.ok(conf.overall >= 0.9);
+});
+
+test('OpenAI API key powers AI scanner health and PDF/image extraction when Gemini key is absent', async () => {
+  const prevGemini = env.geminiApiKey;
+  const prevOpenAi = env.openaiApiKey;
+  const prevFetch = globalThis.fetch;
+
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return new Response(
+      JSON.stringify({
+        output_text: JSON.stringify({
+          documentType: 'GST_TAX_INVOICE',
+          pageCount: 1,
+          vendorName: 'Bharat Cloud Hosting LLP',
+          vendorGstin: '27AABCB3456D1Z4',
+          invoiceNumber: 'BC-101',
+          invoiceDate: '2026-04-15',
+          placeOfSupplyCode: '27',
+          taxableTotal: 1000,
+          cgstTotal: 90,
+          sgstTotal: 90,
+          grandTotal: 1180,
+          items: [{ itemName: 'Cloud VPS', hsnSac: '998315', qty: 1, rate: 1000, gstRate: 18, taxableAmount: 1000, cgstAmount: 90, sgstAmount: 90, lineTotal: 1180 }],
+        }),
+        usage: { input_tokens: 120, output_tokens: 80, total_tokens: 200 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    env.geminiApiKey = '';
+    env.openaiApiKey = 'sk-test-openai';
+
+    const health = getGeminiHealth();
+    assert.equal(health.configured, true);
+    assert.equal(health.provider, 'openai');
+
+    const pdfOut = await extractPurchaseInvoiceWithGemini({
+      buffer: Buffer.from('%PDF-1.4 sample'),
+      fileName: 'bill.pdf',
+      mimeType: 'application/pdf',
+      companyStateCode: '27',
+    });
+    assert.equal(pdfOut.processing_path, 'OPENAI_VISION');
+    assert.equal(pdfOut.extracted_invoice.vendorName, 'Bharat Cloud Hosting LLP');
+    assert.equal(calls[0].url, 'https://api.openai.com/v1/responses');
+    assert.equal(calls[0].body.input[0].content[1].type, 'input_file');
+
+    await extractPurchaseInvoiceWithGemini({
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      fileName: 'bill.png',
+      mimeType: 'image/png',
+      companyStateCode: '27',
+    });
+    assert.equal(calls[1].body.input[0].content[1].type, 'input_image');
+  } finally {
+    env.geminiApiKey = prevGemini;
+    env.openaiApiKey = prevOpenAi;
+    globalThis.fetch = prevFetch;
+  }
 });
