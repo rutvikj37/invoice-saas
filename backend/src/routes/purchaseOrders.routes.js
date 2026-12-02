@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import { Router } from 'express';
-import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
@@ -8,7 +7,7 @@ import { formatDocNumber } from '../services/docTypes.js';
 import { insertPurchaseBill } from '../services/purchaseBillService.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
-import { sendMail } from '../services/mailService.js';
+import { getMailStatus, sendMail } from '../services/mailService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -312,7 +311,7 @@ router.post('/:id/send-email', async (req, res, next) => {
     const sent = await sendMail({
       to,
       fromName: req.company.legal_name,
-      replyTo: req.company.email || env.smtp.user,
+      replyTo: req.company.email || getMailStatus().user,
       subject: `Purchase Order ${data.po.po_number} from ${req.company.legal_name}`,
       text: `${req.body.message ? `${req.body.message}\n\n` : ''}Dear ${data.po.vendor_name},\n\nPlease find attached Purchase Order ${data.po.po_number} for ₹${Number(data.po.grand_total).toLocaleString('en-IN')}.\n\nRegards,\n${req.company.legal_name}`,
       html: `<p>Dear ${data.po.vendor_name},</p><p>Please find attached Purchase Order <strong>${data.po.po_number}</strong> for <strong>₹${Number(data.po.grand_total).toLocaleString('en-IN')}</strong>.</p><p>Regards,<br/>${req.company.legal_name}</p>`,

@@ -3,15 +3,49 @@ import { env } from '../config/env.js';
 
 let transporter = null;
 
+export function extractEmailAddress(value) {
+  const str = String(value || '').trim();
+  const match = str.match(/<([^>]+@[^>]+)>/);
+  if (match) return match[1].trim();
+  return str.includes('@') ? str : '';
+}
+
+function getBaseFromHeader() {
+  if (env.resendApiKey) {
+    return env.resendFrom || env.smtp.from || 'TechX Invoice AI <onboarding@resend.dev>';
+  }
+  return env.smtp.from;
+}
+
+function getDefaultSenderEmail() {
+  const fromEmail = extractEmailAddress(getBaseFromHeader());
+  if (fromEmail) return fromEmail;
+  if (env.smtp.user && env.smtp.user.includes('@')) return env.smtp.user;
+  return env.resendApiKey ? 'onboarding@resend.dev' : 'invoices@techxsolutions.io';
+}
+
+function buildFromAddress(fromName) {
+  const base = String(getBaseFromHeader() || '').trim();
+  const email = getDefaultSenderEmail();
+  if (fromName) {
+    const cleanName = String(fromName).replace(/"/g, '').trim();
+    return `"${cleanName}" <${email}>`;
+  }
+  if (base.includes('<') && base.includes('>')) return base;
+  return `"TechX Invoice AI" <${email}>`;
+}
+
 export function getMailStatus() {
-  const { host, port, secure, user, pass, from, imapHost, imapPort } = env.smtp;
+  const { host, port, secure, user, pass, imapHost, imapPort } = env.smtp;
+  const provider = env.resendApiKey ? 'resend' : 'smtp';
   return {
-    configured: Boolean(host && user && pass),
-    host,
-    port,
-    secure,
-    user,
-    from,
+    provider,
+    configured: provider === 'resend' ? Boolean(env.resendApiKey) : Boolean(host && user && pass),
+    host: provider === 'resend' ? 'api.resend.com' : host,
+    port: provider === 'resend' ? 443 : port,
+    secure: provider === 'resend' ? true : secure,
+    user: getDefaultSenderEmail(),
+    from: getBaseFromHeader(),
     imapHost,
     imapPort,
   };
@@ -24,11 +58,11 @@ export function getTransporter() {
   }
   if (!transporter) {
     transporter = nodemailer.createTransport({
-      host: status.host,
-      port: status.port,
-      secure: status.secure,
+      host: env.smtp.host,
+      port: env.smtp.port,
+      secure: env.smtp.secure,
       auth: {
-        user: status.user,
+        user: env.smtp.user,
         pass: env.smtp.pass,
       },
       pool: true,
@@ -39,13 +73,60 @@ export function getTransporter() {
   return transporter;
 }
 
+async function sendViaResend({ from, to, replyTo, subject, text, html, attachments = [] }) {
+  const toList = (Array.isArray(to) ? to : [to]).map((v) => String(v || '').trim()).filter(Boolean);
+  const payload = {
+    from,
+    to: toList,
+    reply_to: replyTo || getDefaultSenderEmail(),
+    subject,
+    ...(html ? { html } : {}),
+    ...(text ? { text } : {}),
+  };
+  if (attachments.length > 0) {
+    payload.attachments = attachments.map((att) => ({
+      filename: att.filename,
+      content: Buffer.isBuffer(att.content)
+        ? att.content.toString('base64')
+        : Buffer.from(String(att.content ?? ''), 'utf8').toString('base64'),
+    }));
+  }
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.resendApiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `Resend API error (${res.status})`);
+  }
+  return { messageId: data.id || '', accepted: toList };
+}
+
 export async function sendMail({ to, subject, html, text, replyTo, fromName, attachments = [] }) {
+  const fromAddress = buildFromAddress(fromName);
+  const resolvedReplyTo = replyTo || getDefaultSenderEmail();
+  if (env.resendApiKey) {
+    return sendViaResend({
+      from: fromAddress,
+      to,
+      replyTo: resolvedReplyTo,
+      subject,
+      text,
+      html,
+      attachments,
+    });
+  }
   const mailer = getTransporter();
-  const fromAddress = fromName ? `"${String(fromName).replace(/"/g, '')}" <${env.smtp.user}>` : env.smtp.from;
   const info = await mailer.sendMail({
     from: fromAddress,
     to,
-    replyTo: replyTo || env.smtp.user,
+    replyTo: resolvedReplyTo,
     subject,
     text,
     html,
@@ -55,6 +136,7 @@ export async function sendMail({ to, subject, html, text, replyTo, fromName, att
 }
 
 export async function verifySmtpConnection() {
+  if (env.resendApiKey) return true;
   const mailer = getTransporter();
   return mailer.verify();
 }
@@ -70,7 +152,7 @@ export async function sendOtpEmail({ to, fullName, otp }) {
       <div style="font-family: monospace; font-size: 28px; font-weight: 700; letter-spacing: 6px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 20px; text-align: center; color: #0f172a; margin-bottom: 16px;">
         ${otp}
       </div>
-      <p style="font-size: 12px; color: #64748b; margin: 0;">Valid for 10 minutes. Sent via ${env.smtp.user}.</p>
+      <p style="font-size: 12px; color: #64748b; margin: 0;">Valid for 10 minutes. Sent via ${getDefaultSenderEmail()}.</p>
     </div>
   `;
   return sendMail({ to, subject, text, html });
@@ -170,7 +252,7 @@ export async function sendInvoiceEmail({ to, company, invoice, shareUrl, customM
   return sendMail({
     to,
     fromName: company.legal_name,
-    replyTo: company.email || env.smtp.user,
+    replyTo: company.email || getMailStatus().user,
     subject,
     text,
     html,
@@ -191,7 +273,7 @@ export async function sendReportEmail({ to, company, title, periodLabel, columns
   return sendMail({
     to,
     fromName: company.legal_name,
-    replyTo: company.email || env.smtp.user,
+    replyTo: company.email || getMailStatus().user,
     subject: `${title} — ${company.legal_name}${periodLabel ? ` (${periodLabel})` : ''}`,
     text: `${title}${periodLabel ? ` for ${periodLabel}` : ''}. CSV attached.`,
     html: `<div style="font-family:Arial,sans-serif;color:#0f172a;"><h2 style="margin:0 0 4px;">${escapeHtml(title)}</h2><div style="color:#64748b;font-size:12px;margin-bottom:12px;">${escapeHtml(company.legal_name)}${periodLabel ? ` · ${escapeHtml(periodLabel)}` : ''}</div><table style="border-collapse:collapse;font-size:12px;width:100%;"><thead><tr>${head}</tr></thead><tbody>${body}${foot}</tbody></table></div>`,

@@ -490,6 +490,7 @@ router.patch('/team/:id', requireAuth, requireCompany, requirePermission('team.m
 router.get('/email-status', requireAuth, requireCompany, (_req, res) => {
   const s = getMailStatus();
   res.json({
+    provider: s.provider,
     configured: s.configured,
     user: s.user,
     from: s.from,
@@ -506,6 +507,8 @@ router.post('/test-email', requireAuth, requireCompany, requirePermission('setti
     await verifySmtpConnection();
     const sent = await sendMail({
       to,
+      fromName: req.company.legal_name,
+      replyTo: req.company.email || getMailStatus().user,
       subject: `Outbound Email Test — ${req.company.legal_name}`,
       text: `Email server verified successfully for ${getMailStatus().user}.`,
       html: `<p>Email delivery verified cleanly for <code>${getMailStatus().user}</code>.</p>`,
@@ -513,7 +516,7 @@ router.post('/test-email', requireAuth, requireCompany, requirePermission('setti
     res.json({ success: true, sentTo: to, messageId: sent.messageId });
   } catch (err) {
     console.error('[Test Email Error]', err.message);
-    res.status(502).json({ error: 'Outbound email server verification failed. Please check mailbox settings.' });
+    res.status(502).json({ error: err.message || 'Outbound email server verification failed. Please check mailbox settings.' });
   }
 });
 

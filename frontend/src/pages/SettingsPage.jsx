@@ -854,7 +854,11 @@ export function SettingsPage() {
                   </p>
                 </div>
                 <Badge variant={emailStatus?.configured ? 'success' : 'warning'}>
-                  {emailStatus?.configured ? 'SMTP Connected' : 'Password Not Configured'}
+                  {emailStatus?.configured
+                    ? emailStatus?.provider === 'resend'
+                      ? 'Resend Connected'
+                      : 'SMTP Connected'
+                    : 'Not Configured'}
                 </Badge>
               </div>
 
