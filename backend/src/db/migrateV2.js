@@ -36,7 +36,14 @@ async function ensureEnum(table, column, values, defaultValue) {
 
 export async function ensureV2Schema() {
   // ---------- Companies ----------
+  await ensureEnum(
+    'companies',
+    'invoice_template',
+    ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'],
+    'MODERN'
+  );
   await addColumns('companies', [
+    ['payment_link_url', 'ADD COLUMN payment_link_url VARCHAR(500) NULL'],
     ['address_line2', 'ADD COLUMN address_line2 VARCHAR(255) NULL'],
     ['city', 'ADD COLUMN city VARCHAR(120) NULL'],
     ['website', 'ADD COLUMN website VARCHAR(190) NULL'],
@@ -110,6 +117,7 @@ export async function ensureV2Schema() {
     ['customer_signed_name', 'ADD COLUMN customer_signed_name VARCHAR(160) NULL'],
     ['customer_signed_at', 'ADD COLUMN customer_signed_at DATETIME NULL'],
     ['recurring_schedule_id', 'ADD COLUMN recurring_schedule_id INT NULL'],
+    ['pdf_settings_json', 'ADD COLUMN pdf_settings_json JSON NULL'],
   ]);
 
   await addColumns('sales_invoice_items', [

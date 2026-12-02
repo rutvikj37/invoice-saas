@@ -4,7 +4,8 @@ import { TaxInvoiceSheet } from '../invoice/TaxInvoiceSheet.jsx';
 import { SignaturePad } from '../common/SignaturePad.jsx';
 import { Toggle } from '../common/Modal.jsx';
 import { CURRENCIES, DATE_FORMATS, formatDateWith, INDIAN_STATES } from '../../utils/format.js';
-import { DOCUMENT_LANGUAGES, resolvePdfSettings, SECTION_LABELS, TEMPLATE_PRESETS } from '../../utils/pdfSettings.js';
+import { DOCUMENT_LANGUAGES, resolvePdfSettings, SECTION_LABELS, TEMPLATE_META, TEMPLATE_PRESETS } from '../../utils/pdfSettings.js';
+import { fitSignatureToBox } from '../../utils/signatureFit.js';
 
 const card = 'bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5';
 const saveBtn = 'h-10 px-5 rounded-lg bg-brand-crimson hover:bg-brand-crimson-dark text-white font-semibold text-[13.5px] shadow-sm transition-colors';
@@ -204,19 +205,33 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
           <p className="text-[12px] text-light-outline mt-0.5">Applies to on-screen documents, printing, customer links and emailed PDFs.</p>
         </div>
         <div>
-          <span className={labelCls}>Template</span>
-          <div className="grid grid-cols-3 gap-2 mt-1.5">
-            {Object.keys(TEMPLATE_PRESETS).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => { setS({ template: t, ...TEMPLATE_PRESETS[t] }); setForm((f) => ({ ...f, invoice_template: t, pdf_settings_json: { ...s, template: t, ...TEMPLATE_PRESETS[t] } })); }}
-                className={`h-16 rounded-lg border-2 text-[12.5px] font-semibold ${s.template === t ? 'border-brand-crimson' : 'border-light-outline-variant'}`}
-                style={{ background: TEMPLATE_PRESETS[t].fillColor, color: TEMPLATE_PRESETS[t].accentColor }}
-              >
-                {t.charAt(0) + t.slice(1).toLowerCase()}
-              </button>
-            ))}
+          <span className={labelCls}>Choose Invoice Template ({Object.keys(TEMPLATE_PRESETS).length} styles)</span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-1.5">
+            {Object.keys(TEMPLATE_PRESETS).map((t) => {
+              const preset = TEMPLATE_PRESETS[t];
+              const meta = TEMPLATE_META[t] || { name: t, subtitle: '' };
+              const active = s.template === t;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    const nextSettings = { ...s, template: t, ...preset };
+                    setForm((f) => ({ ...f, invoice_template: t, pdf_settings_json: nextSettings }));
+                  }}
+                  className={`p-2.5 rounded-xl border-2 text-left transition-all flex flex-col gap-1.5 bg-light-surface-container-lowest ${
+                    active ? 'border-brand-crimson ring-1 ring-brand-crimson/30 shadow-sm' : 'border-light-outline-variant hover:border-light-outline'
+                  }`}
+                >
+                  <div className="h-2.5 w-full rounded-full" style={{ background: preset.accentColor }} />
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[12.5px] font-semibold text-light-on-surface truncate">{meta.name}</span>
+                    {active && <span className="text-[10px] font-semibold text-brand-crimson">Active</span>}
+                  </div>
+                  <span className="text-[11px] text-light-outline leading-tight">{meta.subtitle}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -272,17 +287,18 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
   const fileRef = useRef(null);
   const [err, setErr] = useState('');
 
-  const onFile = (file) => {
+  const onFile = async (file) => {
     setErr('');
     if (!file) return;
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return setErr('Use a PNG, JPG or WEBP image.');
-    if (file.size > 500 * 1024) return setErr('Signature image must be under 500 KB.');
-    const reader = new FileReader();
-    reader.onload = () => {
-      setForm({ ...form, signature_image: reader.result });
+    if (file.size > 2 * 1024 * 1024) return setErr('Signature image must be under 2 MB.');
+    try {
+      const fitted = await fitSignatureToBox(file, { width: 420, height: 140, padding: 10 });
+      setForm({ ...form, signature_image: fitted });
       setEditingPad(false);
-    };
-    reader.readAsDataURL(file);
+    } catch (e) {
+      setErr(e?.message || 'Could not process signature image.');
+    }
   };
 
   return (
@@ -301,7 +317,9 @@ export function SignatureTab({ form, setForm, saving, onSave, fieldCls, labelCls
       </div>
       {form.signature_image && !editingPad ? (
         <div className="flex flex-wrap items-center gap-3">
-          <img src={form.signature_image} alt="Current signature" className="h-20 max-w-[260px] object-contain border border-light-outline-variant rounded-lg bg-light-surface-container-lowest p-2" />
+          <div className="w-56 h-20 flex items-center justify-center overflow-hidden border border-light-outline-variant rounded-lg bg-light-surface-container-lowest p-2">
+            <img src={form.signature_image} alt="Current signature" className="max-h-full max-w-full object-contain" />
+          </div>
           <button
             type="button"
             onClick={() => {

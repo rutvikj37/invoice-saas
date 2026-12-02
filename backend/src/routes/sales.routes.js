@@ -112,6 +112,49 @@ router.post('/public/:token/sign', async (req, res, next) => {
   }
 });
 
+router.post('/public/:token/payment-claim', async (req, res, next) => {
+  try {
+    const utr = String(req.body?.utr || '').trim().slice(0, 120);
+    const paymentMode = String(req.body?.paymentMode || 'UPI').trim().slice(0, 40);
+    const payerName = String(req.body?.payerName || '').trim().slice(0, 120);
+    const notes = String(req.body?.notes || '').trim().slice(0, 500);
+    if (utr.length < 3) {
+      return res.status(400).json({ error: 'Please enter a valid UTR / transaction reference number.' });
+    }
+    const rows = await query(
+      `SELECT id, company_id, doc_type, status, invoice_number, balance_due
+       FROM sales_invoices WHERE public_token = ? LIMIT 1`,
+      [req.params.token]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Document link not found.' });
+    const inv = rows[0];
+    if (inv.status === 'CANCELLED') return res.status(409).json({ error: 'This document has been cancelled.' });
+    if (Number(inv.balance_due || 0) <= 0) return res.status(409).json({ error: 'Invoice is already marked paid.' });
+
+    const amount = Number(req.body?.amount || inv.balance_due || 0);
+    await logAudit({
+      companyId: inv.company_id,
+      userId: null,
+      actorName: payerName ? `${payerName} (customer)` : 'Customer',
+      entityType: 'SALES_INVOICE',
+      entityId: String(inv.id),
+      action: 'CUSTOMER_PAYMENT_REPORTED',
+      details: { invoiceNumber: inv.invoice_number, utr, paymentMode, amount, notes },
+    });
+    await createNotification({
+      companyId: inv.company_id,
+      userId: null,
+      category: 'PAYMENT',
+      title: `Payment reported for ${inv.invoice_number}`,
+      message: `${payerName || 'Customer'} submitted ${paymentMode} Ref/UTR "${utr}" for ₹${amount.toLocaleString('en-IN')}. Review & record receipt.`,
+      linkPath: `/sales/${inv.id}`,
+    });
+    res.json({ success: true, utr, invoiceNumber: inv.invoice_number });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Authenticated workspace endpoints
 // ---------------------------------------------------------------------------
@@ -367,6 +410,28 @@ router.get('/:id/eway-bill', async (req, res, next) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="eway-bill-${safeNo}.json"`);
     res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/template', requirePermission('sales.write'), async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT id FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`, [
+      req.params.id,
+      req.company.id,
+    ]);
+    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
+    const pdfSettings = req.body?.pdfSettingsJson;
+    if (!pdfSettings || typeof pdfSettings !== 'object') {
+      return res.status(400).json({ error: 'Valid pdfSettingsJson object is required.' });
+    }
+    const templateStyle = String(pdfSettings.template || 'MODERN').slice(0, 30);
+    await query(
+      `UPDATE sales_invoices SET template_style = ?, pdf_settings_json = ? WHERE id = ? AND company_id = ?`,
+      [templateStyle, JSON.stringify(pdfSettings), req.params.id, req.company.id]
+    );
+    res.json({ success: true, templateStyle, pdfSettingsJson: pdfSettings });
   } catch (err) {
     next(err);
   }

@@ -458,7 +458,9 @@ export function TaxInvoiceSheet({
                 <>
                   <div className="font-bold">{L.for} {companyName}</div>
                   {showSignatureImage ? (
-                    <img src={signature} alt="Authorised signature" className="max-h-12 max-w-[160px] object-contain my-1" />
+                    <div className="w-44 h-14 flex items-center justify-center overflow-hidden my-1">
+                      <img src={signature} alt="Authorised signature" className="max-h-full max-w-full object-contain" />
+                    </div>
                   ) : (
                     <div className="pt-8" />
                   )}

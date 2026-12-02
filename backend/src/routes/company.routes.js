@@ -179,7 +179,7 @@ const SETTINGS_FIELDS = {
   invoice_terms: 'text', quotation_terms: 'text',
   default_gst_rate: 'num', price_mode: 'priceMode', auto_round_off: 'bool',
   // Bank
-  bank_name: 'str', bank_branch: 'str', bank_account_no: 'str', bank_ifsc: 'upper', bank_account_type: 'str', upi_id: 'str',
+  bank_name: 'str', bank_branch: 'str', bank_account_no: 'str', bank_ifsc: 'upper', bank_account_type: 'str', upi_id: 'str', payment_link_url: 'str',
   // WhatsApp & email
   whatsapp_enabled: 'bool', whatsapp_invoice_template: 'text', whatsapp_reminder_template: 'text',
   email_subject_template: 'str', email_body_template: 'text', email_attach_pdf: 'bool',
@@ -207,7 +207,7 @@ function sanitizeSetting(kind, value) {
     case 'gstin': return String(value || '').trim().toUpperCase();
     case 'state': return value ? String(value).padStart(2, '0') : null;
     case 'priceMode': return value === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
-    case 'template': return ['MODERN', 'CLASSIC', 'COMPACT'].includes(value) ? value : 'MODERN';
+    case 'template': return ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'].includes(value) ? value : 'MODERN';
     case 'numberSystem': return value === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIAN';
     case 'dateFormat': return DATE_FORMATS.includes(value) ? value : 'DD/MM/YYYY';
     case 'lang': return ['en', 'hi', 'gu', 'mr'].includes(value) ? value : 'en';

@@ -31,10 +31,22 @@ export const DEFAULT_PDF_SETTINGS = {
   },
 };
 
+export const TEMPLATE_META = {
+  MODERN: { name: 'Modern Crimson', subtitle: 'Crisp bordered GST layout' },
+  CLASSIC: { name: 'Classic Tally', subtitle: 'Formal serif accounting' },
+  ROYAL_INDIGO: { name: 'Royal Indigo', subtitle: 'Clean SaaS brand accent' },
+  EMERALD_GST: { name: 'Emerald GST', subtitle: 'Fresh green tax sheet' },
+  MINIMAL_SLATE: { name: 'Minimal Clean', subtitle: 'Borderless airy rows' },
+  COMPACT: { name: 'Compact Pro', subtitle: 'Dense single-page fit' },
+};
+
 export const TEMPLATE_PRESETS = {
-  MODERN: { accentColor: '#B91C1C', fillColor: '#FAF0F0', borderColor: '#111111', font: 'Helvetica', showVerticalLines: true },
-  CLASSIC: { accentColor: '#111111', fillColor: '#F1F5F9', borderColor: '#334155', font: 'Times', showVerticalLines: true },
-  COMPACT: { accentColor: '#1D4ED8', fillColor: '#EFF6FF', borderColor: '#94A3B8', font: 'Helvetica', showVerticalLines: false, compactMode: true },
+  MODERN: { accentColor: '#B91C1C', fillColor: '#FAF0F0', fillTextColor: '#111111', borderColor: '#111111', font: 'Helvetica', showVerticalLines: true, showHorizontalLines: true, outerBorder: true, compactMode: false },
+  CLASSIC: { accentColor: '#111111', fillColor: '#F1F5F9', fillTextColor: '#111111', borderColor: '#334155', font: 'Times', showVerticalLines: true, showHorizontalLines: true, outerBorder: true, compactMode: false },
+  ROYAL_INDIGO: { accentColor: '#4338CA', fillColor: '#EEF2FF', fillTextColor: '#1E1B4B', borderColor: '#4338CA', font: 'Helvetica', showVerticalLines: true, showHorizontalLines: true, outerBorder: true, compactMode: false },
+  EMERALD_GST: { accentColor: '#047857', fillColor: '#ECFDF5', fillTextColor: '#064E3B', borderColor: '#047857', font: 'Helvetica', showVerticalLines: true, showHorizontalLines: true, outerBorder: true, compactMode: false },
+  MINIMAL_SLATE: { accentColor: '#0F172A', fillColor: '#F8FAFC', fillTextColor: '#0F172A', borderColor: '#CBD5E1', font: 'Helvetica', showVerticalLines: false, showHorizontalLines: true, outerBorder: false, compactMode: false },
+  COMPACT: { accentColor: '#1D4ED8', fillColor: '#EFF6FF', fillTextColor: '#1E3A8A', borderColor: '#94A3B8', font: 'Helvetica', showVerticalLines: false, showHorizontalLines: true, outerBorder: true, compactMode: true },
 };
 
 export const SECTION_LABELS = {

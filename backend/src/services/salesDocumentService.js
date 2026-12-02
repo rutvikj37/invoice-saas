@@ -118,6 +118,10 @@ export async function prepareSalesDocument(company, body, { excludeInvoiceId = n
     exchangeRate: currencyCode === (company.currency_code || 'INR') ? 1 : Math.max(0.000001, Number(body.exchangeRate || 1)),
     receiptPaymentMode: docType === 'SALES_RECEIPT' ? receiptPaymentMode : null,
     templateStyle: body.templateStyle || company.invoice_template || 'MODERN',
+    pdfSettingsJson:
+      body.pdfSettingsJson !== undefined && body.pdfSettingsJson !== null
+        ? JSON.stringify(typeof body.pdfSettingsJson === 'string' ? JSON.parse(body.pdfSettingsJson) : body.pdfSettingsJson)
+        : null,
     sourceDocId: body.sourceDocId || null,
     recurringScheduleId: body.recurringScheduleId || null,
     calc,
@@ -137,7 +141,7 @@ const HEADER_COLUMNS = `
   round_off, grand_total, status, notes, terms, template_style,
   sub_title, po_number, po_date, shipping_method, salesperson, recipient_name, shipping_address, internal_notes,
   invoice_discount_type, invoice_discount_value, discount_before_tax, invoice_discount_amount,
-  shipping_cost, shipping_tax_rate, shipping_tax_amount, deposit_amount, currency_code, exchange_rate, receipt_payment_mode`;
+  shipping_cost, shipping_tax_rate, shipping_tax_amount, deposit_amount, currency_code, exchange_rate, receipt_payment_mode, pdf_settings_json`;
 
 function headerValues(prep, invoiceNumber) {
   const c = prep.calc;
@@ -148,7 +152,7 @@ function headerValues(prep, invoiceNumber) {
     c.roundOff, c.grandTotal, prep.status, prep.notes, prep.terms, prep.templateStyle,
     prep.subTitle, prep.poNumber, prep.poDate, prep.shippingMethod, prep.salesperson, prep.recipientName, prep.shippingAddress, prep.internalNotes,
     prep.invoiceDiscountType, prep.invoiceDiscountValue, prep.discountBeforeTax, c.invoiceDiscountAmount,
-    c.shippingCost, c.shippingTaxRate, c.shippingTaxAmount, c.depositAmount, prep.currencyCode, prep.exchangeRate, prep.receiptPaymentMode,
+    c.shippingCost, c.shippingTaxRate, c.shippingTaxAmount, c.depositAmount, prep.currencyCode, prep.exchangeRate, prep.receiptPaymentMode, prep.pdfSettingsJson,
   ];
 }
 
@@ -320,10 +324,12 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
             c.legal_name AS company_name, c.gstin AS company_gstin, c.address AS company_address,
             c.address_line2 AS company_address_line2, c.city AS company_city, c.website AS company_website,
             c.pincode AS company_pincode, c.state_code AS company_state_code, c.state_name AS company_state_name,
-            c.bank_name, c.bank_branch, c.bank_account_no, c.bank_ifsc, c.bank_account_type, c.upi_id,
+            c.bank_name, c.bank_branch, c.bank_account_no, c.bank_ifsc, c.bank_account_type, c.upi_id, c.payment_link_url,
             c.logo_url, c.tagline, c.default_payment_terms, c.invoice_terms, c.quotation_terms,
             c.phone AS company_phone, c.email AS company_email,
-            c.signature_image, c.signatory_name, c.show_signature, c.pdf_settings_json, c.invoice_field_settings_json,
+            c.signature_image, c.signatory_name, c.show_signature,
+            COALESCE(si.pdf_settings_json, c.pdf_settings_json) AS pdf_settings_json,
+            c.invoice_field_settings_json,
             c.currency_code AS company_currency_code, c.decimal_places, c.number_system, c.date_format, c.document_language,
             c.show_currency_symbol, c.show_currency_code,
             u.full_name AS created_by_name

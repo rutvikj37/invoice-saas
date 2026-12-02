@@ -820,12 +820,24 @@ export function SettingsPage() {
                   />
                 </label>
 
-                <label className="sm:col-span-2 flex flex-col gap-1.5">
-                  <span className={labelCls}>UPI ID (Invoice QR / Payment Ref)</span>
+                <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>UPI ID (Invoice QR / Pay Now Button)</span>
                   <input
                     type="text"
                     value={form.upi_id || ''}
                     onChange={(e) => setForm({ ...form, upi_id: e.target.value })}
+                    placeholder="e.g. business@okaxis"
+                    className={fieldCls}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>Online Payment Link (Razorpay / Gateway URL)</span>
+                  <input
+                    type="url"
+                    value={form.payment_link_url || ''}
+                    onChange={(e) => setForm({ ...form, payment_link_url: e.target.value })}
+                    placeholder="https://rzp.io/l/your-business"
                     className={fieldCls}
                   />
                 </label>

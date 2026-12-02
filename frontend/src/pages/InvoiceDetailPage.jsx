@@ -11,6 +11,7 @@ import { AttachmentsPanel } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatMoney } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 import { DOC_TYPES, PAYMENT_MODES, docListPath, docTitle } from '../utils/docTypes.js';
+import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import { printDocument } from '../utils/print.js';
 
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-label-md';
@@ -198,6 +199,27 @@ export function InvoiceDetailPage() {
           <button type="button" onClick={() => printDocument(company?.pdf_settings_json)} className={btn}>
             <Printer className="w-4 h-4" /> Print
           </button>
+          {can('sales.write') && (
+            <select
+              value={resolvePdfSettings(invoice.pdf_settings_json ?? company?.pdf_settings_json).template || 'MODERN'}
+              onChange={async (e) => {
+                const t = e.target.value;
+                const base = resolvePdfSettings(invoice.pdf_settings_json ?? company?.pdf_settings_json);
+                const next = { ...base, template: t, ...(TEMPLATE_PRESETS[t] || {}) };
+                await run(
+                  () => apiRequest(`/sales/${id}/template`, { method: 'PATCH', body: { pdfSettingsJson: next } }),
+                  `Template switched to ${TEMPLATE_META[t]?.name || t}.`
+                );
+                load();
+              }}
+              className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-label-md"
+              title="Switch invoice template"
+            >
+              {Object.keys(TEMPLATE_PRESETS).map((t) => (
+                <option key={t} value={t}>{TEMPLATE_META[t]?.name || t}</option>
+              ))}
+            </select>
+          )}
           {invoice.status === 'DRAFT' && can('sales.write') && (
             <>
               <Link to={`/sales/${invoice.id}/edit`} className={btn}>

@@ -9,6 +9,7 @@ import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
 import { CURRENCIES, formatMoney, INDIAN_STATES } from '../utils/format.js';
+import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import {
   COLUMN_LABELS,
   DOC_TYPE_OPTIONS,
@@ -75,6 +76,7 @@ export function CreateInvoicePage() {
   const [currencyCode, setCurrencyCode] = useState(company?.currency_code || 'INR');
   const [exchangeRate, setExchangeRate] = useState(1);
   const [receiptPaymentMode, setReceiptPaymentMode] = useState('CASH');
+  const [pdfSettingsOverride, setPdfSettingsOverride] = useState(() => resolvePdfSettings(company?.pdf_settings_json));
   const [pendingFiles, setPendingFiles] = useState([]);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -270,6 +272,8 @@ export function CreateInvoicePage() {
           currencyCode,
           exchangeRate,
           receiptPaymentMode,
+          templateStyle: pdfSettingsOverride?.template || company?.invoice_template || 'MODERN',
+          pdfSettingsJson: pdfSettingsOverride,
           items: lines.map(({ key, ...l }) => l),
         },
       });
@@ -748,9 +752,26 @@ export function CreateInvoicePage() {
         {/* Live preview */}
         <div className="xl:col-span-5">
           <div className="bg-white border border-light-outline-variant rounded-xl p-3 sm:p-4 shadow-sm sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-light-outline-variant text-slate-800">
+              <span className="text-[12px] font-semibold">Template:</span>
+              <select
+                value={pdfSettingsOverride?.template || 'MODERN'}
+                onChange={(e) => {
+                  const t = e.target.value;
+                  const preset = TEMPLATE_PRESETS[t];
+                  if (preset) setPdfSettingsOverride((prev) => ({ ...resolvePdfSettings(prev), template: t, ...preset }));
+                }}
+                className="h-8 px-2.5 rounded-md border border-slate-200 bg-white text-[12px] font-medium text-slate-900"
+              >
+                {Object.keys(TEMPLATE_PRESETS).map((t) => (
+                  <option key={t} value={t}>{TEMPLATE_META[t]?.name || t}</option>
+                ))}
+              </select>
+            </div>
             <TaxInvoiceSheet
               compact
               company={company}
+              settingsOverride={pdfSettingsOverride}
               invoice={{
                 doc_type: docType,
                 invoice_number: invoiceNumber,
