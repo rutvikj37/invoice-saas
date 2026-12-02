@@ -10,7 +10,7 @@ export function AiToolsPage() {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      badge: 'Verified Tenant Ledger Query',
+      badge: 'TechX AI',
       text: 'Ask me about overdue customer balances, total sales & GST liability, highest vendor purchases, or top-selling products.',
       records: [],
     },

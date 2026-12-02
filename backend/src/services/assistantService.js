@@ -3,6 +3,8 @@ import { query } from '../db/pool.js';
 import { SALES_DOC_SQL } from './docTypes.js';
 import { resolveAiProvider } from './geminiInvoiceService.js';
 
+const ASSISTANT_BADGE = 'TechX AI';
+
 function inr(n) {
   return `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -194,7 +196,7 @@ async function searchMatchingEntity(cid, prompt) {
 
     if (invByNum.length) {
       return {
-        badge: 'Database Document Lookup',
+        badge: ASSISTANT_BADGE,
         summary: `Found ${invByNum.length} document(s) matching "${rawTerm}":`,
         records: invByNum.map((r) => ({
           id: r.id,
@@ -216,7 +218,7 @@ async function searchMatchingEntity(cid, prompt) {
         [cid, ...pIds]
       );
       return {
-        badge: 'Database Party Lookup',
+        badge: ASSISTANT_BADGE,
         summary: `Found ${matchedParties.length} matching party record(s) for "${rawTerm}":`,
         records: [
           ...matchedParties.map((p) => ({
@@ -239,7 +241,7 @@ async function searchMatchingEntity(cid, prompt) {
 
     if (matchedItems.length) {
       return {
-        badge: 'Database Catalog Lookup',
+        badge: ASSISTANT_BADGE,
         summary: `Found ${matchedItems.length} item(s) matching "${rawTerm}":`,
         records: matchedItems.map((it) => ({
           id: it.id,
@@ -332,7 +334,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     );
     const total = rows.reduce((a, r) => a + Number(r.balance_due || 0), 0);
     return {
-      badge: 'Verified Tenant Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length
         ? `You have ${rows.length} customer invoice(s) with pending/overdue balances totaling ${inr(total)}:`
         : 'Great news — you have zero pending or overdue customer invoices right now.',
@@ -357,7 +359,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     const total = rows.reduce((a, r) => a + Number(r.total_amount || 0), 0);
     const itc = rows.filter((r) => r.itc_eligible).reduce((a, r) => a + Number(r.gst || 0), 0);
     return {
-      badge: 'Verified Expense Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length
         ? `Found ${rows.length} expense(s) (${df.label}) totaling ${inr(total)} with ${inr(itc)} in eligible ITC:`
         : `No recorded expenses found for ${df.label}.`,
@@ -383,7 +385,7 @@ export async function answerAssistantQuery({ company, prompt }) {
       const lowCount = rows.filter((r) => Number(r.stock_qty) <= Number(r.low_stock_alert)).length;
       const stockVal = rows.reduce((a, r) => a + Number(r.stock_qty) * Number(r.purchase_price), 0);
       return {
-        badge: 'Verified Inventory Query',
+        badge: ASSISTANT_BADGE,
         summary: `Inventory tracks ${rows.length} product(s) worth ${inr(stockVal)} at cost (${lowCount} at/below low-stock alert):`,
         records: rows.map((r) => ({
           id: r.id,
@@ -407,7 +409,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     );
     if (rows.length) {
       return {
-        badge: 'Verified Product Sales Query',
+        badge: ASSISTANT_BADGE,
         summary: `Top-selling products and services across finalized sales:`,
         records: rows.map((r, i) => ({
           id: i + 1,
@@ -420,7 +422,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     }
     const catalog = await query(`SELECT id, item_type, name, hsn_sac, unit, sale_price, gst_rate FROM items WHERE company_id = ? ORDER BY id DESC LIMIT 10`, [cid]);
     return {
-      badge: 'Verified Catalog Query',
+      badge: ASSISTANT_BADGE,
       summary: `Your catalog has ${catalog.length} product(s)/service(s):`,
       records: catalog.map((it) => ({
         id: it.id,
@@ -442,7 +444,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     );
     const total = rows.reduce((a, r) => a + Number(r.grand_total || 0), 0);
     return {
-      badge: 'Verified Purchase Orders Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length ? `Found ${rows.length} purchase order(s) totaling ${inr(total)}:` : 'No purchase orders found yet.',
       records: rows.map((r) => ({
         id: r.id,
@@ -466,7 +468,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     );
     const total = rows.reduce((a, r) => a + Number(r.grand_total || 0), 0);
     return {
-      badge: 'Verified Purchase Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length
         ? `Approved purchase bills (${df.label}) total ${inr(total)} across ${rows.length} bill(s):`
         : `No approved purchase bills found for ${df.label}.`,
@@ -492,7 +494,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     const incoming = rows.filter((r) => r.direction === 'INCOMING').reduce((a, r) => a + Number(r.amount), 0);
     const outgoing = rows.filter((r) => r.direction === 'OUTGOING').reduce((a, r) => a + Number(r.amount), 0);
     return {
-      badge: 'Verified Payments Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length
         ? `Showing ${rows.length} payment(s) (${df.label}) — Incoming: ${inr(incoming)}, Outgoing: ${inr(outgoing)}:`
         : `No payments recorded for ${df.label}.`,
@@ -516,7 +518,7 @@ export async function answerAssistantQuery({ company, prompt }) {
       [cid]
     );
     return {
-      badge: 'Verified Parties Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: `Found ${rows.length} party record(s) in your database:`,
       records: rows.map((r) => ({
         id: r.id,
@@ -538,7 +540,7 @@ export async function answerAssistantQuery({ company, prompt }) {
         [cid]
       );
       return {
-        badge: 'Verified Recurring Invoices Query',
+        badge: ASSISTANT_BADGE,
         summary: rows.length ? `You have ${rows.length} active recurring invoice schedule(s):` : 'No active recurring invoice schedules found.',
         records: rows.map((r) => ({
           id: r.id,
@@ -574,7 +576,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     const total = rows.reduce((a, r) => a + Number(r.grand_total || 0), 0);
     const gst = rows.reduce((a, r) => a + Number(r.gst || 0), 0);
     return {
-      badge: 'Verified Sales Ledger Query',
+      badge: ASSISTANT_BADGE,
       summary: rows.length
         ? `Across ${rows.length} document(s) (${df.label}), total value is ${inr(total)} (GST: ${inr(gst)}):`
         : `No matching sales documents found for ${df.label}.`,
@@ -599,7 +601,7 @@ export async function answerAssistantQuery({ company, prompt }) {
     `Net GST Payable: ${inr(snapshot.netGstPayable)} · Receivables Due: ${inr(snapshot.receivables.balance)} · Payables Due: ${inr(snapshot.payables.balance)}.`;
 
   return {
-    badge: aiSummary ? 'AI + Verified Database Snapshot' : 'Verified Tenant Ledger Query',
+    badge: ASSISTANT_BADGE,
     summary: aiSummary || deterministicSummary,
     records: snapshot.topCustomers.slice(0, 4).map((c) => ({
       id: `top-c-${c.id}`,
