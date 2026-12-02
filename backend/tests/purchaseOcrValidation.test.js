@@ -233,3 +233,33 @@ test('OpenAI extraction retries transient model access errors and falls back to 
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Invoice-level discount and line pre-tax rate reconcile deterministically', () => {
+  const normalized = normalizeGeminiInvoicePayload(
+    {
+      documentType: 'GST_TAX_INVOICE',
+      vendorName: 'Akash Enterprises',
+      vendorGstin: '08AALCR2857A1ZD',
+      invoiceNumber: 'S01',
+      invoiceDate: '11/08/2023',
+      placeOfSupplyCode: '08',
+      taxableTotal: 1100,
+      cgstTotal: 27.5,
+      sgstTotal: 27.5,
+      discountTotal: 100,
+      grandTotal: 1055,
+      items: [
+        { itemName: 'Apple normal', qty: 5, rate: 105, taxableAmount: 500, gstRate: 5, cgstAmount: 12.5, sgstAmount: 12.5, lineTotal: 525 },
+        { itemName: 'Orange', qty: 10, rate: 40, taxableAmount: 400, gstRate: 5, cgstAmount: 10, sgstAmount: 10, lineTotal: 420 },
+        { itemName: 'Banana', qty: 5, rate: 40, taxableAmount: 200, gstRate: 5, cgstAmount: 5, sgstAmount: 5, lineTotal: 210 },
+      ],
+    },
+    '08'
+  );
+
+  assert.equal(normalized.items[0].rate, 100);
+  const gstVal = validateExtractedPurchaseInvoice(normalized, '08');
+  assert.equal(gstVal.math_verified, true);
+  assert.equal(gstVal.grand_total_expected, 1055);
+  assert.equal(gstVal.discrepancy_amount, 0);
+});

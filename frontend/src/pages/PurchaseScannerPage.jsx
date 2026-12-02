@@ -341,7 +341,7 @@ export function PurchaseScannerPage() {
 
   const activePage = activePages[selectedPageIdx] || null;
   const formSummary = useMemo(() => {
-    if (!editForm?.items) return { taxable: 0, tax: 0, grand: 0 };
+    if (!editForm?.items) return { taxable: 0, tax: 0, discount: 0, grand: 0 };
     let taxable = 0;
     let tax = 0;
     editForm.items.forEach((it) => {
@@ -350,8 +350,9 @@ export function PurchaseScannerPage() {
       taxable += lineTaxable;
       tax += lineTax;
     });
-    return { taxable, tax, grand: Math.round(taxable + tax) };
-  }, [editForm]);
+    const discount = Math.abs(Number(extracted.discountTotal || 0));
+    return { taxable, tax, discount, grand: Math.round(taxable + tax - discount) };
+  }, [editForm, extracted.discountTotal]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -971,7 +972,8 @@ export function PurchaseScannerPage() {
                     Extracted Grand Total: <strong>{formatINR(extracted.grandTotal || 0)}</strong>
                   </div>
                   <div className="text-right font-title text-title-md tabular-nums">
-                    Taxable: {formatINR(formSummary.taxable)} · GST: {formatINR(formSummary.tax)} · Net: {formatINR(formSummary.grand)}
+                    Taxable: {formatINR(formSummary.taxable)} · GST: {formatINR(formSummary.tax)}
+                    {formSummary.discount > 0 ? ` · Discount: -${formatINR(formSummary.discount)}` : ''} · Net: {formatINR(formSummary.grand)}
                   </div>
                 </div>
               </div>

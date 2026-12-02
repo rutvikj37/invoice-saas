@@ -85,10 +85,10 @@ export function normalizeGeminiInvoicePayload(raw, fallbackStateCode = '27') {
         .filter((it) => it && String(it.itemName || '').trim())
         .map((it, idx) => {
           const qty = Number(it.qty || 1);
-          const rate = round2(Number(it.rate || 0));
+          const rawRate = round2(Number(it.rate || 0));
           const discountPct = round2(Number(it.discountPct || 0));
           const taxableAmount = round2(
-            Number(it.taxableAmount || 0) > 0 ? Number(it.taxableAmount) : qty * rate * (1 - discountPct / 100)
+            Number(it.taxableAmount || 0) > 0 ? Number(it.taxableAmount) : qty * rawRate * (1 - discountPct / 100)
           );
           const cgstAmount = round2(Number(it.cgstAmount || 0));
           const sgstAmount = round2(Number(it.sgstAmount || 0));
@@ -101,6 +101,15 @@ export function normalizeGeminiInvoicePayload(raw, fallbackStateCode = '27') {
               ? Number(it.lineTotal)
               : taxableAmount + cgstAmount + sgstAmount + igstAmount
           );
+          const taxableExpectedFromTotal = lineTotal > 0 && lineTaxTotal === 0 ? round2(lineTotal / (1 + gstRate / 100)) : round2(lineTotal - lineTaxTotal);
+          const rate =
+            discountPct === 0 &&
+            qty > 0 &&
+            taxableAmount > 0 &&
+            Math.abs(qty * rawRate - taxableAmount) > 1 &&
+            (lineTotal <= 0 || Math.abs(taxableAmount - taxableExpectedFromTotal) <= Math.max(2, lineTotal * 0.05))
+              ? round2(taxableAmount / qty)
+              : rawRate;
           return {
             lineNo: Number(it.lineNo || idx + 1),
             itemName: String(it.itemName).trim().slice(0, 190),
@@ -382,7 +391,7 @@ export async function extractPurchaseInvoiceWithGemini({
     '- GSTIN format is ALWAYS 15 characters: 2 state digits (01-38) + 5 letters + 4 digits + 1 letter + 1 alphanumeric + Z + 1 alphanumeric (e.g. 08AALCR2857A1ZD). Never replace leading digits like 08 with state letters like GJ. Read each character carefully.',
     '- Set buyerGstin ONLY to a 15-character GSTIN if printed under Bill To / Buyer; if absent or not a GSTIN, set buyerGstin to "". Never put a city/state name like RAJASTHAN into buyerGstin.',
     '- Return dates in YYYY-MM-DD format.',
-    '- Extract each line item verbatim: rate MUST be the pre-tax unit price printed in Price/Unit or Rate column (never confuse Line Total or Amount with Unit Rate). Check that qty * rate roughly matches taxableAmount.',
+    '- Extract each line item verbatim: rate MUST be the pre-tax unit price printed in Price/Unit or Rate column (never confuse Line Total or tax-inclusive price with Unit Rate). Verify qty * rate equals taxableAmount, and lineTotal equals taxableAmount + tax (e.g. if qty=10, tax=5%, Amount=420, then taxableAmount=400 and rate=40).',
     '- Extract the exact GST % per item (e.g. 5, 12, 18, 28, or 0). If the invoice shows "5%" or "CGST @2.5% + SGST @2.5%", set gstRate = 5 (NOT 18).',
     '- Extract discountTotal if a bill-level Discount is shown, and exact taxableTotal, cgstTotal, sgstTotal, igstTotal, and final Total Amount as grandTotal.',
     '- Set pageCount to the actual number of pages visible in the document.',

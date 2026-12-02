@@ -122,6 +122,7 @@ export function validateExtractedPurchaseInvoice(extracted, companyStateCode = '
   const hdrCgst = Number(extracted.cgstTotal || 0);
   const hdrSgst = Number(extracted.sgstTotal || 0);
   const hdrIgst = Number(extracted.igstTotal || 0);
+  const hdrDiscount = Math.abs(Number(extracted.discountTotal || 0));
   const hdrRoundOff = Number(extracted.roundOff || 0);
   const hdrGrand = Number(extracted.grandTotal || 0);
 
@@ -151,7 +152,7 @@ export function validateExtractedPurchaseInvoice(extracted, companyStateCode = '
   const useCgst = hdrCgst > 0 ? hdrCgst : cgstExpected;
   const useSgst = hdrSgst > 0 ? hdrSgst : sgstExpected;
   const useIgst = hdrIgst > 0 ? hdrIgst : igstExpected;
-  const grandTotalExpected = round2(baseTaxable + useCgst + useSgst + useIgst + hdrRoundOff);
+  const grandTotalExpected = round2(baseTaxable + useCgst + useSgst + useIgst - hdrDiscount + hdrRoundOff);
 
   let discrepancyAmount = 0;
   let mathVerified = false;
@@ -161,10 +162,11 @@ export function validateExtractedPurchaseInvoice(extracted, companyStateCode = '
     discrepancyAmount = round2(Math.abs(hdrGrand - grandTotalExpected));
     mathVerified = discrepancyAmount <= 2.0 && !hasError();
     if (discrepancyAmount > 2.0) {
+      const formulaLabel = hdrDiscount > 0 ? 'Taxable + GST - Discount' : 'Taxable + GST';
       issues.push({
         severity: 'WARNING',
         field: 'grand_total',
-        message: `Taxable + GST (${grandTotalExpected.toFixed(2)}) differs from extracted Grand Total (${hdrGrand.toFixed(2)}) by ₹${discrepancyAmount.toFixed(2)}.`,
+        message: `${formulaLabel} (${grandTotalExpected.toFixed(2)}) differs from extracted Grand Total (${hdrGrand.toFixed(2)}) by ₹${discrepancyAmount.toFixed(2)}.`,
       });
     }
   } else if (grandTotalExpected > 0) {
