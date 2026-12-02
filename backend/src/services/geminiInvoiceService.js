@@ -87,13 +87,15 @@ export function normalizeGeminiInvoicePayload(raw, fallbackStateCode = '27') {
           const qty = Number(it.qty || 1);
           const rate = round2(Number(it.rate || 0));
           const discountPct = round2(Number(it.discountPct || 0));
-          const gstRate = round2(Number(it.gstRate ?? 18));
           const taxableAmount = round2(
             Number(it.taxableAmount || 0) > 0 ? Number(it.taxableAmount) : qty * rate * (1 - discountPct / 100)
           );
           const cgstAmount = round2(Number(it.cgstAmount || 0));
           const sgstAmount = round2(Number(it.sgstAmount || 0));
           const igstAmount = round2(Number(it.igstAmount || 0));
+          const lineTaxTotal = round2(cgstAmount + sgstAmount + igstAmount);
+          const inferredGstRate = taxableAmount > 0 && lineTaxTotal > 0 ? round2((lineTaxTotal / taxableAmount) * 100) : null;
+          const gstRate = round2(Number(it.gstRate ?? inferredGstRate ?? 18));
           const lineTotal = round2(
             Number(it.lineTotal || 0) > 0
               ? Number(it.lineTotal)
@@ -228,7 +230,7 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
   const b64 = buffer.toString('base64');
   const filePart = mime === 'application/pdf'
     ? { type: 'input_file', filename: fileName || 'invoice.pdf', file_data: `data:application/pdf;base64,${b64}` }
-    : { type: 'input_image', image_url: `data:${mime};base64,${b64}` };
+    : { type: 'input_image', image_url: `data:${mime};base64,${b64}`, detail: 'high' };
 
   const jsonPrompt = `${prompt}\n\nRespond ONLY with a valid JSON object matching these keys:\n${JSON.stringify({
     documentType: 'GST_TAX_INVOICE | NON_GST_INVOICE | SUPPLIER_BILL | UNKNOWN',
@@ -282,8 +284,8 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: env.openaiModel || 'gpt-4o-mini',
-      temperature: 0.1,
+      model: env.openaiModel || 'gpt-4o',
+      temperature: 0,
       input: [
         {
           role: 'user',
@@ -313,7 +315,7 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
   return {
     rawJson: parseJsonResponse(outputText),
     processingPath: 'OPENAI_VISION',
-    modelId: env.openaiModel || 'gpt-4o-mini',
+    modelId: env.openaiModel || 'gpt-4o',
     usage: {
       prompt_tokens: usage.input_tokens || null,
       output_tokens: usage.output_tokens || null,
@@ -335,14 +337,18 @@ export async function extractPurchaseInvoiceWithGemini({
   }
 
   const prompt = [
-    'You are an expert Indian GST Purchase Invoice accountant and OCR parser.',
-    'Extract all fields accurately from this supplier invoice / bill document (PDF, PNG, or JPEG).',
+    'You are an expert Indian GST Purchase Invoice accountant and high-precision OCR parser.',
+    'Extract every field verbatim from this supplier invoice / bill document (PDF, PNG, or JPEG).',
     companyGstin
       ? `Our company (the BUYER / Recipient) has GSTIN "${companyGstin}" and State Code "${companyStateCode}". Do NOT mistake our GSTIN for the supplier's vendorGstin.`
       : `Our company state code is "${companyStateCode}".`,
-    'Rules:',
+    'Strict Accuracy Rules:',
+    '- GSTIN format is ALWAYS 15 characters: 2 state digits (01-38) + 5 letters + 4 digits + 1 letter + 1 alphanumeric + Z + 1 alphanumeric (e.g. 08AALCR2857A1ZD). Never replace leading digits like 08 with state letters like GJ. Read each character carefully.',
+    '- Set buyerGstin ONLY to a 15-character GSTIN if printed under Bill To / Buyer; if absent or not a GSTIN, set buyerGstin to "". Never put a city/state name like RAJASTHAN into buyerGstin.',
     '- Return dates in YYYY-MM-DD format.',
-    '- Extract every line item (itemName, hsnSac, qty, unit, rate, discountPct, taxableAmount, gstRate, cgstAmount, sgstAmount, igstAmount, lineTotal).',
+    '- Extract each line item verbatim: rate MUST be the pre-tax unit price printed in Price/Unit or Rate column (never confuse Line Total or Amount with Unit Rate). Check that qty * rate roughly matches taxableAmount.',
+    '- Extract the exact GST % per item (e.g. 5, 12, 18, 28, or 0). If the invoice shows "5%" or "CGST @2.5% + SGST @2.5%", set gstRate = 5 (NOT 18).',
+    '- Extract discountTotal if a bill-level Discount is shown, and exact taxableTotal, cgstTotal, sgstTotal, igstTotal, and final Total Amount as grandTotal.',
     '- Set pageCount to the actual number of pages visible in the document.',
     '- Populate rawSummaryMarkdown with a clean Markdown summary of extracted header + line items table + totals.',
     '- If it is a Non-GST bill/invoice without GSTIN/tax, set gstRate = 0 and documentType = "NON_GST_INVOICE".',

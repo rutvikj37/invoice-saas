@@ -100,7 +100,7 @@ export function PurchaseScannerPage() {
   const buildEditForm = useCallback((scan, vendorList) => {
     const ex = safeParse(scan?.extracted_json, {});
     const vList = vendorList || vendors;
-    const defaultVendorId = scan?.matched_vendor_id || vList[0]?.id || '';
+    const defaultVendorId = scan?.matched_vendor_id || '';
     const matchedV = vList.find((v) => String(v.id) === String(defaultVendorId));
     return {
       vendorId: String(defaultVendorId),

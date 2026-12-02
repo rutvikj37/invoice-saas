@@ -162,6 +162,7 @@ test('OpenAI API key powers AI scanner health and PDF/image extraction when Gemi
       companyStateCode: '27',
     });
     assert.equal(calls[1].body.input[0].content[1].type, 'input_image');
+    assert.equal(calls[1].body.input[0].content[1].detail, 'high');
   } finally {
     env.geminiApiKey = prevGemini;
     env.openaiApiKey = prevOpenAi;
