@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   Plus,
   ReceiptIndianRupee,
+  ScanLine,
   Search,
   Settings,
   ShieldCheck,
@@ -174,7 +175,6 @@ export function AppShell({ children }) {
               <NavLink to="/purchases/orders" className={subLinkClass}>Purchase Orders</NavLink>
               <NavLink to="/purchases/bills" className={subLinkClass}>Purchase Bills</NavLink>
               {can('purchases.write') && <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>}
-              {can('purchases.write') && <NavLink to="/purchases/scanner" className={subLinkClass}>AI Bill Scanner</NavLink>}
             </div>
           )}
         </div>
@@ -221,16 +221,23 @@ export function AppShell({ children }) {
           </NavLink>
         )}
 
+        {can('purchases.write') && (
+          <NavLink to="/purchases/scanner" className={navLinkClass}>
+            <ScanLine className="w-4 h-4 shrink-0" />
+            {!collapsed && (
+              <span className="flex-1 flex items-center justify-between">
+                <span>AI Bill Scanner</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-light-primary-container text-light-primary font-label text-label-sm">
+                  {creditsLeft} cr
+                </span>
+              </span>
+            )}
+          </NavLink>
+        )}
+
         <NavLink to="/ai-tools" className={navLinkClass}>
           <Sparkles className="w-4 h-4 shrink-0" />
-          {!collapsed && (
-            <span className="flex-1 flex items-center justify-between">
-              <span>AI Tools</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">
-                {creditsLeft} left
-              </span>
-            </span>
-          )}
+          {!collapsed && <span>AI Tools</span>}
         </NavLink>
 
         {can('billing.manage') && (
