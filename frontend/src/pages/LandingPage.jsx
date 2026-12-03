@@ -375,20 +375,38 @@ export function LandingPage() {
                 </li>
               </ul>
 
-              <button
-                type="button"
-                disabled={rzpBusy}
-                onClick={handleBuyNow}
-                className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-8 py-4 rounded-[14px] transition-all hover:scale-[1.02]"
-              >
-                <span className="line-through text-sm font-bold text-[#0B1B3F]/60">₹5,000</span>
-                <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-              </button>
+              <div className="mb-4 inline-flex flex-wrap items-center gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-4 py-2.5">
+                <span className="text-2xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
+                  ₹5,000
+                </span>
+                <div className="flex items-baseline gap-1">
+                  <span
+                    className="text-3xl sm:text-[40px] font-extrabold leading-none text-[#FACC15] tabular-nums"
+                    style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+                  >
+                    ₹{basePriceLabel}
+                  </span>
+                  <span className="text-base sm:text-lg font-bold text-white">/year</span>
+                </div>
+                <span className="bg-[#DC2626] text-white text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full">
+                  Save 60%
+                </span>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  disabled={rzpBusy}
+                  onClick={handleBuyNow}
+                  className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-8 py-4 rounded-[14px] transition-all hover:scale-[1.02]"
+                >
+                  <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </button>
+              </div>
 
               <p className="mt-3 text-sm sm:text-[15px] text-[#DCE6FF]">
-                <span className="line-through opacity-75 mr-1.5">₹5,000/yr</span>
-                Only <b className="text-[#FACC15]">₹{basePriceLabel}/year</b> (₹{monthlyEq}/mo) · 7-day money-back guarantee
+                Only <b className="text-white">₹{monthlyEq}/month</b> · 7-day money-back guarantee · Instant activation
               </p>
 
               <div className="flex flex-wrap gap-2 mt-3.5">
@@ -1005,19 +1023,21 @@ export function LandingPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-4 bg-[#EFF6FF] border-2 border-[#1D4ED8]/30 rounded-2xl p-4 sm:p-5">
                   <div>
-                    <div className="flex items-center gap-2.5 mb-1">
-                      <span className="text-lg sm:text-xl font-bold text-[#6B7591] line-through">₹5,000/yr</span>
-                      <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-2.5 py-0.5 rounded-full">
+                    <div className="flex items-center gap-3 mb-2">
+                      <span className="text-2xl sm:text-3xl font-extrabold text-[#64748B] line-through decoration-[#DC2626] decoration-[3px] tabular-nums">
+                        ₹5,000/yr
+                      </span>
+                      <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-3 py-1 rounded-full">
                         Save 60%
                       </span>
                     </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[46px] sm:text-[58px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    <div className="inline-flex items-baseline gap-2 bg-[#FEF08A]/70 border border-[#FACC15] rounded-xl px-3.5 py-2">
+                      <span className="text-[44px] sm:text-[56px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                         ₹{basePriceLabel}
                       </span>
-                      <span className="text-lg sm:text-xl font-bold text-[#0B1B3F]">/year</span>
+                      <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/year</span>
                     </div>
-                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-1.5 tabular-nums font-medium">
+                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-2 tabular-nums font-medium">
                       + {gstPct}% GST = ₹{formatINRPlain(totalWithGst)} · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
                     </div>
                   </div>
