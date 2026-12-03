@@ -63,8 +63,20 @@ export function LandingPage() {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState('');
+  const [showPromoPopup, setShowPromoPopup] = useState(false);
 
-  const handleApplyPromo = async (codeOverride) => {
+  const dismissPromoPopup = () => {
+    setShowPromoPopup(false);
+    if (activePromo?.code) {
+      try {
+        sessionStorage.setItem(`tx_promo_dismissed_${activePromo.code}`, '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  };
+
+  const handleApplyPromo = async (codeOverride, closePopupOnSuccess = false) => {
     const code = String(codeOverride ?? promoInput).trim().toUpperCase();
     if (!code) {
       setPromoError('Please enter a promo code.');
@@ -85,6 +97,9 @@ export function LandingPage() {
         totalAmount: res.totalAmount,
       });
       setPromoInput(res.promo.code);
+      if (closePopupOnSuccess) {
+        setShowPromoPopup(false);
+      }
     } catch (err) {
       setAppliedPromo(null);
       setPromoError(err.message || 'Invalid or expired promo code.');
@@ -122,13 +137,28 @@ export function LandingPage() {
   });
 
   useEffect(() => {
+    let popupTimer = null;
     loadRazorpayScript();
     apiRequest('/billing/public-config')
       .then((d) => {
         if (d.config) setPubConfig(d.config);
-        if (d.activePromo) setActivePromo(d.activePromo);
+        if (d.activePromo) {
+          setActivePromo(d.activePromo);
+          let dismissed = false;
+          try {
+            dismissed = sessionStorage.getItem(`tx_promo_dismissed_${d.activePromo.code}`) === '1';
+          } catch {
+            dismissed = false;
+          }
+          if (!dismissed) {
+            popupTimer = setTimeout(() => setShowPromoPopup(true), 1200);
+          }
+        }
       })
       .catch(() => { });
+    return () => {
+      if (popupTimer) clearTimeout(popupTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -437,40 +467,6 @@ export function LandingPage() {
                   {appliedPromo ? `Save ₹${3001 + Math.round(appliedPromo.discountInr)}` : 'Save 60%'}
                 </span>
               </div>
-
-              {(appliedPromo || activePromo) && (
-                <div className="mb-3 inline-flex flex-wrap items-center gap-2 rounded-xl bg-white/10 border border-[#FACC15]/45 px-3 py-1.5 text-xs sm:text-[13px] text-white">
-                  {appliedPromo ? (
-                    <>
-                      <span className="font-bold text-[#86EFAC]">
-                        Code {appliedPromo.code} applied (−₹{appliedPromo.discountInr} extra off!)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={clearPromo}
-                        className="underline text-white/80 hover:text-white font-semibold"
-                      >
-                        Remove
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-semibold text-[#FDE68A]">Limited-Time Offer:</span>
-                      <span>
-                        Use code <strong className="font-mono text-white">{activePromo.code}</strong> for extra ₹{activePromo.discountInr} off
-                      </span>
-                      <button
-                        type="button"
-                        disabled={promoBusy}
-                        onClick={() => handleApplyPromo(activePromo.code)}
-                        className="bg-[#FACC15] hover:bg-[#FDE047] text-[#0B1B3F] font-extrabold px-2.5 py-0.5 rounded-md transition-colors cursor-pointer"
-                      >
-                        {promoBusy ? 'Applying...' : 'Apply'}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
 
               <div>
                 <button
@@ -1132,25 +1128,8 @@ export function LandingPage() {
                   </div>
                 </div>
 
-                {/* Limited-Time Promo Code Box */}
-                <div className="mt-4 rounded-xl border border-[#DCE6FF] bg-[#F8FAFF] p-3.5 flex flex-col gap-2.5">
-                  {activePromo && !appliedPromo && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] bg-[#FEF9C3] border border-[#FDE047] text-[#713F12] rounded-lg px-3 py-2">
-                      <span>
-                        <strong className="font-extrabold">Limited-Time Offer:</strong> Get flat <strong>₹{activePromo.discountInr} off</strong> with code{' '}
-                        <code className="font-mono font-extrabold bg-white/80 px-1.5 py-0.5 rounded">{activePromo.code}</code>
-                      </span>
-                      <button
-                        type="button"
-                        disabled={promoBusy}
-                        onClick={() => handleApplyPromo(activePromo.code)}
-                        className="font-extrabold text-[#0B1B3F] bg-[#FACC15] hover:bg-[#EAB308] px-2.5 py-1 rounded-md transition-colors cursor-pointer"
-                      >
-                        {promoBusy ? 'Applying...' : `Apply ${activePromo.code}`}
-                      </button>
-                    </div>
-                  )}
-
+                {/* Promo Code Box */}
+                <div className="mt-4 rounded-xl border border-[#DCE6FF] bg-[#F8FAFF] p-3.5 flex flex-col gap-2">
                   {appliedPromo ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] rounded-lg px-3 py-2">
                       <span>
@@ -1165,24 +1144,35 @@ export function LandingPage() {
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={promoInput}
-                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                        placeholder={activePromo ? `Have a promo code? Try ${activePromo.code}` : 'Have a promo code? Enter here'}
-                        aria-label="Promo code"
-                        className="flex-1 h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-sm font-mono uppercase text-[#0B1B3F]"
-                      />
-                      <button
-                        type="button"
-                        disabled={promoBusy}
-                        onClick={() => handleApplyPromo()}
-                        className="h-10 px-4 rounded-lg bg-[#0B1B3F] hover:bg-[#1E3A8A] text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        {promoBusy ? 'Checking...' : 'Apply'}
-                      </button>
-                    </div>
+                    <>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={promoInput}
+                          onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                          placeholder="Enter promo code"
+                          aria-label="Promo code"
+                          className="flex-1 h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-sm font-mono uppercase text-[#0B1B3F]"
+                        />
+                        <button
+                          type="button"
+                          disabled={promoBusy}
+                          onClick={() => handleApplyPromo()}
+                          className="h-10 px-4 rounded-lg bg-[#0B1B3F] hover:bg-[#1E3A8A] text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {promoBusy ? 'Checking...' : 'Apply'}
+                        </button>
+                      </div>
+                      {activePromo && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPromoPopup(true)}
+                          className="self-start text-xs font-bold text-[#1D4ED8] hover:underline cursor-pointer"
+                        >
+                          View limited-time ₹{activePromo.discountInr} off promo code →
+                        </button>
+                      )}
+                    </>
                   )}
                   {promoError && <p className="text-xs font-semibold text-[#DC2626] m-0">{promoError}</p>}
                 </div>
@@ -1309,6 +1299,88 @@ export function LandingPage() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         </button>
       </div>
+
+      {/* Limited-Time Promo Code Popup Modal */}
+      {showPromoPopup && activePromo && !appliedPromo && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="promo-popup-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1B3F]/65 backdrop-blur-xs p-4"
+          onClick={dismissPromoPopup}
+        >
+          <div
+            className="relative w-full max-w-md rounded-3xl bg-white shadow-2xl border border-[#DCE6FF] overflow-hidden animate-fade-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Close offer popup"
+              onClick={dismissPromoPopup}
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold transition-colors cursor-pointer"
+            >
+              ×
+            </button>
+
+            <div className="bg-gradient-to-br from-[#0F2B8C] via-[#1D4ED8] to-[#2563EB] text-white px-6 pt-7 pb-6 text-center">
+              <span className="inline-block bg-[#FACC15] text-[#0B1B3F] text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full mb-3">
+                Limited-Time Launch Offer
+              </span>
+              <h3
+                id="promo-popup-title"
+                className="text-2xl sm:text-[28px] font-extrabold leading-tight m-0"
+                style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+              >
+                Flat ₹{activePromo.discountInr} Extra Off!
+              </h3>
+              <p className="text-sm text-[#DCE6FF] mt-2 mb-0">
+                Get TechX Invoice AI Annual Plan at just{' '}
+                <strong className="text-[#FACC15]">
+                  ₹{Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/year
+                </strong>{' '}
+                (instead of ₹{basePriceLabel}/year) + GST.
+              </p>
+            </div>
+
+            <div className="p-6 text-center">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#64748B] mb-2">
+                Use Promo Code
+              </div>
+              <div className="mx-auto inline-flex items-center gap-3 rounded-2xl border-2 border-dashed border-[#1D4ED8] bg-[#EFF6FF] px-6 py-3 mb-5">
+                <span className="font-mono text-2xl font-extrabold tracking-widest text-[#0B1B3F]">
+                  {activePromo.code}
+                </span>
+              </div>
+
+              {promoError && (
+                <p className="text-xs font-semibold text-[#DC2626] mb-3">{promoError}</p>
+              )}
+
+              <button
+                type="button"
+                disabled={promoBusy}
+                onClick={() => handleApplyPromo(activePromo.code, true)}
+                className="cta-pulse w-full bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-base sm:text-lg py-3.5 px-5 rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <span>
+                  {promoBusy
+                    ? 'Applying Offer...'
+                    : `Apply ${activePromo.code} – Get ₹${activePromo.discountInr} Off`}
+                </span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={dismissPromoPopup}
+                className="mt-3 text-xs font-semibold text-[#64748B] hover:text-[#0B1B3F] underline cursor-pointer"
+              >
+                No thanks, continue without discount
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating WhatsApp Support Button */}
       <a
