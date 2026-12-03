@@ -1,6 +1,17 @@
-function fmtTallyDate(dateStr) {
-  const s = String(dateStr || '').slice(0, 10);
-  return s.replace(/-/g, '');
+function fmtTallyDate(dateVal) {
+  if (!dateVal) return new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  if (dateVal instanceof Date) {
+    if (Number.isNaN(dateVal.getTime())) return new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return `${dateVal.getFullYear()}${String(dateVal.getMonth() + 1).padStart(2, '0')}${String(dateVal.getDate()).padStart(2, '0')}`;
+  }
+  const s = String(dateVal).trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (iso) return `${iso[1]}${iso[2]}${iso[3]}`;
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.getFullYear()}${String(parsed.getMonth() + 1).padStart(2, '0')}${String(parsed.getDate()).padStart(2, '0')}`;
+  }
+  return s.slice(0, 10).replace(/-/g, '');
 }
 
 function escapeXml(v) {

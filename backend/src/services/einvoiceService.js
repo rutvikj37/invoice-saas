@@ -1,7 +1,23 @@
 import { round2 } from './gstEngine.js';
 
-function fmtDocDate(dateStr) {
-  const s = String(dateStr || '').slice(0, 10);
+function toYmd(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return '';
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+  }
+  const s = String(val).trim();
+  const iso = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  if (iso) return iso[1];
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+  }
+  return s.slice(0, 10);
+}
+
+function fmtDocDate(dateVal) {
+  const s = toYmd(dateVal);
   const parts = s.split('-');
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : s;
 }

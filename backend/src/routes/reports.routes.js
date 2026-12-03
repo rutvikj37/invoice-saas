@@ -464,7 +464,7 @@ router.get('/export/einvoice', async (req, res, next) => {
     const from = String(req.query.from || '').slice(0, 10);
     const to = String(req.query.to || '').slice(0, 10);
     const params = [cid];
-    let sql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address, p.city AS party_city, p.pincode AS party_pincode
+    let sql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address, p.state_name AS place_of_supply_name
        FROM sales_invoices si
        JOIN parties p ON p.id = si.party_id
        WHERE si.company_id = ? AND si.status = 'FINALIZED'

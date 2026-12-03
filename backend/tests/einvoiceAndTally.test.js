@@ -16,7 +16,7 @@ test('buildEinvoiceIrnJson generates valid NIC v1.1 schema for B2B and Credit No
   const invoice = {
     doc_type: 'TAX_INVOICE',
     invoice_number: 'INV-2026-001',
-    invoice_date: '2026-12-03',
+    invoice_date: new Date('2026-12-03T00:00:00.000Z'),
     party_name: 'Acme Traders',
     party_gstin: '29AABCA1111B1Z2',
     place_of_supply_code: '29',
