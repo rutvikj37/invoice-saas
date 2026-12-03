@@ -487,17 +487,23 @@ export function LandingPage() {
       <div
         role="region"
         aria-label="Launch offer"
-        className="sticky top-0 z-30 bg-[#0B1B3F] text-white px-3 py-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
+        className="sticky top-0 z-30 bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#B91C1C] border-b-2 border-[#FACC15] text-white px-3 py-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 shadow-md"
       >
-        <span className="text-xs sm:text-sm font-semibold">₹{basePrice} launch offer ends in</span>
+        <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-sm font-extrabold tracking-wide uppercase">
+          <span className="w-2 h-2 rounded-full bg-[#FACC15] animate-ping shrink-0" />
+          <span>Hurry! ₹{effectivePriceLabel} Offer Ends In</span>
+        </span>
         <span
-          className="flex gap-1 font-bold text-xs sm:text-sm"
+          className="inline-flex items-center gap-1 font-extrabold text-xs sm:text-sm"
           style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
         >
-          <span className="bg-[#1E3A8A] px-2 py-1 rounded-md tabular-nums">{countdown.d}d</span>
-          <span className="bg-[#1E3A8A] px-2 py-1 rounded-md tabular-nums">{countdown.h}h</span>
-          <span className="bg-[#1E3A8A] px-2 py-1 rounded-md tabular-nums">{countdown.m}m</span>
-          <span className="bg-[#1E3A8A] px-2 py-1 rounded-md tabular-nums">{countdown.s}s</span>
+          <span className="bg-white text-[#991B1B] px-2 py-0.5 rounded-md tabular-nums shadow-xs">{countdown.d}d</span>
+          <span className="text-[#FDE68A]">:</span>
+          <span className="bg-white text-[#991B1B] px-2 py-0.5 rounded-md tabular-nums shadow-xs">{countdown.h}h</span>
+          <span className="text-[#FDE68A]">:</span>
+          <span className="bg-white text-[#991B1B] px-2 py-0.5 rounded-md tabular-nums shadow-xs">{countdown.m}m</span>
+          <span className="text-[#FDE68A]">:</span>
+          <span className="bg-[#FACC15] text-[#0B1B3F] px-2 py-0.5 rounded-md tabular-nums shadow-xs">{countdown.s}s</span>
         </span>
         <button
           type="button"
@@ -602,7 +608,7 @@ export function LandingPage() {
                 </li>
               </ul>
 
-              <div className="mb-3.5 sm:mb-4 inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5">
+              <div className="mb-2.5 sm:mb-3 inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5">
                 <span className="text-xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
                   ₹5,000
                 </span>
@@ -617,6 +623,19 @@ export function LandingPage() {
                 </div>
                 <span className="bg-[#DC2626] text-white text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider px-2 sm:px-2.5 py-1 rounded-full">
                   {appliedPromo ? `Save ₹${3001 + Math.round(appliedPromo.discountInr)}` : 'Save 60%'}
+                </span>
+              </div>
+
+              <div className="mb-3">
+                <span className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-[#7F1D1D]/70 border border-[#FACC15]/50 px-3 py-1 text-[11px] sm:text-xs font-bold text-[#FEF08A]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FACC15] animate-ping shrink-0" />
+                  <span>
+                    Offer ends in{' '}
+                    <strong className="text-white tabular-nums">
+                      {countdown.d}d : {countdown.h}h : {countdown.m}m : {countdown.s}s
+                    </strong>{' '}
+                    — then ₹5,000/yr
+                  </span>
                 </span>
               </div>
 
@@ -1181,12 +1200,24 @@ export function LandingPage() {
               >
                 One simple plan. Everything included.
               </h2>
-              <p className="text-center text-[#4B5875] text-base sm:text-[17px] mb-8">
-                Launch offer ends in{' '}
-                <b className="text-[#0B1B3F] tabular-nums">
-                  {countdown.d}d {countdown.h}h {countdown.m}m {countdown.s}s
-                </b>
-              </p>
+              <div className="flex justify-center mb-8">
+                <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#991B1B] shadow-xs">
+                  <span className="inline-flex items-center gap-1.5 uppercase tracking-wide font-extrabold">
+                    <span className="w-2 h-2 rounded-full bg-[#DC2626] animate-ping shrink-0" />
+                    Offer Ends In:
+                  </span>
+                  <span className="inline-flex items-center gap-1 tabular-nums font-extrabold">
+                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.d}d</span>
+                    <span>:</span>
+                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.h}h</span>
+                    <span>:</span>
+                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.m}m</span>
+                    <span>:</span>
+                    <span className="bg-[#DC2626] text-white px-2 py-0.5 rounded-md">{countdown.s}s</span>
+                  </span>
+                  <span className="text-[#7F1D1D] font-semibold">· Then resets to ₹5,000/yr</span>
+                </div>
+              </div>
             </Reveal>
 
             <Reveal>
