@@ -132,7 +132,7 @@ export function LandingPage() {
       ),
     },
     {
-      badge: `${pubConfig.default_ai_pages || 100} CR/YR`,
+      badge: `${pubConfig.default_ai_pages || 100} SCANS/YR`,
       highlight: true,
       cardBg: '#F9F6FF',
       cardBorder: '#D8B4FE',
