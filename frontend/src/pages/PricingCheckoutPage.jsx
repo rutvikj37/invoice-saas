@@ -208,7 +208,7 @@ export function PricingCheckoutPage() {
             type="button"
             disabled={busy}
             onClick={startPay}
-            className="h-12 rounded-md bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-label text-label-lg inline-flex items-center justify-center gap-2 transition-colors"
+            className="cta-pulse h-12 rounded-md bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#1D4ED8] text-white font-label text-label-lg inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Lock className="w-4 h-4" />
             <span>{busy ? 'Opening Razorpay...' : `Pay ${formatINR(total)} with Razorpay`}</span>

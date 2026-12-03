@@ -352,9 +352,10 @@ export function LandingPage() {
           type="button"
           disabled={rzpBusy}
           onClick={handleBuyNow}
-          className="hidden sm:inline-block bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-sm px-4 py-1.5 rounded-lg transition-colors"
+          className="cta-pulse hidden sm:inline-flex items-center gap-1.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] text-[#0B1B3F] font-extrabold text-sm px-4 py-1.5 rounded-lg cursor-pointer"
         >
-          {rzpBusy ? 'Opening...' : 'Claim Offer'}
+          <span>{rzpBusy ? 'Opening...' : 'Claim Offer'}</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         </button>
       </div>
 

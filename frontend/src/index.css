@@ -123,42 +123,55 @@ html.dark {
 .cta-pulse {
   position: relative;
   overflow: hidden;
+  background-size: 200% 100%;
+  background-position: 0% 50%;
   box-shadow: 0 8px 20px -4px rgba(250, 204, 21, 0.45);
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s ease, box-shadow 0.22s ease;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 0.4s ease,
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.25s ease;
 }
 
 .cta-pulse::after {
   content: '';
   position: absolute;
   top: -20%;
-  left: -60%;
-  width: 38%;
+  left: -65%;
+  width: 42%;
   height: 140%;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.45) 50%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0) 100%);
   transform: skewX(-22deg);
   pointer-events: none;
-  transition: left 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: left 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.cta-pulse:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 28px -6px rgba(250, 204, 21, 0.65), 0 0 0 3px rgba(250, 204, 21, 0.22);
+.cta-pulse:hover:not(:disabled) {
+  transform: translateY(-3px) scale(1.02);
+  background-position: 100% 50%;
+  box-shadow: 0 14px 30px -6px rgba(250, 204, 21, 0.72), 0 0 0 4px rgba(250, 204, 21, 0.28);
 }
 
-.cta-pulse:hover::after {
-  left: 130%;
+.cta-pulse:hover:not(:disabled)::after {
+  left: 135%;
 }
 
-.cta-pulse:active {
-  transform: translateY(0) scale(0.985);
+.cta-pulse:active:not(:disabled) {
+  transform: translateY(1px) scale(0.975);
+  transition-duration: 0.1s;
+}
+
+.cta-pulse:disabled {
+  opacity: 0.72;
+  cursor: wait;
 }
 
 .cta-arrow {
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.cta-pulse:hover .cta-arrow {
-  transform: translateX(4px);
+.cta-pulse:hover:not(:disabled) .cta-arrow {
+  transform: translateX(5px);
 }
 
 .animate-float-slow {
