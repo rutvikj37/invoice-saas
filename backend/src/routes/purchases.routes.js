@@ -386,9 +386,10 @@ router.post('/bills', async (req, res, next) => {
 router.get('/scans', async (req, res, next) => {
   try {
     const scans = await query(
-      `SELECT s.*, p.name AS matched_vendor_name
+      `SELECT s.*, p.name AS matched_vendor_name, pb.bill_number AS linked_bill_number
        FROM ai_bill_scans s
        LEFT JOIN parties p ON p.id = s.matched_vendor_id
+       LEFT JOIN purchase_bills pb ON pb.id = s.linked_bill_id
        WHERE s.company_id = ?
        ORDER BY s.id DESC
        LIMIT 120`,
@@ -413,9 +414,10 @@ router.get('/scans', async (req, res, next) => {
 router.get('/scans/:id', async (req, res, next) => {
   try {
     const rows = await query(
-      `SELECT s.*, p.name AS matched_vendor_name
+      `SELECT s.*, p.name AS matched_vendor_name, pb.bill_number AS linked_bill_number
        FROM ai_bill_scans s
        LEFT JOIN parties p ON p.id = s.matched_vendor_id
+       LEFT JOIN purchase_bills pb ON pb.id = s.linked_bill_id
        WHERE s.id = ? AND s.company_id = ? LIMIT 1`,
       [req.params.id, req.company.id]
     );

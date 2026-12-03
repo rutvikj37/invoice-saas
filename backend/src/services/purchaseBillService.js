@@ -52,8 +52,8 @@ export async function insertPurchaseBill(conn, company, {
   await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [company.id]);
   if (aiScanId) {
     await conn.execute(
-      `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ? WHERE id = ? AND company_id = ?`,
-      [ins.insertId, aiScanId, company.id]
+      `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ?, matched_vendor_id = ? WHERE id = ? AND company_id = ?`,
+      [ins.insertId, vendorId, aiScanId, company.id]
     );
   }
   return { billId: ins.insertId, billNumber };

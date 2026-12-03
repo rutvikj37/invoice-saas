@@ -103,7 +103,7 @@ export function PurchaseScannerPage() {
   const [duplicateAlert, setDuplicateAlert] = useState(null);
   const [batchFeedback, setBatchFeedback] = useState(null);
 
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('PENDING');
   const [viewMode, setViewMode] = useState('cards'); // cards | table
   const [selectedIds, setSelectedIds] = useState([]);
   const [autoCreateVendors, setAutoCreateVendors] = useState(true);
@@ -189,7 +189,11 @@ export function PurchaseScannerPage() {
 
       const targetId = preserveActiveId === 'NEXT_PENDING' ? null : (preserveActiveId || activeScan?.id);
       const found = targetId ? list.find((x) => x.id === targetId) : null;
-      const nextActive = found || list.find((x) => x.status === 'READY_FOR_REVIEW') || list[0] || null;
+      const nextActive =
+        (found && (preserveActiveId === found.id || found.status !== 'APPROVED') ? found : null) ||
+        list.find((x) => x.status === 'READY_FOR_REVIEW') ||
+        list.find((x) => ['QUEUED', 'PROCESSING'].includes(x.status)) ||
+        null;
       if (nextActive) {
         await loadScanDetails(nextActive, vList, iList);
       } else {
@@ -238,6 +242,7 @@ export function PurchaseScannerPage() {
           rejected: res.rejected || [],
         });
       }
+      setStatusFilter('PENDING');
       await loadAll(res.scan?.id || res.scans?.[0]?.id);
     } catch (err) {
       if (err.status === 409 && err.data?.code === 'DUPLICATE_DOCUMENT') {
@@ -439,6 +444,7 @@ export function PurchaseScannerPage() {
   );
 
   const queueCounts = useMemo(() => ({
+    PENDING: scans.filter((s) => s.status !== 'APPROVED').length,
     ALL: scans.length,
     NEEDS_REVIEW: scans.filter((s) => s.status === 'READY_FOR_REVIEW').length,
     PROCESSING: scans.filter((s) => ['QUEUED', 'PROCESSING'].includes(s.status)).length,
@@ -447,6 +453,7 @@ export function PurchaseScannerPage() {
   }), [scans]);
 
   const filteredScans = useMemo(() => {
+    if (statusFilter === 'PENDING') return scans.filter((s) => s.status !== 'APPROVED');
     if (statusFilter === 'NEEDS_REVIEW') return scans.filter((s) => s.status === 'READY_FOR_REVIEW');
     if (statusFilter === 'PROCESSING') return scans.filter((s) => ['QUEUED', 'PROCESSING'].includes(s.status));
     if (statusFilter === 'APPROVED') return scans.filter((s) => s.status === 'APPROVED');
@@ -736,11 +743,12 @@ export function PurchaseScannerPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-light-outline-variant">
             <div className="flex flex-wrap items-center gap-1.5">
               {[
-                { id: 'ALL', label: `All (${queueCounts.ALL})` },
+                { id: 'PENDING', label: `Pending Queue (${queueCounts.PENDING})` },
                 { id: 'NEEDS_REVIEW', label: `Needs Review (${queueCounts.NEEDS_REVIEW})` },
                 { id: 'PROCESSING', label: `Processing (${queueCounts.PROCESSING})` },
                 { id: 'APPROVED', label: `Approved (${queueCounts.APPROVED})` },
                 { id: 'FAILED', label: `Failed / Rejected (${queueCounts.FAILED})` },
+                { id: 'ALL', label: `All (${queueCounts.ALL})` },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -820,8 +828,30 @@ export function PurchaseScannerPage() {
             No purchase invoices scanned yet. Drop PDF, JPG, or PNG bills above to start extraction.
           </div>
         ) : filteredScans.length === 0 ? (
-          <div className="py-6 text-center text-body-sm text-light-on-surface-variant">
-            No invoices match this filter tab.
+          <div className="py-6 text-center text-body-sm text-light-on-surface-variant flex flex-col items-center gap-2">
+            {statusFilter === 'PENDING' && queueCounts.APPROVED > 0 ? (
+              <>
+                <span>All scanned bills have been reviewed and posted!</span>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('APPROVED');
+                      const firstApp = scans.find((s) => s.status === 'APPROVED');
+                      if (firstApp) loadScanDetails(firstApp);
+                    }}
+                    className="font-label text-label-md text-light-primary hover:underline"
+                  >
+                    View Approved History ({queueCounts.APPROVED})
+                  </button>
+                  <Link to="/purchases/bills" className="font-label text-label-md text-light-primary hover:underline">
+                    Open Purchase Bills →
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <span>No invoices match this filter tab.</span>
+            )}
           </div>
         ) : viewMode === 'table' ? (
           <div className="overflow-x-auto max-h-72 border border-light-outline-variant rounded-lg">
@@ -1124,8 +1154,55 @@ export function PurchaseScannerPage() {
             )}
           </div>
 
-          {/* Right: Editable Human Review Form */}
-          {editForm && (
+          {/* Right: Approved Posted Summary OR Editable Human Review Form */}
+          {activeScan.status === 'APPROVED' ? (
+            <div className="lg:col-span-7 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-title text-title-lg">Approved &amp; Posted Purchase Bill</h2>
+                  <p className="text-body-sm text-light-on-surface-variant">
+                    This bill has already been approved and posted{activeScan.linked_bill_number ? ` as ${activeScan.linked_bill_number}` : ''}.
+                  </p>
+                </div>
+                <Badge variant="success">Approved &amp; Posted</Badge>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-lg bg-light-surface border border-light-outline-variant text-body-sm">
+                <div>
+                  <div className="text-label-sm text-light-outline">Vendor</div>
+                  <div className="font-medium text-light-on-surface">{activeScan.matched_vendor_name || extracted.vendorName || 'Matched Vendor'}</div>
+                </div>
+                <div>
+                  <div className="text-label-sm text-light-outline">Linked Purchase Bill #</div>
+                  <div className="font-mono font-medium text-light-on-surface">{activeScan.linked_bill_number || (activeScan.linked_bill_id ? `#${activeScan.linked_bill_id}` : 'Posted')}</div>
+                </div>
+                <div>
+                  <div className="text-label-sm text-light-outline">Vendor Invoice #</div>
+                  <div className="font-mono">{extracted.invoiceNumber || editForm?.vendorInvoiceNo || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-label-sm text-light-outline">Grand Total</div>
+                  <div className="font-semibold tabular-nums">{formatINR(extracted.grandTotal || formSummary.grand || 0)}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-3 pt-2 border-t border-light-outline-variant">
+                <button
+                  type="button"
+                  onClick={() => handleDeleteScan(activeScan.id)}
+                  className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-error text-light-error hover:bg-light-error-container font-label text-label-md"
+                >
+                  <Trash2 className="w-4 h-4" /> Remove from Scan History
+                </button>
+                <Link
+                  to="/purchases/bills"
+                  className="inline-flex items-center gap-1.5 h-10 px-5 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg"
+                >
+                  View in Purchase Bills →
+                </Link>
+              </div>
+            </div>
+          ) : editForm && (
             <div className="lg:col-span-7 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
