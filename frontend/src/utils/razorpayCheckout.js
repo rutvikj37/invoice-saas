@@ -29,15 +29,16 @@ export function loadRazorpayScript() {
   return sdkLoadPromise;
 }
 
-export async function launchDirectRazorpay({ navigate, setBusy, setError, prefill = {} }) {
+export async function launchDirectRazorpay({ navigate, setBusy, setError, prefill = {}, promoCode = '' }) {
   setError?.('');
   setBusy?.(true);
   try {
+    const cleanPromo = String(promoCode || '').trim().toUpperCase();
     const [sdkLoaded, order] = await Promise.all([
       loadRazorpayScript(),
       apiRequest('/billing/checkout/create-order', {
         method: 'POST',
-        body: prefill,
+        body: { ...prefill, ...(cleanPromo ? { promoCode: cleanPromo } : {}) },
       }),
     ]);
     if (!sdkLoaded) {
@@ -49,7 +50,9 @@ export async function launchDirectRazorpay({ navigate, setBusy, setError, prefil
       amount: order.amountPaise,
       currency: order.currency,
       name: 'TechX Invoice AI',
-      description: `${order.plan.name} (1 Year + ${order.plan.gstPct}% GST)`,
+      description: order.promoCode
+        ? `${order.plan.name} (Promo ${order.promoCode} · 1 Year + ${order.plan.gstPct}% GST)`
+        : `${order.plan.name} (1 Year + ${order.plan.gstPct}% GST)`,
       order_id: order.orderId,
       prefill: {
         name: prefill.fullName || '',
@@ -78,6 +81,7 @@ export async function launchDirectRazorpay({ navigate, setBusy, setError, prefil
               phone: prefill.phone || '',
               companyName: prefill.companyName || '',
               gstin: prefill.gstin || '',
+              promoCode: order.promoCode || cleanPromo || '',
             },
           });
           setBusy?.(false);

@@ -21,6 +21,10 @@ export function BillingPage() {
   const [emailingTopupId, setEmailingTopupId] = useState(null);
   const [emailingSubId, setEmailingSubId] = useState(null);
   const [lastTopupInvoice, setLastTopupInvoice] = useState(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoError, setPromoError] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -29,6 +33,26 @@ export function BillingPage() {
     load();
   }, []);
 
+  const handleApplyPromo = async () => {
+    const code = promoInput.trim().toUpperCase();
+    if (!code) {
+      setPromoError('Enter a promo code');
+      return;
+    }
+    setPromoError('');
+    setPromoBusy(true);
+    try {
+      const res = await apiRequest('/billing/promo/validate', { method: 'POST', body: { code } });
+      setAppliedPromo(res);
+      setPromoInput(res.promo.code);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err.message || 'Invalid promo code.');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
   const handleRenew = async () => {
     setError('');
     setSuccessMsg('');
@@ -36,20 +60,23 @@ export function BillingPage() {
     try {
       const ok = await loadRazorpayScript();
       if (!ok) throw new Error('Failed to load Razorpay SDK.');
-      const order = await apiRequest('/billing/subscription/renew/create-order', { method: 'POST', body: {} });
+      const order = await apiRequest('/billing/subscription/renew/create-order', {
+        method: 'POST',
+        body: appliedPromo?.promo?.code ? { promoCode: appliedPromo.promo.code } : {},
+      });
       const rzp = new window.Razorpay({
         key: order.keyId,
         amount: order.amountPaise,
         currency: order.currency,
         name: 'TechX Invoice AI',
-        description: `${order.plan.name} Renewal`,
+        description: order.promoCode ? `${order.plan.name} Renewal (${order.promoCode})` : `${order.plan.name} Renewal`,
         order_id: order.orderId,
         prefill: { name: user?.full_name || '', email: user?.email || '' },
         theme: { color: '#1D4ED8' },
         handler: async (resp) => {
           await apiRequest('/billing/subscription/renew/verify', {
             method: 'POST',
-            body: resp,
+            body: { ...resp, promoCode: order.promoCode || '' },
           });
           await refreshMe();
           load();
@@ -195,23 +222,65 @@ export function BillingPage() {
               <strong>{isExpired ? '0 remaining (Expired)' : `${remaining} remaining`}</strong> ({cur.ai_credits_used} / {cur.ai_credits_total} used · 1 image = 1 credit; resets to {plan?.aiCredits || 100} on annual renewal)
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => openBlob(`/billing/subscriptions/${cur.id}/invoice?download=1`, `${cur.invoice_number || `TX-SUB-${String(cur.id).padStart(4, '0')}`}.pdf`).catch((e) => setError(e.message))}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md"
-            >
-              <FileDown className="w-4 h-4" /> Tax Invoice PDF
-            </button>
-            <button
-              type="button"
-              disabled={renewing}
-              onClick={handleRenew}
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 1999)})`}</span>
-            </button>
+          <div className="flex flex-col items-end gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openBlob(`/billing/subscriptions/${cur.id}/invoice?download=1`, `${cur.invoice_number || `TX-SUB-${String(cur.id).padStart(4, '0')}`}.pdf`).catch((e) => setError(e.message))}
+                className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md"
+              >
+                <FileDown className="w-4 h-4" /> Tax Invoice PDF
+              </button>
+              <button
+                type="button"
+                disabled={renewing}
+                onClick={handleRenew}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>
+                  {renewing
+                    ? 'Opening Razorpay...'
+                    : `Renew Plan (${formatINR(appliedPromo ? appliedPromo.subtotal : (plan?.priceInr || 1999))})`}
+                </span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {appliedPromo ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                  <strong>{appliedPromo.promo.code}</strong> (−₹{appliedPromo.discountInr})
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedPromo(null);
+                      setPromoInput('');
+                    }}
+                    className="underline ml-1"
+                  >
+                    Remove
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                    placeholder="Renewal promo code"
+                    className="h-8 w-36 px-2 rounded border border-light-outline-variant bg-light-surface text-xs font-mono uppercase"
+                  />
+                  <button
+                    type="button"
+                    disabled={promoBusy}
+                    onClick={handleApplyPromo}
+                    className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-xs font-semibold"
+                  >
+                    {promoBusy ? '...' : 'Apply'}
+                  </button>
+                </>
+              )}
+              {promoError && <span className="text-xs text-red-600">{promoError}</span>}
+            </div>
           </div>
         </div>
       )}

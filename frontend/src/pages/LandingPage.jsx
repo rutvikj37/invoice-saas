@@ -58,12 +58,53 @@ export function LandingPage() {
   const [waToast, setWaToast] = useState(false);
   const [rzpBusy, setRzpBusy] = useState(false);
   const [rzpError, setRzpError] = useState('');
+  const [activePromo, setActivePromo] = useState(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState('');
+
+  const handleApplyPromo = async (codeOverride) => {
+    const code = String(codeOverride ?? promoInput).trim().toUpperCase();
+    if (!code) {
+      setPromoError('Please enter a promo code.');
+      return;
+    }
+    setPromoError('');
+    setPromoBusy(true);
+    try {
+      const res = await apiRequest('/billing/promo/validate', {
+        method: 'POST',
+        body: { code },
+      });
+      setAppliedPromo({
+        ...res.promo,
+        discountInr: res.discountInr,
+        subtotal: res.subtotal,
+        gstAmount: res.gstAmount,
+        totalAmount: res.totalAmount,
+      });
+      setPromoInput(res.promo.code);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err.message || 'Invalid or expired promo code.');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const clearPromo = () => {
+    setAppliedPromo(null);
+    setPromoError('');
+    setPromoInput('');
+  };
 
   const handleBuyNow = () => {
     launchDirectRazorpay({
       navigate,
       setBusy: setRzpBusy,
       setError: setRzpError,
+      promoCode: appliedPromo?.code || '',
     });
   };
 
@@ -85,6 +126,7 @@ export function LandingPage() {
     apiRequest('/billing/public-config')
       .then((d) => {
         if (d.config) setPubConfig(d.config);
+        if (d.activePromo) setActivePromo(d.activePromo);
       })
       .catch(() => { });
   }, []);
@@ -113,10 +155,12 @@ export function LandingPage() {
   const calcTotal = taxableBase + totalTax;
 
   const basePrice = Number(pubConfig.annual_base_price || 1999);
+  const effectiveBasePrice = appliedPromo ? Number(appliedPromo.subtotal) : basePrice;
   const basePriceLabel = basePrice.toLocaleString('en-IN');
+  const effectivePriceLabel = effectiveBasePrice.toLocaleString('en-IN');
   const gstPct = Number(pubConfig.gst_rate || 18);
-  const totalWithGst = basePrice * (1 + gstPct / 100);
-  const monthlyEq = Math.round(basePrice / 12);
+  const totalWithGst = appliedPromo ? Number(appliedPromo.totalAmount) : basePrice * (1 + gstPct / 100);
+  const monthlyEq = Math.round(effectiveBasePrice / 12);
 
   const features = [
     {
@@ -385,14 +429,48 @@ export function LandingPage() {
                     className="text-3xl sm:text-[40px] font-extrabold leading-none text-[#FACC15] tabular-nums"
                     style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
                   >
-                    ₹{basePriceLabel}
+                    ₹{effectivePriceLabel}
                   </span>
                   <span className="text-base sm:text-lg font-bold text-white">/year</span>
                 </div>
                 <span className="bg-[#DC2626] text-white text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full">
-                  Save 60%
+                  {appliedPromo ? `Save ₹${3001 + Math.round(appliedPromo.discountInr)}` : 'Save 60%'}
                 </span>
               </div>
+
+              {(appliedPromo || activePromo) && (
+                <div className="mb-3 inline-flex flex-wrap items-center gap-2 rounded-xl bg-white/10 border border-[#FACC15]/45 px-3 py-1.5 text-xs sm:text-[13px] text-white">
+                  {appliedPromo ? (
+                    <>
+                      <span className="font-bold text-[#86EFAC]">
+                        Code {appliedPromo.code} applied (−₹{appliedPromo.discountInr} extra off!)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearPromo}
+                        className="underline text-white/80 hover:text-white font-semibold"
+                      >
+                        Remove
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-[#FDE68A]">Limited-Time Offer:</span>
+                      <span>
+                        Use code <strong className="font-mono text-white">{activePromo.code}</strong> for extra ₹{activePromo.discountInr} off
+                      </span>
+                      <button
+                        type="button"
+                        disabled={promoBusy}
+                        onClick={() => handleApplyPromo(activePromo.code)}
+                        className="bg-[#FACC15] hover:bg-[#FDE047] text-[#0B1B3F] font-extrabold px-2.5 py-0.5 rounded-md transition-colors cursor-pointer"
+                      >
+                        {promoBusy ? 'Applying...' : 'Apply'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div>
                 <button
@@ -401,7 +479,7 @@ export function LandingPage() {
                   onClick={handleBuyNow}
                   className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-9 py-4 rounded-[14px] cursor-pointer"
                 >
-                  <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
+                  <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
               </div>
@@ -1033,8 +1111,13 @@ export function LandingPage() {
                       </span>
                     </div>
                     <div className="inline-flex items-baseline gap-2 bg-[#FEF08A]/70 border border-[#FACC15] rounded-xl px-3.5 py-2">
+                      {appliedPromo && (
+                        <span className="text-lg sm:text-xl font-bold text-[#64748B] line-through tabular-nums">
+                          ₹{basePriceLabel}
+                        </span>
+                      )}
                       <span className="text-[44px] sm:text-[56px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                        ₹{basePriceLabel}
+                        ₹{effectivePriceLabel}
                       </span>
                       <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/year</span>
                     </div>
@@ -1043,8 +1126,65 @@ export function LandingPage() {
                     </div>
                   </div>
                   <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-4 py-2.5 text-sm sm:text-[15px] border border-[#BBF7D0]">
-                    Limited Launch Offer · Flat ₹3,001 Off
+                    {appliedPromo
+                      ? `Promo ${appliedPromo.code} Active · Extra ₹${appliedPromo.discountInr} Off`
+                      : 'Limited Launch Offer · Flat ₹3,001 Off'}
                   </div>
+                </div>
+
+                {/* Limited-Time Promo Code Box */}
+                <div className="mt-4 rounded-xl border border-[#DCE6FF] bg-[#F8FAFF] p-3.5 flex flex-col gap-2.5">
+                  {activePromo && !appliedPromo && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] bg-[#FEF9C3] border border-[#FDE047] text-[#713F12] rounded-lg px-3 py-2">
+                      <span>
+                        <strong className="font-extrabold">Limited-Time Offer:</strong> Get flat <strong>₹{activePromo.discountInr} off</strong> with code{' '}
+                        <code className="font-mono font-extrabold bg-white/80 px-1.5 py-0.5 rounded">{activePromo.code}</code>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={promoBusy}
+                        onClick={() => handleApplyPromo(activePromo.code)}
+                        className="font-extrabold text-[#0B1B3F] bg-[#FACC15] hover:bg-[#EAB308] px-2.5 py-1 rounded-md transition-colors cursor-pointer"
+                      >
+                        {promoBusy ? 'Applying...' : `Apply ${activePromo.code}`}
+                      </button>
+                    </div>
+                  )}
+
+                  {appliedPromo ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] rounded-lg px-3 py-2">
+                      <span>
+                        Applied <strong>{appliedPromo.code}</strong> · Flat <strong>₹{appliedPromo.discountInr}</strong> deducted before GST (you save extra ₹{formatINRPlain(basePrice * (1 + gstPct / 100) - totalWithGst)} total)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearPromo}
+                        className="font-bold underline hover:no-underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        placeholder={activePromo ? `Have a promo code? Try ${activePromo.code}` : 'Have a promo code? Enter here'}
+                        aria-label="Promo code"
+                        className="flex-1 h-10 px-3 rounded-lg border border-[#CBD5E1] bg-white text-sm font-mono uppercase text-[#0B1B3F]"
+                      />
+                      <button
+                        type="button"
+                        disabled={promoBusy}
+                        onClick={() => handleApplyPromo()}
+                        className="h-10 px-4 rounded-lg bg-[#0B1B3F] hover:bg-[#1E3A8A] text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {promoBusy ? 'Checking...' : 'Apply'}
+                      </button>
+                    </div>
+                  )}
+                  {promoError && <p className="text-xs font-semibold text-[#DC2626] m-0">{promoError}</p>}
                 </div>
 
                 <button
@@ -1124,14 +1264,14 @@ export function LandingPage() {
           >
             Your next GST invoice could take 30 seconds.
           </h2>
-          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">₹{basePriceLabel}/year · Cloud-based · Instant activation</p>
+          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">₹{effectivePriceLabel}/year · Cloud-based · Instant activation</p>
           <button
             type="button"
             disabled={rzpBusy}
             onClick={handleBuyNow}
             className="cta-pulse w-full sm:w-auto inline-flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-8 py-4 rounded-[14px] cursor-pointer"
           >
-            <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
+            <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
           </button>
         </section>
@@ -1155,7 +1295,7 @@ export function LandingPage() {
         style={{ boxShadow: '0 -6px 20px rgba(0,0,0,0.1)' }}
       >
         <div className="text-[13px] leading-tight">
-          <b className="text-lg">₹{basePriceLabel}/yr</b>
+          <b className="text-lg">₹{effectivePriceLabel}/yr</b>
           <br />
           <span className="text-[#4B5875]">+GST · ₹{monthlyEq}/month</span>
         </div>

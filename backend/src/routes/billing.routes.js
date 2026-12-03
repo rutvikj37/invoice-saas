@@ -163,25 +163,250 @@ router.get('/plans', async (_req, res, next) => {
   }
 });
 
+export const DEFAULT_PROMO_CODES = [
+  {
+    code: 'SAVE200',
+    title: 'Limited-Time Offer · Flat ₹200 Off',
+    discountInr: 200,
+    enabled: true,
+    showOnLanding: true,
+    expiresAt: null,
+    maxUses: null,
+  },
+];
+
+export function normalizePromoCodes(raw, { strict = false } = {}) {
+  let list = raw;
+  if (raw == null || raw === '') {
+    return strict ? [] : DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+  }
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      if (strict) {
+        const err = new Error('Invalid promo_codes JSON.');
+        err.status = 400;
+        throw err;
+      }
+      return DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+    }
+  }
+  if (!Array.isArray(list)) {
+    if (strict) {
+      const err = new Error('promo_codes must be an array.');
+      err.status = 400;
+      throw err;
+    }
+    return DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const code = String(item?.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
+    const title = String(item?.title || 'Limited-Time Promo').trim().slice(0, 120);
+    const discountInr = Number(Number(item?.discountInr ?? item?.discount_inr ?? 0).toFixed(2));
+    const enabled = item?.enabled !== false && item?.enabled !== 0;
+    const showOnLanding = Boolean(item?.showOnLanding ?? item?.show_on_landing ?? false);
+    const rawExp = String(item?.expiresAt ?? item?.expires_at ?? '').trim().slice(0, 32);
+    const expiresAt = rawExp || null;
+    const rawMax = item?.maxUses ?? item?.max_uses;
+    const maxUses =
+      rawMax !== null && rawMax !== undefined && rawMax !== ''
+        ? Math.max(1, Math.round(Number(rawMax)))
+        : null;
+
+    if (!code || !(discountInr > 0) || discountInr > 100000) {
+      if (strict) {
+        const err = new Error(`Invalid promo entry${code ? ` (${code})` : ''}: code and discount (> ₹0) are required.`);
+        err.status = 400;
+        throw err;
+      }
+      continue;
+    }
+    if (expiresAt) {
+      const expMs = new Date(expiresAt.length === 10 ? `${expiresAt}T23:59:59+05:30` : expiresAt).getTime();
+      if (Number.isNaN(expMs)) {
+        if (strict) {
+          const err = new Error(`Invalid expiry date on promo ${code}.`);
+          err.status = 400;
+          throw err;
+        }
+        continue;
+      }
+    }
+    if (seen.has(code)) {
+      if (strict) {
+        const err = new Error(`Duplicate promo code: ${code}`);
+        err.status = 400;
+        throw err;
+      }
+      continue;
+    }
+    seen.add(code);
+    out.push({
+      code,
+      title: title || `Flat ₹${discountInr} Off`,
+      discountInr,
+      enabled,
+      showOnLanding,
+      expiresAt,
+      maxUses: Number.isFinite(maxUses) ? maxUses : null,
+    });
+  }
+  return out;
+}
+
+export function applyPromoDiscount({ baseInr, gstPct = 18, discountInr = 0 }) {
+  const basePriceInr = Number(Number(baseInr || 0).toFixed(2));
+  const cleanDiscount = Math.min(Math.max(0, Number(Number(discountInr || 0).toFixed(2))), Math.max(0, basePriceInr - 1));
+  const subtotal = Number((basePriceInr - cleanDiscount).toFixed(2));
+  const gstAmount = Number(((subtotal * Number(gstPct || 0)) / 100).toFixed(2));
+  const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+  return {
+    basePriceInr,
+    discountInr: cleanDiscount,
+    subtotal,
+    gstAmount,
+    totalAmount,
+  };
+}
+
+function isPromoExpired(promo, now = new Date()) {
+  if (!promo?.expiresAt) return false;
+  const iso = promo.expiresAt.length === 10 ? `${promo.expiresAt}T23:59:59+05:30` : promo.expiresAt;
+  const expMs = new Date(iso).getTime();
+  return Number.isFinite(expMs) && expMs < now.getTime();
+}
+
+export async function getConfiguredPromoCodes() {
+  const rows = await query(`SELECT promo_codes_json FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []);
+  return normalizePromoCodes(rows[0]?.promo_codes_json ?? null);
+}
+
+export async function getPromoUsageCounts() {
+  const rows = await query(`
+    SELECT code, COUNT(*) AS cnt FROM (
+      SELECT UPPER(promo_code) AS code, COALESCE(NULLIF(razorpay_order_id, ''), CONCAT('po-', id)) AS ref_key
+      FROM paid_orders WHERE promo_code IS NOT NULL AND promo_code <> ''
+      UNION
+      SELECT UPPER(promo_code) AS code, COALESCE(NULLIF(razorpay_order_id, ''), CONCAT('sub-', id)) AS ref_key
+      FROM subscriptions WHERE promo_code IS NOT NULL AND promo_code <> ''
+    ) u
+    GROUP BY code
+  `).catch(() => []);
+  const counts = {};
+  for (const r of rows) counts[r.code] = Number(r.cnt || 0);
+  return counts;
+}
+
+async function resolvePromoForOrder({ code, baseInr, gstPct, now = new Date() }) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanCode) return null;
+  const promos = await getConfiguredPromoCodes();
+  const promo = promos.find((p) => p.code === cleanCode);
+  if (!promo || !promo.enabled) {
+    const err = new Error('Invalid or inactive promo code.');
+    err.status = 400;
+    throw err;
+  }
+  if (isPromoExpired(promo, now)) {
+    const err = new Error(`Promo code ${promo.code} has expired.`);
+    err.status = 400;
+    throw err;
+  }
+  if (promo.maxUses != null) {
+    const counts = await getPromoUsageCounts();
+    if ((counts[promo.code] || 0) >= promo.maxUses) {
+      const err = new Error(`Promo code ${promo.code} has reached its maximum usage limit.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  return {
+    promo,
+    ...applyPromoDiscount({ baseInr, gstPct, discountInr: promo.discountInr }),
+  };
+}
+
 router.get('/public-config', async (_req, res, next) => {
   try {
     const rows = await query(
-      `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages, primary_domain, public_url, support_email
+      `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages, primary_domain, public_url, support_email, promo_codes_json
        FROM platform_config WHERE id = 1 LIMIT 1`
     );
+    const cfg = rows[0] || {
+      annual_base_price: 1999,
+      gst_rate: 18,
+      subscription_days: 365,
+      default_ai_pages: 100,
+      primary_domain: 'app.techxsolutions.io',
+      public_url: 'https://app.techxsolutions.io',
+      support_email: 'billing@techxsolutions.io',
+      promo_codes_json: null,
+    };
+    const promos = normalizePromoCodes(cfg.promo_codes_json ?? null);
+    let activePromo = null;
+    const candidate = promos.find((p) => p.enabled && p.showOnLanding && !isPromoExpired(p));
+    if (candidate) {
+      let limitReached = false;
+      if (candidate.maxUses != null) {
+        const counts = await getPromoUsageCounts();
+        limitReached = (counts[candidate.code] || 0) >= candidate.maxUses;
+      }
+      if (!limitReached) {
+        activePromo = {
+          code: candidate.code,
+          title: candidate.title,
+          discountInr: candidate.discountInr,
+          expiresAt: candidate.expiresAt,
+        };
+      }
+    }
+    const { promo_codes_json: _ignored, ...publicConfig } = cfg;
     res.json({
-      config: rows[0] || {
-        annual_base_price: 1999,
-        gst_rate: 18,
-        subscription_days: 365,
-        default_ai_pages: 100,
-        primary_domain: 'app.techxsolutions.io',
-        public_url: 'https://app.techxsolutions.io',
-        support_email: 'billing@techxsolutions.io',
-      },
+      config: publicConfig,
+      activePromo,
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/promo/validate', async (req, res, next) => {
+  try {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ error: 'Please enter a promo code.' });
+    }
+    const plan = await getActivePlan();
+    const resolved = await resolvePromoForOrder({
+      code,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    });
+    res.json({
+      valid: true,
+      promo: {
+        code: resolved.promo.code,
+        title: resolved.promo.title,
+        discountInr: resolved.promo.discountInr,
+        expiresAt: resolved.promo.expiresAt,
+      },
+      basePriceInr: resolved.basePriceInr,
+      discountInr: resolved.discountInr,
+      subtotal: resolved.subtotal,
+      gstAmount: resolved.gstAmount,
+      totalAmount: resolved.totalAmount,
+    });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     next(err);
   }
 });
@@ -197,9 +422,25 @@ router.post('/checkout/create-order', async (req, res, next) => {
     }
 
     const plan = await getActivePlan();
-    const subtotal = plan.priceInr;
-    const gstAmount = Number(((subtotal * plan.gstPct) / 100).toFixed(2));
-    const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+    let appliedPromo = null;
+    let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
+    const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();
+    if (rawCode) {
+      try {
+        const resolved = await resolvePromoForOrder({
+          code: rawCode,
+          baseInr: plan.priceInr,
+          gstPct: plan.gstPct,
+        });
+        if (resolved) {
+          appliedPromo = resolved.promo;
+          pricing = resolved;
+        }
+      } catch (promoErr) {
+        return res.status(promoErr.status || 400).json({ error: promoErr.message });
+      }
+    }
+    const { basePriceInr, discountInr, subtotal, gstAmount, totalAmount } = pricing;
     const amountPaise = Math.round(totalAmount * 100);
 
     const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
@@ -216,6 +457,8 @@ router.post('/checkout/create-order', async (req, res, next) => {
         notes: {
           type: 'SUBSCRIPTION_CHECKOUT',
           planCode: plan.code,
+          promoCode: appliedPromo?.code || '',
+          discountInr: discountInr ? String(discountInr) : '0',
           buyerName: String(req.body.fullName || '').slice(0, 120),
           buyerEmail: String(req.body.email || '').slice(0, 120),
           buyerPhone: String(req.body.phone || '').slice(0, 30),
@@ -238,6 +481,9 @@ router.post('/checkout/create-order', async (req, res, next) => {
       currency: rzpData.currency,
       keyId: env.razorpayKeyId,
       plan,
+      basePriceInr,
+      discountInr,
+      promoCode: appliedPromo?.code || null,
       subtotal,
       gstAmount,
       totalAmount,
@@ -263,6 +509,7 @@ router.post('/checkout/verify', async (req, res, next) => {
       phone = '',
       companyName = '',
       gstin = '',
+      promoCode = '',
     } = req.body;
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -285,7 +532,7 @@ router.post('/checkout/verify', async (req, res, next) => {
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
       signature: razorpay_signature,
-      buyer: { fullName, email, phone, companyName, gstin },
+      buyer: { fullName, email, phone, companyName, gstin, promoCode },
     });
 
     res.json({
@@ -293,6 +540,8 @@ router.post('/checkout/verify', async (req, res, next) => {
       activationToken: result.activationToken,
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
+      promoCode: result.promoCode || null,
+      discountInr: result.discountInr || 0,
       totalAmount: result.totalAmount,
       plan: result.plan,
     });
@@ -383,9 +632,22 @@ router.post('/activate-account', async (req, res, next) => {
 
       const expiresAt = new Date(Date.now() + Number(order.duration_days || 365) * 24 * 60 * 60 * 1000);
       const [subRes] = await conn.execute(
-        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-        [user.id, order.plan_code, order.plan_name, order.amount_inr, order.gst_inr || 0, order.total_inr || order.amount_inr, order.ai_credits_total, order.razorpay_order_id, order.razorpay_payment_id, expiresAt]
+        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+        [
+          user.id,
+          order.plan_code,
+          order.plan_name,
+          order.amount_inr,
+          order.promo_code || null,
+          order.discount_inr || 0,
+          order.gst_inr || 0,
+          order.total_inr || order.amount_inr,
+          order.ai_credits_total,
+          order.razorpay_order_id,
+          order.razorpay_payment_id,
+          expiresAt,
+        ]
       );
       const subInvNo = formatSubscriptionInvoiceNumber({ id: subRes.insertId });
       await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [subInvNo, subRes.insertId]);
@@ -480,8 +742,23 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
   }
 
   const plan = await getActivePlan();
-  const gstAmount = Number(((plan.priceInr * plan.gstPct) / 100).toFixed(2));
-  const totalAmount = Number((plan.priceInr + gstAmount).toFixed(2));
+  const orderNotes =
+    buyer.discountInr == null || !buyer.promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+  const promoCode = String(buyer.promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(buyer.discountInr ?? orderNotes.discountInr ?? 0);
+  if (promoCode && !(discountVal > 0)) {
+    const resolved = await resolvePromoForOrder({
+      code: promoCode,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    }).catch(() => null);
+    if (resolved) discountVal = resolved.discountInr;
+  }
+  const { subtotal, gstAmount, totalAmount, discountInr } = applyPromoDiscount({
+    baseInr: plan.priceInr,
+    gstPct: plan.gstPct,
+    discountInr: discountVal,
+  });
 
   const outcome = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
@@ -492,16 +769,18 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
     await conn.execute(
       `INSERT INTO paid_orders (
         razorpay_order_id, razorpay_payment_id, razorpay_signature,
-        plan_code, plan_name, amount_inr, gst_inr, total_inr, ai_credits_total, duration_days,
+        plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, ai_credits_total, duration_days,
         buyer_name, buyer_email, buyer_phone, buyer_company, buyer_gstin, activation_token
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         orderId,
         paymentId || '',
         signature || 'WEBHOOK',
         plan.code,
         plan.name,
-        plan.priceInr,
+        subtotal,
+        promoCode,
+        discountInr,
         gstAmount,
         totalAmount,
         plan.aiCredits,
@@ -530,6 +809,8 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
   return {
     alreadyProcessed: outcome.alreadyProcessed,
     activationToken: outcome.activationToken,
+    promoCode: outcome.order ? outcome.order.promo_code : promoCode,
+    discountInr: outcome.order ? Number(outcome.order.discount_inr || 0) : discountInr,
     totalAmount: outcome.order ? Number(outcome.order.total_inr) : totalAmount,
     plan,
   };
@@ -620,10 +901,28 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
   return { alreadyProcessed: result.alreadyProcessed, topup: result.topup, subscription: result.subscription, invoiceNumber, invoiceEmailSent };
 }
 
-export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId }) {
+export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null }) {
   const plan = await getActivePlan();
-  const gstInr = Number(((plan.priceInr * plan.gstPct) / 100).toFixed(2));
-  const totalInr = Number((plan.priceInr + gstInr).toFixed(2));
+  const orderNotes = discountInr == null || !promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+  const resolvedPromoCode = String(promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(discountInr ?? orderNotes.discountInr ?? 0);
+  if (resolvedPromoCode && !(discountVal > 0)) {
+    const resolved = await resolvePromoForOrder({
+      code: resolvedPromoCode,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    }).catch(() => null);
+    if (resolved) discountVal = resolved.discountInr;
+  }
+  const pricing = applyPromoDiscount({
+    baseInr: plan.priceInr,
+    gstPct: plan.gstPct,
+    discountInr: discountVal,
+  });
+  const subtotalInr = pricing.subtotal;
+  const appliedDiscountInr = pricing.discountInr;
+  const gstInr = pricing.gstAmount;
+  const totalInr = pricing.totalAmount;
   const out = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
     if (existing.length) return { alreadyProcessed: true, subscription: existing[0], plan };
@@ -631,9 +930,9 @@ export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId })
     await conn.execute(`UPDATE subscriptions SET status = 'EXPIRED' WHERE user_id = ? AND status = 'ACTIVE'`, [userId]);
     const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
     const [ins] = await conn.execute(
-      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-      [userId, plan.code, plan.name, plan.priceInr, gstInr, totalInr, plan.aiCredits, orderId, paymentId || '', expiresAt]
+      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+      [userId, plan.code, plan.name, subtotalInr, resolvedPromoCode, appliedDiscountInr, gstInr, totalInr, plan.aiCredits, orderId, paymentId || '', expiresAt]
     );
     const invNo = formatSubscriptionInvoiceNumber({ id: ins.insertId });
     await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [invNo, ins.insertId]);
@@ -734,7 +1033,13 @@ router.post('/razorpay/webhook', async (req, res, next) => {
         }
 
         if (notes.type === 'SUBSCRIPTION_RENEWAL' && notes.userId) {
-          const out = await fulfillSubscriptionRenewal({ userId: Number(notes.userId), orderId, paymentId });
+          const out = await fulfillSubscriptionRenewal({
+            userId: Number(notes.userId),
+            orderId,
+            paymentId,
+            promoCode: notes.promoCode || '',
+            discountInr: notes.discountInr != null ? Number(notes.discountInr) : null,
+          });
           return res.json({ received: true, recovered: 'SUBSCRIPTION_RENEWAL', alreadyProcessed: Boolean(out.alreadyProcessed) });
         }
 
@@ -749,6 +1054,8 @@ router.post('/razorpay/webhook', async (req, res, next) => {
               phone: notes.buyerPhone || payEntity.contact || '',
               companyName: notes.buyerCompany || '',
               gstin: notes.buyerGstin || '',
+              promoCode: notes.promoCode || '',
+              discountInr: notes.discountInr != null ? Number(notes.discountInr) : null,
             },
           });
           return res.json({ received: true, recovered: 'SUBSCRIPTION_CHECKOUT', alreadyProcessed: Boolean(out.alreadyProcessed) });
@@ -978,7 +1285,25 @@ router.post('/subscription/renew/create-order', requireAuth, requirePermission('
       });
     }
     const plan = await getActivePlan();
-    const totalAmount = Number((plan.priceInr * (1 + plan.gstPct / 100)).toFixed(2));
+    let appliedPromo = null;
+    let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
+    const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();
+    if (rawCode) {
+      try {
+        const resolved = await resolvePromoForOrder({
+          code: rawCode,
+          baseInr: plan.priceInr,
+          gstPct: plan.gstPct,
+        });
+        if (resolved) {
+          appliedPromo = resolved.promo;
+          pricing = resolved;
+        }
+      } catch (promoErr) {
+        return res.status(promoErr.status || 400).json({ error: promoErr.message });
+      }
+    }
+    const { basePriceInr, discountInr, subtotal, gstAmount, totalAmount } = pricing;
     const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
     const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
@@ -991,12 +1316,26 @@ router.post('/subscription/renew/create-order', requireAuth, requirePermission('
           type: 'SUBSCRIPTION_RENEWAL',
           userId: String(req.user.id),
           planCode: plan.code,
+          promoCode: appliedPromo?.code || '',
+          discountInr: discountInr ? String(discountInr) : '0',
         },
       }),
     });
     const rzpData = await rzpRes.json();
     if (!rzpRes.ok) return res.status(502).json({ error: rzpData?.error?.description || 'Razorpay order failed.' });
-    res.json({ orderId: rzpData.id, amountPaise: rzpData.amount, currency: rzpData.currency, keyId: env.razorpayKeyId, plan });
+    res.json({
+      orderId: rzpData.id,
+      amountPaise: rzpData.amount,
+      currency: rzpData.currency,
+      keyId: env.razorpayKeyId,
+      plan,
+      basePriceInr,
+      discountInr,
+      promoCode: appliedPromo?.code || null,
+      subtotal,
+      gstAmount,
+      totalAmount,
+    });
   } catch (err) {
     next(err);
   }
@@ -1017,6 +1356,7 @@ router.post('/subscription/renew/verify', requireAuth, requirePermission('billin
       userId: req.user.id,
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
+      promoCode: req.body?.promoCode || '',
     });
     const invNo = formatSubscriptionInvoiceNumber(out.subscription);
     res.json({

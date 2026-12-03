@@ -41,6 +41,18 @@ const DEFAULT_TOPUP_PACKS = [
   { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume', featured: false, enabled: true },
 ];
 
+const DEFAULT_PROMO_CODES = [
+  {
+    code: 'SAVE200',
+    title: 'Limited-Time Offer · Flat ₹200 Off',
+    discountInr: 200,
+    enabled: true,
+    showOnLanding: true,
+    expiresAt: null,
+    maxUses: null,
+  },
+];
+
 export function AdminConsolePage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -116,12 +128,15 @@ export function AdminConsolePage() {
       const packs = Array.isArray(config?.topup_packs) && config.topup_packs.length
         ? config.topup_packs
         : DEFAULT_TOPUP_PACKS;
+      const promos = Array.isArray(config?.promo_codes)
+        ? config.promo_codes
+        : DEFAULT_PROMO_CODES;
       const res = await apiRequest('/workspace/admin/config', {
         method: 'PUT',
-        body: { ...config, topup_packs: packs },
+        body: { ...config, topup_packs: packs, promo_codes: promos },
       });
       setConfig(res.config);
-      setConfigSaved('Commercial plan, AI top-up packs & domain configuration saved.');
+      setConfigSaved('Commercial plan, promo codes, AI top-up packs & domain configuration saved.');
       setTimeout(() => setConfigSaved(''), 3500);
     } catch (err) {
       setConfigError(err.message || 'Could not save configuration.');
@@ -161,6 +176,39 @@ export function AdminConsolePage() {
   };
 
   const resetPacks = () => setPacks(DEFAULT_TOPUP_PACKS.map((p) => ({ ...p })));
+
+  const currentPromos = Array.isArray(config?.promo_codes)
+    ? config.promo_codes
+    : DEFAULT_PROMO_CODES;
+
+  const setPromos = (nextPromos) => setConfig((prev) => ({ ...(prev || {}), promo_codes: nextPromos }));
+
+  const updatePromo = (index, patch) => {
+    setPromos(currentPromos.map((promo, i) => (i === index ? { ...promo, ...patch } : promo)));
+  };
+
+  const addPromo = () => {
+    const suffix = currentPromos.length + 1;
+    setPromos([
+      ...currentPromos,
+      {
+        code: `OFFER${suffix}`,
+        title: 'Limited-Time Offer · Flat ₹200 Off',
+        discountInr: 200,
+        enabled: true,
+        showOnLanding: false,
+        expiresAt: null,
+        maxUses: null,
+        usedCount: 0,
+      },
+    ]);
+  };
+
+  const removePromo = (index) => {
+    setPromos(currentPromos.filter((_, i) => i !== index));
+  };
+
+  const resetPromos = () => setPromos(DEFAULT_PROMO_CODES.map((p) => ({ ...p })));
 
   const resolveTicket = async (id, status) => {
     await apiRequest(`/workspace/admin/tickets/${id}`, {
@@ -813,6 +861,152 @@ export function AdminConsolePage() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Promo Codes & Limited-Time Offers Editor */}
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="font-title text-title-sm flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-light-primary" />
+                    Promo Codes & Limited-Time Offers
+                  </h2>
+                  <p className="text-[12.5px] text-light-on-surface-variant mt-0.5">
+                    Create flat ₹ discount codes for annual signups & renewals. Mark one code &ldquo;Show on Landing&rdquo; to display a limited-time offer banner on the homepage.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetPromos}
+                    className="h-8 px-3 rounded-md border border-light-outline-variant text-label-md hover:bg-light-surface-container-low inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Reset Default
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addPromo}
+                    className="h-8 px-3 rounded-md bg-light-primary text-light-on-primary text-label-md inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Promo Code
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {currentPromos.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-light-outline-variant p-4 text-center text-[13px] text-light-on-surface-variant">
+                    No active promo codes configured. Click &ldquo;Add Promo Code&rdquo; to launch a limited-time offer.
+                  </div>
+                ) : (
+                  currentPromos.map((promo, idx) => {
+                    const basePrice = Number(config?.annual_base_price || 1999);
+                    const gstPct = Number(config?.gst_rate ?? 18);
+                    const disc = Math.min(Number(promo.discountInr || 0), Math.max(0, basePrice - 1));
+                    const discountedBase = Math.max(1, Number((basePrice - disc).toFixed(2)));
+                    const finalTotal = Number((discountedBase * (1 + gstPct / 100)).toFixed(2));
+                    return (
+                      <div
+                        key={`promo-row-${idx}`}
+                        className="rounded-lg border border-light-outline-variant p-3.5 bg-light-surface-container-low/40 flex flex-col gap-3"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                          <label className="flex flex-col gap-1">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Promo Code</span>
+                            <input
+                              type="text"
+                              value={promo.code || ''}
+                              onChange={(e) => updatePromo(idx, { code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })}
+                              placeholder="SAVE200"
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[12.5px] font-bold uppercase"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Flat Off (₹)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100000}
+                              step="1"
+                              value={promo.discountInr ?? ''}
+                              onChange={(e) => updatePromo(idx, { discountInr: e.target.value === '' ? '' : Number(e.target.value) })}
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1 md:col-span-2">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Offer Banner Label</span>
+                            <input
+                              type="text"
+                              value={promo.title || ''}
+                              onChange={(e) => updatePromo(idx, { title: e.target.value })}
+                              placeholder="Limited-Time Offer · Flat ₹200 Off"
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
+                            />
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1">
+                              <span className="font-label text-label-sm text-light-on-surface-variant">Expires On</span>
+                              <input
+                                type="date"
+                                value={promo.expiresAt ? String(promo.expiresAt).slice(0, 10) : ''}
+                                onChange={(e) => updatePromo(idx, { expiresAt: e.target.value || null })}
+                                className="h-8 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[12px]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                              <span className="font-label text-label-sm text-light-on-surface-variant">Max Uses</span>
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Unlimited"
+                                value={promo.maxUses ?? ''}
+                                onChange={(e) => updatePromo(idx, { maxUses: e.target.value === '' ? null : Number(e.target.value) })}
+                                className="h-8 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[12px]"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-light-outline-variant/60">
+                          <div className="flex flex-wrap items-center gap-4">
+                            <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={promo.enabled !== false}
+                                onChange={(e) => updatePromo(idx, { enabled: e.target.checked })}
+                              />
+                              <span>Enabled</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(promo.showOnLanding)}
+                                onChange={(e) => updatePromo(idx, { showOnLanding: e.target.checked })}
+                              />
+                              <span>Show on Landing Banner</span>
+                            </label>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-light-surface-container text-[11.5px] font-medium tabular-nums">
+                              Used: {promo.usedCount || 0}{promo.maxUses ? ` / ${promo.maxUses}` : ''}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-[12px] text-light-on-surface-variant tabular-nums">
+                            <span>Base after discount: <strong>{formatINR(discountedBase)}</strong></span>
+                            <span>Final w/ {gstPct}% GST: <strong className="text-light-on-surface">{formatINR(finalTotal)}</strong></span>
+                            <button
+                              type="button"
+                              onClick={() => removePromo(idx)}
+                              className="h-7 px-2 rounded border border-light-outline-variant text-red-700 hover:bg-red-50 inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 

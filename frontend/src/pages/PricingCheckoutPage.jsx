@@ -9,6 +9,11 @@ export function PricingCheckoutPage() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [activePromo, setActivePromo] = useState(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState('');
   const [plan, setPlan] = useState({
     code: 'STARTER_ANNUAL',
     name: 'TechX Annual Plan',
@@ -29,14 +34,50 @@ export function PricingCheckoutPage() {
         if (d.plans?.[0]) setPlan(d.plans[0]);
       })
       .catch(() => {});
+    apiRequest('/billing/public-config')
+      .then((d) => {
+        if (d.activePromo) setActivePromo(d.activePromo);
+      })
+      .catch(() => {});
   }, []);
 
-  const subtotal = Number(plan.priceInr || 1999);
-  const gstPct = Number(plan.gstPct || 18);
-  const gst = Number(((subtotal * gstPct) / 100).toFixed(2));
-  const total = Number((subtotal + gst).toFixed(2));
+  const handleApplyPromo = async (codeOverride) => {
+    const code = String(codeOverride ?? promoInput).trim().toUpperCase();
+    if (!code) {
+      setPromoError('Please enter a promo code.');
+      return;
+    }
+    setPromoError('');
+    setPromoBusy(true);
+    try {
+      const res = await apiRequest('/billing/promo/validate', {
+        method: 'POST',
+        body: { code },
+      });
+      setAppliedPromo({
+        ...res.promo,
+        discountInr: res.discountInr,
+        subtotal: res.subtotal,
+        gstAmount: res.gstAmount,
+        totalAmount: res.totalAmount,
+      });
+      setPromoInput(res.promo.code);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err.message || 'Invalid promo code.');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
 
-  const startPay = () => launchDirectRazorpay({ navigate, setBusy, setError });
+  const baseSubtotal = Number(plan.priceInr || 1999);
+  const gstPct = Number(plan.gstPct || 18);
+  const subtotal = appliedPromo ? Number(appliedPromo.subtotal) : baseSubtotal;
+  const gst = appliedPromo ? Number(appliedPromo.gstAmount) : Number(((subtotal * gstPct) / 100).toFixed(2));
+  const total = appliedPromo ? Number(appliedPromo.totalAmount) : Number((subtotal + gst).toFixed(2));
+
+  const startPay = () =>
+    launchDirectRazorpay({ navigate, setBusy, setError, promoCode: appliedPromo?.code || '' });
 
   return (
     <div className="min-h-screen bg-light-surface flex flex-col">
@@ -89,8 +130,14 @@ export function PricingCheckoutPage() {
           <div className="border-t border-light-outline-variant pt-4 flex flex-col gap-1.5 text-body-md">
             <div className="flex justify-between">
               <span className="text-light-on-surface-variant">Annual Plan</span>
-              <span className="tabular-nums">{formatINR(subtotal)}</span>
+              <span className="tabular-nums">{formatINR(baseSubtotal)}</span>
             </div>
+            {appliedPromo && (
+              <div className="flex justify-between text-emerald-700 font-medium">
+                <span>Promo ({appliedPromo.code})</span>
+                <span className="tabular-nums">−{formatINR(appliedPromo.discountInr)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-light-on-surface-variant">GST ({gstPct}%)</span>
               <span className="tabular-nums">{formatINR(gst)}</span>
@@ -99,6 +146,62 @@ export function PricingCheckoutPage() {
               <span>Total Payable</span>
               <span className="tabular-nums text-light-primary">{formatINR(total)}</span>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-light-outline-variant bg-light-surface p-3 flex flex-col gap-2">
+            {activePromo && !appliedPromo && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded px-2.5 py-1.5">
+                <span>
+                  Limited-Time Offer: Flat <strong>₹{activePromo.discountInr} off</strong> with{' '}
+                  <strong className="font-mono">{activePromo.code}</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => handleApplyPromo(activePromo.code)}
+                  className="font-bold text-light-primary hover:underline cursor-pointer"
+                >
+                  Apply {activePromo.code}
+                </button>
+              </div>
+            )}
+            {appliedPromo ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5">
+                <span>
+                  Promo <strong>{appliedPromo.code}</strong> applied (−{formatINR(appliedPromo.discountInr)})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedPromo(null);
+                    setPromoInput('');
+                    setPromoError('');
+                  }}
+                  className="font-semibold underline cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                  placeholder={activePromo ? `Promo code (e.g. ${activePromo.code})` : 'Promo code'}
+                  className="flex-1 h-9 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-sm font-mono uppercase"
+                />
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => handleApplyPromo()}
+                  className="h-9 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-label-md font-semibold cursor-pointer"
+                >
+                  {promoBusy ? '...' : 'Apply'}
+                </button>
+              </div>
+            )}
+            {promoError && <div className="text-xs text-red-600">{promoError}</div>}
           </div>
 
           <button

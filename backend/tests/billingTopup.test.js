@@ -2,7 +2,15 @@ import crypto from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { env } from '../src/config/env.js';
-import { TOPUP_PACKS, normalizeTopupPacks, verifyRazorpaySignature, verifyRazorpayWebhookSignature } from '../src/routes/billing.routes.js';
+import {
+  TOPUP_PACKS,
+  normalizeTopupPacks,
+  DEFAULT_PROMO_CODES,
+  normalizePromoCodes,
+  applyPromoDiscount,
+  verifyRazorpaySignature,
+  verifyRazorpayWebhookSignature,
+} from '../src/routes/billing.routes.js';
 import { activeCreditsRemaining } from '../src/routes/purchases.routes.js';
 import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../src/services/pdfService.js';
 
@@ -83,6 +91,39 @@ test('activeCreditsRemaining enforces yearly expiry and returns active remaining
   assert.equal(activeCreditsRemaining({ status: 'ACTIVE', ai_credits_total: 100, ai_credits_used: 12, expires_at: '2027-12-03T00:00:00Z' }, now), 88);
 });
 
+test('DEFAULT_PROMO_CODES and normalizePromoCodes handle limited-time flat discounts cleanly', () => {
+  assert.equal(DEFAULT_PROMO_CODES[0].code, 'SAVE200');
+  assert.equal(DEFAULT_PROMO_CODES[0].discountInr, 200);
+  assert.equal(normalizePromoCodes(null)[0].code, 'SAVE200');
+  assert.deepEqual(normalizePromoCodes('[]'), []);
+
+  const normalized = normalizePromoCodes([
+    { code: 'festive 250!', discountInr: 250, title: 'Diwali Offer', enabled: true, showOnLanding: true, expiresAt: '2026-12-31', maxUses: 50 },
+  ], { strict: true });
+  assert.equal(normalized[0].code, 'FESTIVE250');
+  assert.equal(normalized[0].maxUses, 50);
+
+  assert.throws(() => normalizePromoCodes([{ code: '', discountInr: 200 }], { strict: true }), /required/);
+  assert.throws(() => normalizePromoCodes([{ code: 'BAD', discountInr: 0 }], { strict: true }), /required/);
+  assert.throws(
+    () => normalizePromoCodes([{ code: 'DUP', discountInr: 100 }, { code: 'DUP', discountInr: 200 }], { strict: true }),
+    /Duplicate promo code/
+  );
+});
+
+test('applyPromoDiscount deducts flat ₹200 before GST and keeps positive payable base', () => {
+  const res = applyPromoDiscount({ baseInr: 1999, gstPct: 18, discountInr: 200 });
+  assert.equal(res.basePriceInr, 1999);
+  assert.equal(res.discountInr, 200);
+  assert.equal(res.subtotal, 1799);
+  assert.equal(res.gstAmount, 323.82);
+  assert.equal(res.totalAmount, 2122.82);
+
+  const clamped = applyPromoDiscount({ baseInr: 100, gstPct: 18, discountInr: 500 });
+  assert.equal(clamped.discountInr, 99);
+  assert.equal(clamped.subtotal, 1);
+});
+
 test('verifyRazorpayWebhookSignature verifies exact raw JSON payload', () => {
   const prevSecret = env.razorpayWebhookSecret;
   try {
@@ -127,4 +168,37 @@ test('activeCreditsRemaining enforces yearly expiry and returns active remaining
   assert.equal(activeCreditsRemaining({ status: 'EXPIRED', ai_credits_total: 100, ai_credits_used: 10, expires_at: '2027-12-03T00:00:00Z' }, now), 0);
   assert.equal(activeCreditsRemaining({ status: 'ACTIVE', ai_credits_total: 100, ai_credits_used: 20, expires_at: '2026-12-01T00:00:00Z' }, now), 0);
   assert.equal(activeCreditsRemaining({ status: 'ACTIVE', ai_credits_total: 100, ai_credits_used: 12, expires_at: '2027-12-03T00:00:00Z' }, now), 88);
+});
+
+test('DEFAULT_PROMO_CODES and normalizePromoCodes handle limited-time flat discounts cleanly', () => {
+  assert.equal(DEFAULT_PROMO_CODES[0].code, 'SAVE200');
+  assert.equal(DEFAULT_PROMO_CODES[0].discountInr, 200);
+  assert.equal(normalizePromoCodes(null)[0].code, 'SAVE200');
+  assert.deepEqual(normalizePromoCodes('[]'), []);
+
+  const normalized = normalizePromoCodes([
+    { code: 'festive 250!', discountInr: 250, title: 'Diwali Offer', enabled: true, showOnLanding: true, expiresAt: '2026-12-31', maxUses: 50 },
+  ], { strict: true });
+  assert.equal(normalized[0].code, 'FESTIVE250');
+  assert.equal(normalized[0].maxUses, 50);
+
+  assert.throws(() => normalizePromoCodes([{ code: '', discountInr: 200 }], { strict: true }), /required/);
+  assert.throws(() => normalizePromoCodes([{ code: 'BAD', discountInr: 0 }], { strict: true }), /required/);
+  assert.throws(
+    () => normalizePromoCodes([{ code: 'DUP', discountInr: 100 }, { code: 'DUP', discountInr: 200 }], { strict: true }),
+    /Duplicate promo code/
+  );
+});
+
+test('applyPromoDiscount deducts flat ₹200 before GST and keeps positive payable base', () => {
+  const res = applyPromoDiscount({ baseInr: 1999, gstPct: 18, discountInr: 200 });
+  assert.equal(res.basePriceInr, 1999);
+  assert.equal(res.discountInr, 200);
+  assert.equal(res.subtotal, 1799);
+  assert.equal(res.gstAmount, 323.82);
+  assert.equal(res.totalAmount, 2122.82);
+
+  const clamped = applyPromoDiscount({ baseInr: 100, gstPct: 18, discountInr: 500 });
+  assert.equal(clamped.discountInr, 99);
+  assert.equal(clamped.subtotal, 1);
 });

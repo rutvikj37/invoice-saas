@@ -266,16 +266,25 @@ export async function ensureV2Schema() {
     FROM ai_bill_scans
   `);
 
-  // ---------- Platform Config: Customizable AI Credit Top-Up Packs ----------
+  // ---------- Platform Config: Customizable AI Credit Top-Up Packs & Promo Codes ----------
   await addColumns('platform_config', [
     ['topup_packs_json', 'ADD COLUMN topup_packs_json JSON NULL'],
+    ['promo_codes_json', 'ADD COLUMN promo_codes_json JSON NULL'],
   ]);
 
-  // ---------- Subscriptions: GST Tax Invoice fields ----------
+  // ---------- Subscriptions: GST Tax Invoice & Promo fields ----------
   await addColumns('subscriptions', [
     ['invoice_number', 'ADD COLUMN invoice_number VARCHAR(40) NULL'],
     ['gst_inr', 'ADD COLUMN gst_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
     ['total_inr', 'ADD COLUMN total_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+    ['promo_code', 'ADD COLUMN promo_code VARCHAR(40) NULL'],
+    ['discount_inr', 'ADD COLUMN discount_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+  ]);
+
+  // ---------- Paid Orders: Promo fields ----------
+  await addColumns('paid_orders', [
+    ['promo_code', 'ADD COLUMN promo_code VARCHAR(40) NULL'],
+    ['discount_inr', 'ADD COLUMN discount_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
   ]);
 
   // ---------- Purchase Bills: TDS / TCS fields ----------
