@@ -399,10 +399,10 @@ export function LandingPage() {
                   type="button"
                   disabled={rzpBusy}
                   onClick={handleBuyNow}
-                  className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-8 py-4 rounded-[14px] transition-all hover:scale-[1.02]"
+                  className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-9 py-4 rounded-[14px] cursor-pointer"
                 >
                   <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
               </div>
 
@@ -1051,9 +1051,10 @@ export function LandingPage() {
                   type="button"
                   disabled={rzpBusy}
                   onClick={handleBuyNow}
-                  className="cta-pulse w-full mt-5 flex justify-center items-center gap-2.5 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl p-4 sm:p-5 rounded-[14px] text-center transition-all hover:scale-[1.01]"
+                  className="cta-pulse w-full mt-5 flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl p-4 sm:p-5 rounded-[14px] text-center cursor-pointer"
                 >
-                  {rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now with Razorpay – ₹${formatINRPlain(totalWithGst)}`}
+                  <span>{rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now with Razorpay – ₹${formatINRPlain(totalWithGst)}`}</span>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
 
                 <p className="text-center mt-3 mb-0 text-xs sm:text-sm text-[#4B5875]">
@@ -1123,14 +1124,15 @@ export function LandingPage() {
           >
             Your next GST invoice could take 30 seconds.
           </h2>
-          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">₹{basePrice}/year · Cloud-based · Instant activation</p>
+          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">₹{basePriceLabel}/year · Cloud-based · Instant activation</p>
           <button
             type="button"
             disabled={rzpBusy}
             onClick={handleBuyNow}
-            className="cta-pulse w-full sm:w-auto inline-flex justify-center items-center gap-2.5 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-8 py-4 rounded-[14px] transition-colors"
+            className="cta-pulse w-full sm:w-auto inline-flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-8 py-4 rounded-[14px] cursor-pointer"
           >
-            {rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePrice}/yr →`}
+            <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
           </button>
         </section>
       </main>
@@ -1139,7 +1141,7 @@ export function LandingPage() {
       <footer className="bg-[#0B1B3F] text-[#A9B5CF] px-5 pt-7 pb-24 sm:pb-10 text-center text-sm">
         <p className="m-0 mb-2 text-white font-bold">TechX Invoice AI — Cloud GST Billing &amp; Invoice Software</p>
         <p className="m-0 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-          <Link to="/pricing" className="text-[#A9B5CF] hover:text-white">Buy ₹{basePrice}/yr</Link> ·{' '}
+          <Link to="/pricing" className="text-[#A9B5CF] hover:text-white">Buy ₹{basePriceLabel}/yr</Link> ·{' '}
           <Link to="/login" className="text-[#A9B5CF] hover:text-white">Client Login</Link> ·{' '}
           <Link to="/privacy" className="text-[#A9B5CF] hover:text-white">Privacy Policy</Link> ·{' '}
           <Link to="/terms" className="text-[#A9B5CF] hover:text-white">Terms of Service</Link> ·{' '}
@@ -1161,9 +1163,10 @@ export function LandingPage() {
           type="button"
           disabled={rzpBusy}
           onClick={handleBuyNow}
-          className="bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold px-5 py-3 rounded-xl text-base"
+          className="cta-pulse bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] text-[#0B1B3F] font-extrabold px-5 py-3 rounded-xl text-base inline-flex items-center gap-1.5"
         >
-          {rzpBusy ? 'Opening...' : 'Buy Now →'}
+          <span>{rzpBusy ? 'Opening...' : 'Buy Now'}</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         </button>
       </div>
 

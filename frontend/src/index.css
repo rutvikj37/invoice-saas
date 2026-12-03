@@ -93,10 +93,28 @@ html.dark {
 
 @keyframes ctaPulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65);
+    box-shadow: 0 8px 22px -4px rgba(250, 204, 21, 0.55), 0 0 0 0 rgba(250, 204, 21, 0.7);
+  }
+  55% {
+    box-shadow: 0 10px 26px -4px rgba(250, 204, 21, 0.7), 0 0 0 14px rgba(250, 204, 21, 0);
+  }
+}
+
+@keyframes ctaShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  45%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+@keyframes ctaArrowNudge {
+  0%, 100% {
+    transform: translateX(0);
   }
   50% {
-    box-shadow: 0 0 0 12px rgba(250, 204, 21, 0);
+    transform: translateX(5px);
   }
 }
 
@@ -130,7 +148,34 @@ html.dark {
 }
 
 .cta-pulse {
-  animation: ctaPulse 2s infinite;
+  position: relative;
+  overflow: hidden;
+  animation: ctaPulse 2.1s ease-out infinite;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cta-pulse::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 38%;
+  height: 140%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.6) 50%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+  animation: ctaShimmer 3s ease-in-out infinite;
+}
+
+.cta-pulse:hover {
+  transform: translateY(-2px) scale(1.02);
+}
+
+.cta-pulse:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.cta-arrow {
+  animation: ctaArrowNudge 1.5s ease-in-out infinite;
 }
 
 .animate-float-slow {
@@ -147,6 +192,8 @@ html.dark {
 
 @media (prefers-reduced-motion: reduce) {
   .cta-pulse,
+  .cta-pulse::after,
+  .cta-arrow,
   .animate-float-slow,
   .animate-float-delayed,
   .animate-fade-up {
