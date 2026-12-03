@@ -31,6 +31,9 @@ function salesVoucherXml(s) {
   const isCreditNote = s.doc_type === 'CREDIT_NOTE';
   const vType = isCreditNote ? 'Credit Note' : s.doc_type === 'DEBIT_NOTE' ? 'Debit Note' : 'Sales';
   const total = Number(s.grand_total || 0);
+  const tds = Number(s.tds_amount || 0);
+  const tcs = Number(s.tcs_amount || 0);
+  const netParty = Math.max(0, Number((total + tcs - tds).toFixed(2)));
   const taxable = Number(s.taxable_total || 0);
   const cgst = Number(s.cgst_total || 0);
   const sgst = Number(s.sgst_total || 0);
@@ -48,6 +51,8 @@ function salesVoucherXml(s) {
     cgst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output CGST</LEDGERNAME><ISDEEMEDPOSITIVE>${incomeDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${incomeSign}${cgst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     sgst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output SGST</LEDGERNAME><ISDEEMEDPOSITIVE>${incomeDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${incomeSign}${sgst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     igst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output IGST</LEDGERNAME><ISDEEMEDPOSITIVE>${incomeDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${incomeSign}${igst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
+    tcs > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>TCS Payable</LEDGERNAME><ISDEEMEDPOSITIVE>${incomeDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${incomeSign}${tcs.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
+    tds > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>TDS Receivable</LEDGERNAME><ISDEEMEDPOSITIVE>${partyDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${partySign}${tds.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     shipping > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Freight &amp; Shipping Recovered</LEDGERNAME><ISDEEMEDPOSITIVE>${incomeDeemedPos}</ISDEEMEDPOSITIVE><AMOUNT>${incomeSign}${shipping.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     Math.abs(roundOff) >= 0.01
       ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Round Off</LEDGERNAME><ISDEEMEDPOSITIVE>${roundOff < 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${(isCreditNote ? -roundOff : roundOff).toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`
@@ -73,7 +78,7 @@ function salesVoucherXml(s) {
             <LEDGERNAME>${escapeXml(s.party_name)}</LEDGERNAME>
             <ISDEEMEDPOSITIVE>${partyDeemedPos}</ISDEEMEDPOSITIVE>
             <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
-            <AMOUNT>${partySign}${total.toFixed(2)}</AMOUNT>
+            <AMOUNT>${partySign}${netParty.toFixed(2)}</AMOUNT>
           </ALLLEDGERENTRIES.LIST>
           <ALLLEDGERENTRIES.LIST>
             <LEDGERNAME>Sales GST Account</LEDGERNAME>
@@ -87,6 +92,9 @@ function salesVoucherXml(s) {
 
 function purchaseVoucherXml(p) {
   const total = Number(p.grand_total || 0);
+  const tds = Number(p.tds_amount || 0);
+  const tcs = Number(p.tcs_amount || 0);
+  const netParty = Math.max(0, Number((total + tcs - tds).toFixed(2)));
   const taxable = Number(p.taxable_total || 0);
   const cgst = Number(p.cgst_total || 0);
   const sgst = Number(p.sgst_total || 0);
@@ -97,6 +105,8 @@ function purchaseVoucherXml(p) {
     cgst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input CGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${cgst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     sgst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input SGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${sgst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     igst > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input IGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${igst.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
+    tcs > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>TCS Receivable</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${tcs.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
+    tds > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>TDS Payable</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${tds.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : '',
     Math.abs(roundOff) >= 0.01
       ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Round Off</LEDGERNAME><ISDEEMEDPOSITIVE>${roundOff > 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${(-roundOff).toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`
       : '',
@@ -121,7 +131,7 @@ function purchaseVoucherXml(p) {
             <LEDGERNAME>${escapeXml(p.vendor_name)}</LEDGERNAME>
             <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
             <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
-            <AMOUNT>${total.toFixed(2)}</AMOUNT>
+            <AMOUNT>${netParty.toFixed(2)}</AMOUNT>
           </ALLLEDGERENTRIES.LIST>
           <ALLLEDGERENTRIES.LIST>
             <LEDGERNAME>Purchase GST Account</LEDGERNAME>

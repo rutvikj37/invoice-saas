@@ -362,6 +362,11 @@ export function PurchaseBillsPage() {
                     </td>
                     <td className="px-4 py-3.5 text-right tabular-nums">
                       <div className="font-medium">{formatINR(b.grand_total)}</div>
+                      {Number(b.tds_amount || 0) > 0 && (
+                        <div className="text-label-sm text-light-outline">
+                          TDS {formatINR(b.tds_amount)} · Net {formatINR(Number(b.grand_total || 0) + Number(b.tcs_amount || 0) - Number(b.tds_amount || 0))}
+                        </div>
+                      )}
                       {Number(b.balance_due || 0) > 0 && (
                         <div className="text-label-sm text-warning">Due {formatINR(b.balance_due)}</div>
                       )}
@@ -511,6 +516,26 @@ export function PurchaseBillsPage() {
                     <span>Grand Total</span>
                     <span className="tabular-nums">{formatINR(detailData.bill.grand_total)}</span>
                   </div>
+                  {Number(detailData.bill.tds_amount || 0) > 0 && (
+                    <div className="flex justify-between text-light-error">
+                      <span>Less: TDS ({detailData.bill.tds_section ? `${detailData.bill.tds_section} @ ` : ''}{Number(detailData.bill.tds_rate || 0)}%)</span>
+                      <span className="tabular-nums">−{formatINR(detailData.bill.tds_amount)}</span>
+                    </div>
+                  )}
+                  {Number(detailData.bill.tcs_amount || 0) > 0 && (
+                    <div className="flex justify-between text-light-primary">
+                      <span>Add: TCS ({Number(detailData.bill.tcs_rate || 0)}%)</span>
+                      <span className="tabular-nums">{formatINR(detailData.bill.tcs_amount)}</span>
+                    </div>
+                  )}
+                  {(Number(detailData.bill.tds_amount || 0) > 0 || Number(detailData.bill.tcs_amount || 0) > 0) && (
+                    <div className="flex justify-between font-semibold">
+                      <span>Net Payable</span>
+                      <span className="tabular-nums">
+                        {formatINR(Math.max(0, Number(detailData.bill.grand_total || 0) + Number(detailData.bill.tcs_amount || 0) - Number(detailData.bill.tds_amount || 0)))}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-success">
                     <span>Paid Amount</span>
                     <span className="tabular-nums">{formatINR(detailData.bill.paid_amount)}</span>

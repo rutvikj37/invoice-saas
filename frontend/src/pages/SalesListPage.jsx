@@ -87,16 +87,26 @@ export function SalesListPage({ mode = 'SALES' }) {
   };
 
   const handleExportCsv = async () => {
-    const csv = await apiRequest('/reports/export/csv?type=sales');
-    downloadText(csv, 'techx-sales-register.csv');
+    setError('');
+    try {
+      const csv = await apiRequest('/reports/export/csv?type=sales', { rawText: true });
+      downloadText(csv, 'techx-sales-register.csv');
+    } catch (err) {
+      setError(err.message || 'Unable to export CSV.');
+    }
   };
 
   const handleExportTallyXml = async () => {
-    const qs = new URLSearchParams({ type: 'sales' });
-    if (fromDate) qs.set('from', fromDate);
-    if (toDate) qs.set('to', toDate);
-    const xml = await apiRequest(`/reports/export/tally-xml?${qs.toString()}`);
-    downloadText(xml, 'techx-sales-tally-prime.xml', 'application/xml;charset=utf-8;');
+    setError('');
+    try {
+      const qs = new URLSearchParams({ type: 'sales' });
+      if (fromDate) qs.set('from', fromDate);
+      if (toDate) qs.set('to', toDate);
+      const xml = await apiRequest(`/reports/export/tally-xml?${qs.toString()}`, { rawText: true });
+      downloadText(xml, 'techx-sales-tally-prime.xml', 'application/xml;charset=utf-8;');
+    } catch (err) {
+      setError(err.message || 'Unable to export Tally XML.');
+    }
   };
 
   const handleExportZip = async () => {

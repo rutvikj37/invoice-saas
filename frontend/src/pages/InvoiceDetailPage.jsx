@@ -353,6 +353,26 @@ export function InvoiceDetailPage() {
               <span className="text-light-on-surface-variant">Total</span>
               <span className="font-medium tabular-nums">{formatMoney(invoice.grand_total, invoice.currency_code)}</span>
             </div>
+            {Number(invoice.tds_amount || 0) > 0 && (
+              <div className="flex justify-between text-light-error">
+                <span>Less: TDS ({invoice.tds_section ? `${invoice.tds_section} @ ` : ''}{Number(invoice.tds_rate || 0)}%)</span>
+                <span className="tabular-nums">−{formatMoney(invoice.tds_amount, invoice.currency_code)}</span>
+              </div>
+            )}
+            {Number(invoice.tcs_amount || 0) > 0 && (
+              <div className="flex justify-between text-light-primary">
+                <span>Add: TCS ({Number(invoice.tcs_rate || 0)}%)</span>
+                <span className="tabular-nums">{formatMoney(invoice.tcs_amount, invoice.currency_code)}</span>
+              </div>
+            )}
+            {(Number(invoice.tds_amount || 0) > 0 || Number(invoice.tcs_amount || 0) > 0) && (
+              <div className="flex justify-between font-semibold">
+                <span>Net Receivable</span>
+                <span className="tabular-nums">
+                  {formatMoney(Math.max(0, Number(invoice.grand_total || 0) + Number(invoice.tcs_amount || 0) - Number(invoice.tds_amount || 0)), invoice.currency_code)}
+                </span>
+              </div>
+            )}
             {Number(invoice.deposit_amount) > 0 && (
               <div className="flex justify-between">
                 <span className="text-light-on-surface-variant">Deposit</span>

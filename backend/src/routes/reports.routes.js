@@ -534,7 +534,7 @@ router.get('/export/invoices-zip', async (req, res, next) => {
     for (const r of rows) {
       const rendered = await loadRenderableInvoice({ id: r.id, companyId: cid });
       if (!rendered) continue;
-      const pdf = await renderInvoicePdf(rendered.invoice, rendered.items);
+      const pdf = await renderInvoicePdf(rendered);
       const safeNum = String(r.invoice_number || `INV-${r.id}`).replace(/[^A-Za-z0-9._-]+/g, '-');
       const safeParty = String(r.party_name || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-|-$/g, '').slice(0, 28);
       const fileName = safeParty ? `${safeNum}_${safeParty}.pdf` : `${safeNum}.pdf`;
@@ -571,19 +571,23 @@ router.get('/export/csv', async (req, res, next) => {
          FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.company_id = ? ORDER BY pb.bill_date DESC`,
         [cid]
       );
-      csv = 'Bill Number,Vendor Invoice No,Date,Vendor Name,GSTIN,Taxable Value,CGST,SGST,IGST,Grand Total,Payment Status\n';
+      csv = 'Bill Number,Vendor Invoice No,Date,Vendor Name,GSTIN,Taxable Value,CGST,SGST,IGST,Grand Total,TDS Section,TDS,TCS,Net Payable,Payment Status\n';
       for (const r of rows) {
-        csv += `"${r.bill_number}","${r.vendor_invoice_no}","${String(r.bill_date).slice(0, 10)}","${r.vendor_name}","${r.gstin || ''}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.payment_status}"\n`;
+        const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const net = Number(r.grand_total || 0) + Number(r.tcs_amount || 0) - Number(r.tds_amount || 0);
+        csv += `${q(r.bill_number)},${q(r.vendor_invoice_no)},${q(String(r.bill_date).slice(0, 10))},${q(r.vendor_name)},${q(r.gstin || '')},${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},${q(r.tds_section || '')},${r.tds_amount || 0},${r.tcs_amount || 0},${net.toFixed(2)},${q(r.payment_status)}\n`;
       }
     } else {
       const rows = await query(
-        `SELECT si.invoice_number, si.doc_type, si.invoice_date, p.name AS customer_name, p.gstin, si.place_of_supply_name, si.taxable_total, si.cgst_total, si.sgst_total, si.igst_total, si.grand_total, si.status, si.payment_status
+        `SELECT si.invoice_number, si.doc_type, si.invoice_date, p.name AS customer_name, p.gstin, si.place_of_supply_name, si.taxable_total, si.cgst_total, si.sgst_total, si.igst_total, si.grand_total, si.tds_section, si.tds_amount, si.tcs_amount, si.status, si.payment_status
          FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.company_id = ? ORDER BY si.invoice_date DESC`,
         [cid]
       );
-      csv = 'Invoice Number,Type,Date,Customer Name,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Grand Total,Status,Payment Status\n';
+      csv = 'Invoice Number,Type,Date,Customer Name,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Grand Total,TDS Section,TDS,TCS,Net Receivable,Status,Payment Status\n';
       for (const r of rows) {
-        csv += `"${r.invoice_number}","${r.doc_type}","${String(r.invoice_date).slice(0, 10)}","${r.customer_name}","${r.gstin || ''}","${r.place_of_supply_name}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.status}","${r.payment_status}"\n`;
+        const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const net = Number(r.grand_total || 0) + Number(r.tcs_amount || 0) - Number(r.tds_amount || 0);
+        csv += `${q(r.invoice_number)},${q(r.doc_type)},${q(String(r.invoice_date).slice(0, 10))},${q(r.customer_name)},${q(r.gstin || '')},${q(r.place_of_supply_name)},${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},${q(r.tds_section || '')},${r.tds_amount || 0},${r.tcs_amount || 0},${net.toFixed(2)},${q(r.status)},${q(r.payment_status)}\n`;
       }
     }
 

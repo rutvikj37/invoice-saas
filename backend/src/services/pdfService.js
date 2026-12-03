@@ -327,13 +327,13 @@ export function renderInvoicePdf({ invoice, items }) {
         Number(invoice.deposit_amount) > 0 ? ['Deposit Received', -Number(invoice.deposit_amount)] : null,
         Number(invoice.paid_amount) > 0 ? ['Balance Due', invoice.balance_due, true] : null,
       ].filter(Boolean);
-      const tw = 220;
-      ensureSpace(totals.length * (size + 7) + 10);
+      const tw = 240;
+      ensureSpace(totals.length * (size + 8) + 12);
       let ty = y + pad;
       totals.forEach(([label, val, bold]) => {
-        text(label, L + W - tw, ty, { bold, width: tw - 90 });
-        text(money(val, invoice), L + W - 90, ty, { bold, width: 86, align: 'right' });
-        ty += size + 6;
+        const lEnd = text(label, L + W - tw, ty, { bold, width: tw - 95 });
+        const vEnd = text(money(val, invoice), L + W - 92, ty, { bold, width: 88, align: 'right' });
+        ty = Math.max(ty + size + 6, lEnd + 2, vEnd + 2);
       });
       if (s.sections.amountInWords) {
         text('Amount in words:', L + pad, y + pad, { bold: true, width: W - tw - 20 });

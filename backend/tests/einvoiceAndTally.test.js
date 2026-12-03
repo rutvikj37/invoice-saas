@@ -113,3 +113,46 @@ test('buildTallyPrimeXml emits balanced Tally Prime voucher XML with GSTIN and r
   assert.ok(xml.includes('<VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>'));
   assert.ok(xml.includes('<LEDGERNAME>Input IGST</LEDGERNAME>'));
 });
+
+test('buildTallyPrimeXml balances TDS and TCS ledgers against net party amount', () => {
+  const xml = buildTallyPrimeXml({
+    company: { legal_name: 'TechX Solutions Pvt Ltd' },
+    sales: [
+      {
+        doc_type: 'TAX_INVOICE',
+        invoice_number: 'INV-202',
+        invoice_date: '2026-12-03',
+        party_name: 'Client Ltd',
+        taxable_total: 10000,
+        cgst_total: 900,
+        sgst_total: 900,
+        igst_total: 0,
+        round_off: 0,
+        grand_total: 11800,
+        tds_amount: 1000,
+        tcs_amount: 118,
+      },
+    ],
+    purchases: [
+      {
+        bill_number: 'PUR-99',
+        vendor_invoice_no: 'V-77',
+        bill_date: '2026-12-03',
+        vendor_name: 'Vendor Corp',
+        taxable_total: 5000,
+        cgst_total: 0,
+        sgst_total: 0,
+        igst_total: 900,
+        round_off: 0,
+        grand_total: 5900,
+        tds_amount: 500,
+        tcs_amount: 0,
+      },
+    ],
+  });
+  assert.ok(xml.includes('<LEDGERNAME>TDS Receivable</LEDGERNAME>'));
+  assert.ok(xml.includes('<LEDGERNAME>TCS Payable</LEDGERNAME>'));
+  assert.ok(xml.includes('-10918.00'));
+  assert.ok(xml.includes('<LEDGERNAME>TDS Payable</LEDGERNAME>'));
+  assert.ok(xml.includes('<AMOUNT>5400.00</AMOUNT>'));
+});
