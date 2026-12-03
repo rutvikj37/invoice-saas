@@ -117,38 +117,10 @@ export function LandingPage() {
   const totalWithGst = basePrice * (1 + gstPct / 100);
   const monthlyEq = Math.round(basePrice / 12);
 
-  const spotlightFeatures = [
-    {
-      badge: 'AI SCANNER',
-      title: `AI Bill Scanner (${pubConfig.default_ai_pages || 100} cr/yr)`,
-      desc: '1 image = 1 credit · Auto-fills vendor, HSN & GST.',
-      accent: '#6D28D9',
-      bg: '#F5F3FF',
-      border: '#DDD6FE',
-    },
-    {
-      badge: 'CA READY',
-      title: 'Tally XML, e-Invoice IRN & ZIP',
-      desc: 'NIC IRN, E-Way Bill, GSTR-1/2B & bulk PDF ZIP.',
-      accent: '#1D4ED8',
-      bg: '#EFF6FF',
-      border: '#BFDBFE',
-    },
-    {
-      badge: 'FASTER PAY',
-      title: 'UPI Pay QR, TDS/TCS & Recurring',
-      desc: 'Scan-to-Pay QR, 194C/194J TDS & auto monthly bills.',
-      accent: '#15803D',
-      bg: '#F0FDF4',
-      border: '#BBF7D0',
-    },
-  ];
-
   const features = [
     {
-      badge: 'Core',
       title: 'GST & non-GST invoices',
-      desc: 'Tax invoices, retail bills, exports, bills of supply & e-signs.',
+      desc: 'Tax invoices, quotations, challans, exports & 6 PDF templates.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -159,9 +131,12 @@ export function LandingPage() {
       ),
     },
     {
-      badge: 'AI',
+      badge: `${pubConfig.default_ai_pages || 100} CR/YR`,
+      highlight: true,
+      cardBg: '#F9F6FF',
+      cardBorder: '#D8B4FE',
       title: 'AI bill scanning',
-      desc: `${pubConfig.default_ai_pages || 100} yearly credits (1 image = 1 credit) — zero typing.`,
+      desc: 'Snap vendor bills (1 image = 1 credit) — zero manual entry.',
       bg: '#F3EEFF',
       fg: '#6D28D9',
       icon: (
@@ -171,9 +146,12 @@ export function LandingPage() {
       ),
     },
     {
-      badge: 'CA Ready',
-      title: 'Tally XML, IRN & GSTR',
-      desc: 'Tally Prime XML, e-Invoice IRN, E-Way Bill & GSTR-2B match.',
+      badge: 'CA READY',
+      highlight: true,
+      cardBg: '#F4F8FF',
+      cardBorder: '#93C5FD',
+      title: 'Tally XML, IRN & ZIP',
+      desc: 'Tally Prime XML, e-Invoice IRN, E-Way Bill, GSTR-2B & PDF ZIP.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -183,9 +161,12 @@ export function LandingPage() {
       ),
     },
     {
-      badge: 'Fast Pay',
-      title: 'UPI QR & WhatsApp',
-      desc: 'Scan-to-Pay QR on invoices + 1-tap WhatsApp reminders.',
+      badge: 'FAST PAY',
+      highlight: true,
+      cardBg: '#F2FDF5',
+      cardBorder: '#86EFAC',
+      title: 'UPI Pay QR & WhatsApp',
+      desc: 'Dynamic Scan-to-Pay QR, e-signatures & WhatsApp reminders.',
       bg: '#DCFCE7',
       fg: '#15803D',
       icon: (
@@ -209,7 +190,7 @@ export function LandingPage() {
     },
     {
       title: 'Inventory & stock alerts',
-      desc: 'Auto stock updates on sales, purchases & credit notes.',
+      desc: 'Auto stock updates on finalized sales & approved purchases.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -232,7 +213,7 @@ export function LandingPage() {
     },
     {
       title: 'Multi-company & RBAC',
-      desc: 'Multiple GSTINs, staff/CA roles, OTP login & audit logs.',
+      desc: 'Multiple GSTINs, staff/CA permissions, OTP login & AI Assistant.',
       bg: '#E0F2FE',
       fg: '#0369A1',
       icon: (
@@ -634,69 +615,38 @@ export function LandingPage() {
               >
                 Everything your business needs in one place
               </h2>
-              <p className="text-center text-sm sm:text-base text-[#4B5875] mx-auto mb-6 max-w-[600px]">
+              <p className="text-center text-sm sm:text-base text-[#4B5875] mx-auto mb-7 max-w-[720px]">
                 GST billing, AI bill scanning, Tally XML, e-Invoice IRN, TDS/TCS &amp; instant UPI QR.
               </p>
             </Reveal>
 
-            {/* Compact 3 Main Highlights Bar */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
-              {spotlightFeatures.map((sf, idx) => (
-                <Reveal key={sf.title} delay={idx * 45}>
-                  <div
-                    className="rounded-2xl px-4 py-3.5 border flex flex-col gap-1 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                    style={{ background: sf.bg, borderColor: sf.border }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-[15px] font-extrabold text-[#0B1B3F] m-0" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                        {sf.title}
-                      </h3>
-                      <span
-                        className="text-[10px] font-extrabold tracking-wider px-2 py-0.5 rounded-full bg-white shrink-0"
-                        style={{ color: sf.accent }}
-                      >
-                        {sf.badge}
-                      </span>
-                    </div>
-                    <p className="text-[13px] font-medium text-[#334155] m-0 leading-snug">{sf.desc}</p>
-                  </div>
-                </Reveal>
-              ))}
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               {features.map((f, i) => (
                 <Reveal key={f.title} delay={i * 30}>
-                  <article className={`h-full border rounded-2xl p-4 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${f.badge ? 'border-[#C7D7FA]' : 'border-[#E1E8F5]'}`}>
+                  <article
+                    className={`h-full border rounded-2xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${f.highlight ? 'shadow-sm' : 'bg-white border-[#E1E8F5]'}`}
+                    style={f.highlight ? { background: f.cardBg, borderColor: f.cardBorder } : undefined}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className="w-10 h-10 rounded-xl flex items-center justify-center"
-                        style={{ background: f.bg, color: f.fg }}
+                        style={{ background: f.highlight ? '#FFFFFF' : f.bg, color: f.fg }}
                       >
                         {f.icon}
                       </span>
                       {f.badge && (
                         <span
-                          className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full"
-                          style={{ background: f.bg, color: f.fg }}
+                          className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white"
+                          style={{ color: f.fg }}
                         >
                           {f.badge}
                         </span>
                       )}
                     </div>
-                    <h3 className="text-[16px] font-bold mt-2.5 mb-1">{f.title}</h3>
+                    <h3 className="text-[16px] font-bold mt-2.5 mb-1 text-[#0B1B3F]">{f.title}</h3>
                     <p className="m-0 text-[#4B5875] text-[13.5px] leading-snug">{f.desc}</p>
                   </article>
                 </Reveal>
-              ))}
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[#334155]">
-              <span className="text-[#64748B]">Also included:</span>
-              {['Quotations & Challans', 'Bulk Invoice PDF ZIP', 'AI Financial Assistant', '6 PDF Templates', 'Excel Import', 'Customer E-Signatures'].map((tag) => (
-                <span key={tag} className="px-2.5 py-1 rounded-full bg-[#F5F8FF] border border-[#E1E8F5] text-[#0B1B3F]">
-                  {tag}
-                </span>
               ))}
             </div>
           </div>
