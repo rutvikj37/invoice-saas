@@ -206,7 +206,7 @@ export function AdminConsolePage() {
   const totalPurchaseVal = Number(aiSource.total_amount || 0) + Number(manualSource.total_amount || 0);
   const aiPct = totalPurchaseVal > 0 ? Math.round((Number(aiSource.total_amount || 0) / totalPurchaseVal) * 100) : 0;
 
-  const liveCheckoutTotal = Number(config?.annual_base_price || 999) * (1 + Number(config?.gst_rate || 18) / 100);
+  const liveCheckoutTotal = Number(config?.annual_base_price || 1999) * (1 + Number(config?.gst_rate || 18) / 100);
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
@@ -632,7 +632,7 @@ export function AdminConsolePage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Annual Base Price (₹)</span>
-                <input type="number" value={config.annual_base_price || 999} onChange={(e) => setConfig({ ...config, annual_base_price: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <input type="number" value={config.annual_base_price || 1999} onChange={(e) => setConfig({ ...config, annual_base_price: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">GST Rate (%)</span>

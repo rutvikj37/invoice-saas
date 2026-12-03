@@ -332,7 +332,7 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
          send_renewal_reminders = VALUES(send_renewal_reminders),
          topup_packs_json = COALESCE(VALUES(topup_packs_json), topup_packs_json)`,
       [
-        Number(b.annual_base_price ?? 999),
+        Number(b.annual_base_price ?? 1999),
         Number(b.gst_rate ?? 18),
         Number(b.subscription_days ?? 365),
         Number(b.annual_invoice_limit ?? 10000),

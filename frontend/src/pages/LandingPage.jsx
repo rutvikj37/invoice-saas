@@ -75,7 +75,7 @@ export function LandingPage() {
 
   const [openFaq, setOpenFaq] = useState(0);
   const [pubConfig, setPubConfig] = useState({
-    annual_base_price: 999,
+    annual_base_price: 1999,
     gst_rate: 18,
     default_ai_pages: 100,
   });
@@ -111,7 +111,8 @@ export function LandingPage() {
   const igst = supplyMode === 'INTER' ? totalTax : 0;
   const calcTotal = taxableBase + totalTax;
 
-  const basePrice = Number(pubConfig.annual_base_price || 999);
+  const basePrice = Number(pubConfig.annual_base_price || 1999);
+  const basePriceLabel = basePrice.toLocaleString('en-IN');
   const gstPct = Number(pubConfig.gst_rate || 18);
   const totalWithGst = basePrice * (1 + gstPct / 100);
   const monthlyEq = Math.round(basePrice / 12);
@@ -399,12 +400,14 @@ export function LandingPage() {
                 onClick={handleBuyNow}
                 className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-8 py-4 rounded-[14px] transition-all hover:scale-[1.02]"
               >
-                <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePrice}/yr`}</span>
+                <span className="line-through text-sm font-bold text-[#0B1B3F]/60">₹5,000</span>
+                <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${basePriceLabel}/yr`}</span>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
               </button>
 
               <p className="mt-3 text-sm sm:text-[15px] text-[#DCE6FF]">
-                Only <b className="text-white">₹{monthlyEq}/month</b> · 7-day money-back guarantee · Instant activation
+                <span className="line-through opacity-75 mr-1.5">₹5,000/yr</span>
+                Only <b className="text-[#FACC15]">₹{basePriceLabel}/year</b> (₹{monthlyEq}/mo) · 7-day money-back guarantee
               </p>
 
               <div className="flex flex-wrap gap-2 mt-3.5">
@@ -1050,21 +1053,26 @@ export function LandingPage() {
 
                 <div className="border-t border-dashed border-[#C9D6F2] my-6" />
 
-                <div className="flex flex-wrap items-end justify-between gap-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-4 bg-[#EFF6FF] border-2 border-[#1D4ED8]/30 rounded-2xl p-4 sm:p-5">
                   <div>
-                    <div className="text-lg text-[#6B7591] line-through">₹2,999/yr</div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[48px] sm:text-[58px] font-extrabold leading-none tabular-nums" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                        ₹{basePrice}
+                    <div className="flex items-center gap-2.5 mb-1">
+                      <span className="text-lg sm:text-xl font-bold text-[#6B7591] line-through">₹5,000/yr</span>
+                      <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-2.5 py-0.5 rounded-full">
+                        Save 60%
                       </span>
-                      <span className="text-lg text-[#4B5875]">/year</span>
                     </div>
-                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-1.5 tabular-nums">
-                      + {gstPct}% GST = ₹{formatINRPlain(totalWithGst)} · just ₹{monthlyEq}/month
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-[46px] sm:text-[58px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                        ₹{basePriceLabel}
+                      </span>
+                      <span className="text-lg sm:text-xl font-bold text-[#0B1B3F]">/year</span>
+                    </div>
+                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-1.5 tabular-nums font-medium">
+                      + {gstPct}% GST = ₹{formatINRPlain(totalWithGst)} · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
                     </div>
                   </div>
-                  <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-3.5 py-2.5 text-sm sm:text-[15px]">
-                    Less than 1 chai a day
+                  <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-4 py-2.5 text-sm sm:text-[15px] border border-[#BBF7D0]">
+                    Limited Launch Offer · Flat ₹3,001 Off
                   </div>
                 </div>
 

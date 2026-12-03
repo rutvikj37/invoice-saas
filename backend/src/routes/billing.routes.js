@@ -127,7 +127,7 @@ export async function getActivePlan() {
     `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages FROM platform_config WHERE id = 1 LIMIT 1`
   ).catch(() => []);
   const cfg = rows[0] || {};
-  const priceInr = Number(cfg.annual_base_price ?? 999);
+  const priceInr = Number(cfg.annual_base_price ?? 1999);
   const gstPct = Number(cfg.gst_rate ?? 18);
   const aiCredits = Number(cfg.default_ai_pages ?? 100);
   const days = Number(cfg.subscription_days ?? 365);
@@ -171,7 +171,7 @@ router.get('/public-config', async (_req, res, next) => {
     );
     res.json({
       config: rows[0] || {
-        annual_base_price: 999,
+        annual_base_price: 1999,
         gst_rate: 18,
         subscription_days: 365,
         default_ai_pages: 100,

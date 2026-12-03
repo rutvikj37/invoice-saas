@@ -210,7 +210,7 @@ export function BillingPage() {
               className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
             >
               <RefreshCw className="w-4 h-4" />
-              <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 999)})`}</span>
+              <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 1999)})`}</span>
             </button>
           </div>
         </div>

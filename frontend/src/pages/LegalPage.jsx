@@ -5,7 +5,7 @@ import { apiRequest } from '../api/client.js';
 
 export function LegalPage({ type = 'privacy' }) {
   const [supportEmail, setSupportEmail] = useState('billing@techxsolutions.io');
-  const [price, setPrice] = useState(999);
+  const [price, setPrice] = useState(1999);
   const [gst, setGst] = useState(18);
 
   useEffect(() => {

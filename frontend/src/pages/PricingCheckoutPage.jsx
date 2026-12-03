@@ -12,7 +12,7 @@ export function PricingCheckoutPage() {
   const [plan, setPlan] = useState({
     code: 'STARTER_ANNUAL',
     name: 'TechX Annual Plan',
-    priceInr: 999,
+    priceInr: 1999,
     gstPct: 18,
     aiCredits: 100,
     features: [
@@ -31,7 +31,7 @@ export function PricingCheckoutPage() {
       .catch(() => {});
   }, []);
 
-  const subtotal = Number(plan.priceInr || 999);
+  const subtotal = Number(plan.priceInr || 1999);
   const gstPct = Number(plan.gstPct || 18);
   const gst = Number(((subtotal * gstPct) / 100).toFixed(2));
   const total = Number((subtotal + gst).toFixed(2));
