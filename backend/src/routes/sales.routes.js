@@ -415,6 +415,8 @@ router.get('/:id/eway-bill', async (req, res, next) => {
   }
 });
 
+const ALLOWED_TEMPLATES = ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'];
+
 router.patch('/:id/template', requirePermission('sales.write'), async (req, res, next) => {
   try {
     const rows = await query(`SELECT id FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`, [
@@ -426,12 +428,13 @@ router.patch('/:id/template', requirePermission('sales.write'), async (req, res,
     if (!pdfSettings || typeof pdfSettings !== 'object') {
       return res.status(400).json({ error: 'Valid pdfSettingsJson object is required.' });
     }
-    const templateStyle = String(pdfSettings.template || 'MODERN').slice(0, 30);
+    const rawTpl = String(pdfSettings.template || 'MODERN').toUpperCase().slice(0, 30);
+    const templateStyle = ALLOWED_TEMPLATES.includes(rawTpl) ? rawTpl : 'MODERN';
     await query(
       `UPDATE sales_invoices SET template_style = ?, pdf_settings_json = ? WHERE id = ? AND company_id = ?`,
-      [templateStyle, JSON.stringify(pdfSettings), req.params.id, req.company.id]
+      [templateStyle, JSON.stringify({ ...pdfSettings, template: templateStyle }), req.params.id, req.company.id]
     );
-    res.json({ success: true, templateStyle, pdfSettingsJson: pdfSettings });
+    res.json({ success: true, templateStyle, pdfSettingsJson: { ...pdfSettings, template: templateStyle } });
   } catch (err) {
     next(err);
   }

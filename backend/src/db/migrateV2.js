@@ -93,6 +93,12 @@ export async function ensureV2Schema() {
     ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY', 'SALES_RECEIPT', 'QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN', 'CREDIT_NOTE', 'DEBIT_NOTE'],
     'TAX_INVOICE'
   );
+  await ensureEnum(
+    'sales_invoices',
+    'template_style',
+    ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'],
+    'MODERN'
+  );
   await addColumns('sales_invoices', [
     ['sub_title', 'ADD COLUMN sub_title VARCHAR(200) NULL'],
     ['po_number', 'ADD COLUMN po_number VARCHAR(80) NULL'],
