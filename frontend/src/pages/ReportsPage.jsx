@@ -121,9 +121,14 @@ function GstReports() {
     triggerDownload(jsonText, 'techx-gstr1-export.json', 'application/json;charset=utf-8;');
   };
 
+  const exportEinvoiceJson = async () => {
+    const jsonText = await apiRequest('/reports/export/einvoice', { rawText: true });
+    triggerDownload(jsonText, 'techx-einvoice-irn.json', 'application/json;charset=utf-8;');
+  };
+
   const exportTallyXml = async () => {
     const xml = await apiRequest('/reports/export/tally-xml', { rawText: true });
-    triggerDownload(xml, 'techx-tally-vouchers.xml', 'application/xml;charset=utf-8;');
+    triggerDownload(xml, 'techx-tally-prime-vouchers.xml', 'application/xml;charset=utf-8;');
   };
 
   if (!data) return <div className="py-12 text-center text-light-on-surface-variant">Loading GST reports...</div>;
@@ -154,8 +159,11 @@ function GstReports() {
           <button type="button" onClick={exportGstr1Json} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <FileJson className="w-4 h-4 text-light-primary" /> GSTR-1 JSON
           </button>
+          <button type="button" onClick={exportEinvoiceJson} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
+            <FileJson className="w-4 h-4 text-light-primary" /> e-Invoice (IRN) JSON
+          </button>
           <button type="button" onClick={exportTallyXml} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-            <FileCode2 className="w-4 h-4" /> Tally XML
+            <FileCode2 className="w-4 h-4" /> Tally Prime XML
           </button>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { createNotification, logAudit } from '../services/auditService.js';
 import { sendInvoiceEmail } from '../services/mailService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
 import { buildEwayBillJson } from '../services/ewayBillService.js';
+import { buildEinvoiceIrnJson } from '../services/einvoiceService.js';
 import {
   ALL_DOC_TYPES,
   CONVERTIBLE_DOC_TYPES,
@@ -409,6 +410,24 @@ router.get('/:id/eway-bill', async (req, res, next) => {
     const safeNo = String(doc.invoice.invoice_number || doc.invoice.id).replace(/[^\w.-]+/g, '_');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="eway-bill-${safeNo}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/e-invoice', async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const payload = buildEinvoiceIrnJson({
+      company: req.company,
+      invoice: doc.invoice,
+      items: doc.items,
+    });
+    const safeNo = String(doc.invoice.invoice_number || doc.invoice.id).replace(/[^\w.-]+/g, '_');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="e-invoice-${safeNo}.json"`);
     res.send(JSON.stringify(payload, null, 2));
   } catch (err) {
     next(err);

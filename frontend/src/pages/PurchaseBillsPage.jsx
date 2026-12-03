@@ -179,6 +179,20 @@ export function PurchaseBillsPage() {
     URL.revokeObjectURL(url);
   };
 
+  const handleExportTallyXml = async () => {
+    const qs = new URLSearchParams({ type: 'purchases' });
+    if (fromDate) qs.set('from', fromDate);
+    if (toDate) qs.set('to', toDate);
+    const xml = await apiRequest(`/reports/export/tally-xml?${qs.toString()}`);
+    const blob = new Blob([xml], { type: 'application/xml;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'techx-purchases-tally-prime.xml';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -189,6 +203,9 @@ export function PurchaseBillsPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <button type="button" onClick={handleExport} className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <Download className="w-4 h-4" /> Export CSV
+          </button>
+          <button type="button" onClick={handleExportTallyXml} className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
+            <Download className="w-4 h-4 text-light-primary" /> Tally XML
           </button>
           {can('purchases.write') && <ExcelImportButton entity="purchase_bills" onImported={() => load()} />}
           <Link to="/purchases/scanner" className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">

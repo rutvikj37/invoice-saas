@@ -7,26 +7,14 @@ import { requireAuth, requireCompany, requirePermission } from '../middleware/au
 import { REPORT_CATALOG, reportsToCsv, runBusinessReport } from '../services/businessReports.js';
 import { parseGstr2bInput, reconcileGstr2bWithPurchases } from '../services/gstr2bService.js';
 import { sendReportEmail } from '../services/mailService.js';
+import { buildTallyPrimeXml } from '../services/tallyXmlService.js';
+import { buildBulkEinvoiceIrnJson } from '../services/einvoiceService.js';
 
 const uploadGstr2b = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const router = Router();
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => (req.path === '/dashboard' ? next() : requirePermission('reports.view')(req, res, next)));
-
-function escapeXml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function fmtTallyDate(dateStr) {
-  const d = String(dateStr || '').slice(0, 10).replace(/-/g, '');
-  return /^\d{8}$/.test(d) ? d : new Date().toISOString().slice(0, 10).replace(/-/g, '');
-}
 
 function fmtGstDate(dateStr) {
   const s = String(dateStr || '').slice(0, 10);
@@ -436,107 +424,67 @@ router.post('/business/:key/email', async (req, res, next) => {
 router.get('/export/tally-xml', async (req, res, next) => {
   try {
     const cid = req.company.id;
-    const sales = await query(
-      `SELECT si.*, p.name AS party_name
+    const type = String(req.query.type || 'all').toLowerCase();
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+
+    const salesParams = [cid];
+    let salesSql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.state_name AS place_of_supply_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
-       ORDER BY si.invoice_date ASC`,
-      [cid]
-    );
-    const purchases = await query(
-      `SELECT pb.*, p.name AS vendor_name
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})`;
+    if (from) { salesSql += ` AND si.invoice_date >= ?`; salesParams.push(from); }
+    if (to) { salesSql += ` AND si.invoice_date <= ?`; salesParams.push(to); }
+    salesSql += ` ORDER BY si.invoice_date ASC, si.id ASC`;
+
+    const purParams = [cid];
+    let purSql = `SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
        FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-       WHERE pb.company_id = ? AND pb.status = 'APPROVED'
-       ORDER BY pb.bill_date ASC`,
-      [cid]
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED'`;
+    if (from) { purSql += ` AND pb.bill_date >= ?`; purParams.push(from); }
+    if (to) { purSql += ` AND pb.bill_date <= ?`; purParams.push(to); }
+    purSql += ` ORDER BY pb.bill_date ASC, pb.id ASC`;
+
+    const [sales, purchases] = await Promise.all([
+      type === 'purchases' ? Promise.resolve([]) : query(salesSql, salesParams),
+      type === 'sales' ? Promise.resolve([]) : query(purSql, purParams),
+    ]);
+
+    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases });
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="techx-tally-prime-${type}.xml"`);
+    res.send(xml);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export/einvoice', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+    const params = [cid];
+    let sql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address, p.city AS party_city, p.pincode AS party_pincode
+       FROM sales_invoices si
+       JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED'
+         AND si.doc_type IN ('TAX_INVOICE', 'EXPORT', 'CREDIT_NOTE', 'DEBIT_NOTE')`;
+    if (from) { sql += ` AND si.invoice_date >= ?`; params.push(from); }
+    if (to) { sql += ` AND si.invoice_date <= ?`; params.push(to); }
+    sql += ` ORDER BY si.invoice_date ASC, si.id ASC`;
+
+    const invoices = await query(sql, params);
+    const entries = await Promise.all(
+      invoices.map(async (inv) => ({
+        invoice: inv,
+        items: await query(`SELECT * FROM sales_invoice_items WHERE invoice_id = ? ORDER BY sort_order ASC, id ASC`, [inv.id]),
+      }))
     );
 
-    const vouchers = [];
-    for (const s of sales) {
-      const vType = s.doc_type === 'CREDIT_NOTE' ? 'Credit Note' : s.doc_type === 'DEBIT_NOTE' ? 'Debit Note' : 'Sales';
-      const total = Number(s.grand_total || 0).toFixed(2);
-      const taxable = Number(s.taxable_total || 0).toFixed(2);
-      const cgst = Number(s.cgst_total || 0).toFixed(2);
-      const sgst = Number(s.sgst_total || 0).toFixed(2);
-      const igst = Number(s.igst_total || 0).toFixed(2);
-      vouchers.push(`
-      <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="${vType}" ACTION="Create">
-          <DATE>${fmtTallyDate(s.invoice_date)}</DATE>
-          <VOUCHERTYPENAME>${vType}</VOUCHERTYPENAME>
-          <VOUCHERNUMBER>${escapeXml(s.invoice_number)}</VOUCHERNUMBER>
-          <PARTYLEDGERNAME>${escapeXml(s.party_name)}</PARTYLEDGERNAME>
-          <NARRATION>${escapeXml(s.notes || `${vType} ${s.invoice_number}`)}</NARRATION>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>${escapeXml(s.party_name)}</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-            <AMOUNT>-${total}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>Sales GST Account</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-            <AMOUNT>${taxable}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output IGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-        </VOUCHER>
-      </TALLYMESSAGE>`);
-    }
-
-    for (const p of purchases) {
-      const total = Number(p.grand_total || 0).toFixed(2);
-      const taxable = Number(p.taxable_total || 0).toFixed(2);
-      const cgst = Number(p.cgst_total || 0).toFixed(2);
-      const sgst = Number(p.sgst_total || 0).toFixed(2);
-      const igst = Number(p.igst_total || 0).toFixed(2);
-      vouchers.push(`
-      <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="Purchase" ACTION="Create">
-          <DATE>${fmtTallyDate(p.bill_date)}</DATE>
-          <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
-          <VOUCHERNUMBER>${escapeXml(p.bill_number)}</VOUCHERNUMBER>
-          <REFERENCE>${escapeXml(p.vendor_invoice_no)}</REFERENCE>
-          <PARTYLEDGERNAME>${escapeXml(p.vendor_name)}</PARTYLEDGERNAME>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>${escapeXml(p.vendor_name)}</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-            <AMOUNT>${total}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>Purchase GST Account</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-            <AMOUNT>-${taxable}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input CGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input SGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input IGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-        </VOUCHER>
-      </TALLYMESSAGE>`);
-    }
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<ENVELOPE>
-  <HEADER>
-    <TALLYREQUEST>Import Data</TALLYREQUEST>
-  </HEADER>
-  <BODY>
-    <IMPORTDATA>
-      <REQUESTDESC>
-        <REPORTNAME>Vouchers</REPORTNAME>
-        <STATICVARIABLES>
-          <SVCURRENTCOMPANY>${escapeXml(req.company.legal_name)}</SVCURRENTCOMPANY>
-        </STATICVARIABLES>
-      </REQUESTDESC>
-      <REQUESTDATA>${vouchers.join('\n')}
-      </REQUESTDATA>
-    </IMPORTDATA>
-  </BODY>
-</ENVELOPE>`;
-
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="techx-tally-vouchers.xml"');
-    res.send(xml);
+    const payload = buildBulkEinvoiceIrnJson({ company: req.company, entries });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="techx-einvoice-irn.json"');
+    res.send(JSON.stringify(payload, null, 2));
   } catch (err) {
     next(err);
   }

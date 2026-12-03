@@ -90,6 +90,14 @@ export function SalesListPage({ mode = 'SALES' }) {
     downloadText(csv, 'techx-sales-register.csv');
   };
 
+  const handleExportTallyXml = async () => {
+    const qs = new URLSearchParams({ type: 'sales' });
+    if (fromDate) qs.set('from', fromDate);
+    if (toDate) qs.set('to', toDate);
+    const xml = await apiRequest(`/reports/export/tally-xml?${qs.toString()}`);
+    downloadText(xml, 'techx-sales-tally-prime.xml', 'application/xml;charset=utf-8;');
+  };
+
   const title = cfg.title;
 
   return (
@@ -100,14 +108,26 @@ export function SalesListPage({ mode = 'SALES' }) {
           <p className="text-body-md text-light-on-surface-variant">{cfg.description}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {mode === 'SALES' && can('reports.view') && <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>}
+          {mode === 'SALES' && can('reports.view') && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportTallyXml}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
+              >
+                <Download className="w-4 h-4 text-light-primary" />
+                <span>Tally XML</span>
+              </button>
+            </>
+          )}
           {can('sales.write') && <ExcelImportButton entity="sales_invoices" onImported={load} />}
           {can('sales.write') && <Link
             to={`/sales/new?docType=${createDocType}`}

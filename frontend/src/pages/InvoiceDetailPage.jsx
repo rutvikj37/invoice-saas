@@ -196,6 +196,16 @@ export function InvoiceDetailPage() {
               <FileJson className="w-4 h-4 text-light-primary" /> E-Way JSON
             </button>
           )}
+          {invoice.status === 'FINALIZED' && ['TAX_INVOICE', 'EXPORT', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(invoice.doc_type) && (
+            <button
+              type="button"
+              onClick={() => openBlob(`/sales/${id}/e-invoice`, `e-invoice-${invoice.invoice_number.replace(/[^\w.-]+/g, '_')}.json`).catch((e) => setFeedback(e.message))}
+              className={btn}
+              title="Download NIC GST e-Invoice (IRN) v1.1 JSON"
+            >
+              <FileJson className="w-4 h-4 text-light-primary" /> e-Invoice JSON
+            </button>
+          )}
           <button type="button" onClick={() => printDocument(company?.pdf_settings_json)} className={btn}>
             <Printer className="w-4 h-4" /> Print
           </button>
