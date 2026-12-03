@@ -9,6 +9,9 @@ import { parseGstr2bInput, reconcileGstr2bWithPurchases } from '../services/gstr
 import { sendReportEmail } from '../services/mailService.js';
 import { buildTallyPrimeXml } from '../services/tallyXmlService.js';
 import { buildBulkEinvoiceIrnJson } from '../services/einvoiceService.js';
+import { renderInvoicePdf } from '../services/pdfService.js';
+import { loadRenderableInvoice } from '../services/salesDocumentService.js';
+import { buildZipBuffer } from '../services/zipArchive.js';
 
 const uploadGstr2b = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -485,6 +488,72 @@ router.get('/export/einvoice', async (req, res, next) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="techx-einvoice-irn.json"');
     res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ZIP_ALLOWED_DOC_TYPES = new Set([
+  'TAX_INVOICE', 'RETAIL_INVOICE', 'BILL_OF_SUPPLY', 'EXPORT',
+  'SALES_RECEIPT', 'CREDIT_NOTE', 'DEBIT_NOTE',
+  'QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN',
+]);
+
+router.get('/export/invoices-zip', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+    const rawDocType = String(req.query.docType || '').toUpperCase().trim();
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
+
+    const params = [cid];
+    let docFilter = `si.doc_type IN (${SALES_DOC_SQL})`;
+    if (rawDocType && rawDocType !== 'ALL' && rawDocType !== 'SALES') {
+      if (!ZIP_ALLOWED_DOC_TYPES.has(rawDocType)) {
+        return res.status(400).json({ error: `Unsupported document type: ${rawDocType}` });
+      }
+      docFilter = `si.doc_type = ?`;
+      params.push(rawDocType);
+    }
+
+    let sql = `SELECT si.id, si.invoice_number, si.invoice_date, p.name AS party_name
+       FROM sales_invoices si
+       JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND ${docFilter}`;
+    if (from) { sql += ` AND si.invoice_date >= ?`; params.push(from); }
+    if (to) { sql += ` AND si.invoice_date <= ?`; params.push(to); }
+    sql += ` ORDER BY si.invoice_date ASC, si.id ASC LIMIT ${limit}`;
+
+    const rows = await query(sql, params);
+    if (!rows.length) {
+      return res.status(404).json({ error: 'No finalized invoices found for the selected filter.' });
+    }
+
+    const entries = [];
+    for (const r of rows) {
+      const rendered = await loadRenderableInvoice({ id: r.id, companyId: cid });
+      if (!rendered) continue;
+      const pdf = await renderInvoicePdf(rendered.invoice, rendered.items);
+      const safeNum = String(r.invoice_number || `INV-${r.id}`).replace(/[^A-Za-z0-9._-]+/g, '-');
+      const safeParty = String(r.party_name || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-|-$/g, '').slice(0, 28);
+      const fileName = safeParty ? `${safeNum}_${safeParty}.pdf` : `${safeNum}.pdf`;
+      entries.push({
+        name: fileName,
+        data: pdf,
+        mtime: r.invoice_date ? new Date(r.invoice_date) : new Date(),
+      });
+    }
+
+    if (!entries.length) {
+      return res.status(404).json({ error: 'No renderable invoices found.' });
+    }
+
+    const zipBuf = buildZipBuffer(entries);
+    const suffix = [from || 'all', to || ''].filter(Boolean).join('_to_');
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="techx-invoices-${suffix}.zip"`);
+    res.send(zipBuf);
   } catch (err) {
     next(err);
   }

@@ -102,6 +102,8 @@ export function calculateInvoiceTotals({
   shippingCost = 0,
   shippingTaxRate = 0,
   depositAmount = 0,
+  tdsRate = 0,
+  tcsRate = 0,
   items = [],
 }) {
   const compCode = String(companyStateCode || '27').padStart(2, '0');
@@ -206,7 +208,12 @@ export function calculateInvoiceTotals({
 
   const roundedGrand = autoRoundOff ? Math.round(rawGrand) : rawGrand;
   const roundOff = round2(roundedGrand - rawGrand);
-  const deposit = round2(Math.min(Math.max(0, Number(depositAmount || 0)), roundedGrand));
+  const safeTdsRate = round2(Math.min(30, Math.max(0, Number(tdsRate || 0))));
+  const tdsAmount = safeTdsRate > 0 ? round2((taxableTotal * safeTdsRate) / 100) : 0;
+  const safeTcsRate = round2(Math.min(10, Math.max(0, Number(tcsRate || 0))));
+  const tcsAmount = safeTcsRate > 0 ? round2((roundedGrand * safeTcsRate) / 100) : 0;
+  const netPayable = round2(Math.max(0, roundedGrand + tcsAmount - tdsAmount));
+  const deposit = round2(Math.min(Math.max(0, Number(depositAmount || 0)), netPayable));
 
   return {
     supplyType,
@@ -222,8 +229,13 @@ export function calculateInvoiceTotals({
     igstTotal,
     roundOff,
     grandTotal: roundedGrand,
+    tdsRate: safeTdsRate,
+    tdsAmount,
+    tcsRate: safeTcsRate,
+    tcsAmount,
+    netPayable,
     depositAmount: deposit,
-    amountDue: round2(roundedGrand - deposit),
+    amountDue: round2(netPayable - deposit),
     items: computedItems,
   };
 }

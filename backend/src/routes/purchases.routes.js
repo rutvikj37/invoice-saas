@@ -270,6 +270,9 @@ async function createPurchaseBillFromPayload({
   aiScanId = null,
   notes = '',
   discountTotal = 0,
+  tdsSection = null,
+  tdsRate = 0,
+  tcsRate = 0,
   autoCreateItems = false,
   items = [],
 }) {
@@ -286,6 +289,8 @@ async function createPurchaseBillFromPayload({
     invoiceDiscountType: 'AMOUNT',
     invoiceDiscountValue: discAmt,
     discountBeforeTax: false,
+    tdsRate,
+    tcsRate,
     items: resolvedItems,
   });
 
@@ -305,6 +310,7 @@ async function createPurchaseBillFromPayload({
       posCode,
       posName,
       calc,
+      tdsSection: tdsSection ? String(tdsSection).slice(0, 20) : null,
       status,
       entrySource,
       aiScanId,
@@ -339,6 +345,9 @@ router.post('/bills', async (req, res, next) => {
       aiScanId = null,
       notes = '',
       discountTotal = 0,
+      tdsSection = null,
+      tdsRate = 0,
+      tcsRate = 0,
       autoCreateItems = false,
       items = [],
     } = req.body;
@@ -371,6 +380,9 @@ router.post('/bills', async (req, res, next) => {
       aiScanId,
       notes,
       discountTotal,
+      tdsSection,
+      tdsRate,
+      tcsRate,
       autoCreateItems: Boolean(autoCreateItems),
       items,
     });

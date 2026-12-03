@@ -42,6 +42,8 @@ const blank = () => ({
   supplyType: 'INTRA_STATE',
   itcEligible: true,
   paymentMode: 'UPI',
+  tdsSection: '',
+  tdsRate: 0,
   notes: '',
   recurringFrequency: 'NONE',
   recurringEndDate: '',
@@ -85,6 +87,8 @@ export function ExpensesPage() {
       supplyType: ex.supply_type || (Number(ex.igst_amount) > 0 ? 'INTER_STATE' : 'INTRA_STATE'),
       itcEligible: Boolean(ex.itc_eligible),
       paymentMode: ex.payment_mode,
+      tdsSection: ex.tds_section || '',
+      tdsRate: Number(ex.tds_rate || 0),
       notes: ex.notes || '',
       recurringFrequency: ex.recurring_frequency || 'NONE',
       recurringEndDate: ex.recurring_end_date ? String(ex.recurring_end_date).slice(0, 10) : '',
@@ -119,6 +123,8 @@ export function ExpensesPage() {
 
   const taxable = Number(form.taxableAmount || 0);
   const gst = Math.round(taxable * Number(form.gstRate || 0)) / 100;
+  const tdsAmount = Math.round(taxable * Number(form.tdsRate || 0)) / 100;
+  const netPayable = Math.max(0, Math.round((taxable + gst - tdsAmount) * 100) / 100);
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data.expenses || []).filter((ex) => {
@@ -250,7 +256,14 @@ export function ExpensesPage() {
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">{formatINR(ex.taxable_amount)}</td>
                 <td className="px-4 py-3 text-right tabular-nums">{formatINR(Number(ex.cgst_amount) + Number(ex.sgst_amount) + Number(ex.igst_amount))}</td>
-                <td className="px-4 py-3 text-right tabular-nums font-medium">{formatINR(ex.total_amount)}</td>
+                <td className="px-4 py-3 text-right tabular-nums font-medium">
+                  <div>{formatINR(ex.total_amount)}</div>
+                  {Number(ex.tds_amount || 0) > 0 && (
+                    <div className="text-label-sm text-light-outline">
+                      TDS {formatINR(ex.tds_amount)} · Net {formatINR(ex.net_payable ?? Math.max(0, Number(ex.total_amount) - Number(ex.tds_amount)))}
+                    </div>
+                  )}
+                </td>
                 <td className="px-4 py-3"><Badge variant={ex.itc_eligible ? 'success' : 'neutral'}>{ex.itc_eligible ? 'ITC' : 'Non-ITC'}</Badge></td>
                 <td className="px-4 py-3 text-body-sm">
                   {ex.recurring_frequency && ex.recurring_frequency !== 'NONE' ? (
@@ -330,9 +343,34 @@ export function ExpensesPage() {
               {PAYMENT_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-md">TDS section (optional)</span>
+            <select
+              value={form.tdsSection}
+              onChange={(e) => {
+                const sec = e.target.value;
+                const rates = { '': 0, '194C': 1, '194C-CO': 2, '194J': 10, '194H': 5, '194I': 10 };
+                setForm((f) => ({ ...f, tdsSection: sec, tdsRate: sec in rates ? rates[sec] : f.tdsRate }));
+              }}
+              className={inputCls}
+            >
+              <option value="">None (No TDS)</option>
+              <option value="194C">194C — Contractor Ind/HUF (1%)</option>
+              <option value="194C-CO">194C — Contractor Co/Firm (2%)</option>
+              <option value="194J">194J — Professional / Tech (10%)</option>
+              <option value="194H">194H — Commission (5%)</option>
+              <option value="194I">194I — Rent (10%)</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-md">TDS % (on taxable)</span>
+            <input type="number" min="0" max="30" step="0.01" value={form.tdsRate} onChange={(e) => setForm({ ...form, tdsRate: Number(e.target.value) })} className={inputCls} />
+          </label>
           <div className="flex flex-col justify-end text-body-sm">
-            <span className="text-light-on-surface-variant">GST {formatINR(gst)} · Total</span>
-            <span className="font-title text-title-md tabular-nums">{formatINR(taxable + gst)}</span>
+            <span className="text-light-on-surface-variant">
+              GST {formatINR(gst)}{tdsAmount > 0 ? ` · −TDS ${formatINR(tdsAmount)}` : ''} · {tdsAmount > 0 ? 'Net Payable' : 'Total'}
+            </span>
+            <span className="font-title text-title-md tabular-nums">{formatINR(netPayable)}</span>
           </div>
           <label className="flex flex-col gap-1 sm:col-span-3">
             <span className="font-label text-label-md">Notes</span>

@@ -80,6 +80,8 @@ export async function prepareSalesDocument(company, body, { excludeInvoiceId = n
     shippingCost: Number(body.shippingCost || 0),
     shippingTaxRate: Number(body.shippingTaxRate || 0),
     depositAmount: Number(body.depositAmount || 0),
+    tdsRate: Number(body.tdsRate || 0),
+    tcsRate: Number(body.tcsRate || 0),
     items,
   });
 
@@ -117,6 +119,7 @@ export async function prepareSalesDocument(company, body, { excludeInvoiceId = n
     currencyCode,
     exchangeRate: currencyCode === (company.currency_code || 'INR') ? 1 : Math.max(0.000001, Number(body.exchangeRate || 1)),
     receiptPaymentMode: docType === 'SALES_RECEIPT' ? receiptPaymentMode : null,
+    tdsSection: Number(calc.tdsRate || 0) > 0 && body.tdsSection ? String(body.tdsSection).trim().slice(0, 20) : null,
     templateStyle: body.templateStyle || company.invoice_template || 'MODERN',
     pdfSettingsJson:
       body.pdfSettingsJson !== undefined && body.pdfSettingsJson !== null
@@ -141,7 +144,8 @@ const HEADER_COLUMNS = `
   round_off, grand_total, status, notes, terms, template_style,
   sub_title, po_number, po_date, shipping_method, salesperson, recipient_name, shipping_address, internal_notes,
   invoice_discount_type, invoice_discount_value, discount_before_tax, invoice_discount_amount,
-  shipping_cost, shipping_tax_rate, shipping_tax_amount, deposit_amount, currency_code, exchange_rate, receipt_payment_mode, pdf_settings_json`;
+  shipping_cost, shipping_tax_rate, shipping_tax_amount, deposit_amount, currency_code, exchange_rate, receipt_payment_mode, pdf_settings_json,
+  tds_section, tds_rate, tds_amount, tcs_rate, tcs_amount`;
 
 function headerValues(prep, invoiceNumber) {
   const c = prep.calc;
@@ -153,6 +157,7 @@ function headerValues(prep, invoiceNumber) {
     prep.subTitle, prep.poNumber, prep.poDate, prep.shippingMethod, prep.salesperson, prep.recipientName, prep.shippingAddress, prep.internalNotes,
     prep.invoiceDiscountType, prep.invoiceDiscountValue, prep.discountBeforeTax, c.invoiceDiscountAmount,
     c.shippingCost, c.shippingTaxRate, c.shippingTaxAmount, c.depositAmount, prep.currencyCode, prep.exchangeRate, prep.receiptPaymentMode, prep.pdfSettingsJson,
+    prep.tdsSection, c.tdsRate, c.tdsAmount, c.tcsRate, c.tcsAmount,
   ];
 }
 
@@ -188,7 +193,8 @@ export async function applyStock(conn, companyId, docType, lines, direction = -1
 
 /** Records the automatic full payment that makes a sales receipt "paid". */
 async function recordReceiptPayment(conn, companyId, invoiceId, prep, userId, invoiceNumber) {
-  const amount = round2(prep.calc.grandTotal - prep.calc.depositAmount);
+  const netPayable = prep.calc.netPayable ?? prep.calc.grandTotal;
+  const amount = round2(netPayable - prep.calc.depositAmount);
   if (amount <= 0) return 0;
   await conn.execute(
     `INSERT INTO payments (company_id, direction, party_id, sales_invoice_id, payment_date, amount, payment_mode, reference_no, notes, created_by)
@@ -216,13 +222,14 @@ export async function insertSalesDocument(conn, company, prep, userId) {
 
   const token = crypto.randomBytes(12).toString('hex');
   const finalized = prep.status === 'FINALIZED';
+  const netPayable = prep.calc.netPayable ?? prep.calc.grandTotal;
   const [ins] = await conn.execute(
     `INSERT INTO sales_invoices (company_id, financial_year, ${HEADER_COLUMNS},
        paid_amount, balance_due, payment_status, source_doc_id, recurring_schedule_id, public_token, created_by, finalized_at)
      VALUES (?, ?, ${HEADER_COLUMNS.split(',').map(() => '?').join(', ')}, 0, ?, 'UNPAID', ?, ?, ?, ?, ?)`,
     [
       company.id, fresh.financial_year, ...headerValues(prep, invoiceNumber),
-      prep.calc.grandTotal, prep.sourceDocId, prep.recurringScheduleId, token, userId, finalized ? new Date() : null,
+      netPayable, prep.sourceDocId, prep.recurringScheduleId, token, userId, finalized ? new Date() : null,
     ]
   );
   const invoiceId = ins.insertId;
@@ -234,10 +241,10 @@ export async function insertSalesDocument(conn, company, prep, userId) {
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, invoiceId, prep, userId, invoiceNumber)));
     }
-    const ps = paymentState(prep.calc.grandTotal, paid);
+    const ps = paymentState(netPayable, paid);
     await conn.execute(`UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [paid, ps.balance, ps.status, invoiceId]);
   } else if (prep.calc.depositAmount > 0) {
-    const ps = paymentState(prep.calc.grandTotal, prep.calc.depositAmount);
+    const ps = paymentState(netPayable, prep.calc.depositAmount);
     await conn.execute(`UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [prep.calc.depositAmount, ps.balance, ps.status, invoiceId]);
   }
 
@@ -264,7 +271,7 @@ export async function updateSalesDocument(conn, company, existing, prep, userId)
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, existing.id, prep, userId, invoiceNumber)));
     }
   }
-  const ps = paymentState(prep.calc.grandTotal, paid);
+  const ps = paymentState(prep.calc.netPayable ?? prep.calc.grandTotal, paid);
   await conn.execute(`UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [paid, ps.balance, ps.status, existing.id]);
   return { invoiceId: existing.id, invoiceNumber };
 }
@@ -292,6 +299,9 @@ export function payloadFromStored(inv, items, overrides = {}) {
     shippingCost: inv.shipping_cost,
     shippingTaxRate: inv.shipping_tax_rate,
     depositAmount: 0,
+    tdsSection: inv.tds_section || null,
+    tdsRate: Number(inv.tds_rate || 0),
+    tcsRate: Number(inv.tcs_rate || 0),
     currencyCode: inv.currency_code,
     exchangeRate: inv.exchange_rate,
     templateStyle: inv.template_style,

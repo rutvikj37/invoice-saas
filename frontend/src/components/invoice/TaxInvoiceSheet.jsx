@@ -92,6 +92,11 @@ export function TaxInvoiceSheet({
   const totalGst = cgstTotal + sgstTotal + igstTotal;
   const roundOff = Number(invoice.round_off || 0);
   const grandTotal = Number(invoice.grand_total || 0);
+  const tdsRate = Number(invoice.tds_rate || 0);
+  const tdsAmount = Number(invoice.tds_amount || 0);
+  const tcsRate = Number(invoice.tcs_rate || 0);
+  const tcsAmount = Number(invoice.tcs_amount || 0);
+  const netPayable = Math.max(0, grandTotal + tcsAmount - tdsAmount);
   const invDiscount = Number(invoice.invoice_discount_amount || 0);
   const shippingCost = Number(invoice.shipping_cost || 0);
   const deposit = Number(invoice.deposit_amount || 0);
@@ -100,7 +105,7 @@ export function TaxInvoiceSheet({
   const isQuote = ['QUOTATION', 'PROFORMA'].includes(docType);
   const isChallan = docType === 'DELIVERY_CHALLAN';
   const isPO = docType === 'PURCHASE_ORDER';
-  const payableAmount = Number(invoice.balance_due ?? grandTotal ?? 0);
+  const payableAmount = Number(invoice.balance_due ?? netPayable ?? 0);
   const [upiQrSrc, setUpiQrSrc] = useState('');
 
   useEffect(() => {
@@ -396,6 +401,30 @@ export function TaxInvoiceSheet({
                     </td>
                     <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1.5 text-right font-bold tabular-nums`}>{num(grandTotal)}</td>
                   </tr>
+                  {tdsAmount > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>
+                        Less: TDS ({invoice.tds_section ? `${invoice.tds_section} @ ` : ''}{tdsRate}%)
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(-tdsAmount)}</td>
+                    </tr>
+                  )}
+                  {tcsAmount > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>
+                        Add: TCS ({tcsRate}%)
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(tcsAmount)}</td>
+                    </tr>
+                  )}
+                  {(tdsAmount > 0 || tcsAmount > 0) && (
+                    <tr style={fill}>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1.5 font-bold`}>
+                        Net Receivable {currency !== 'INR' ? `(${currency})` : `(${currencySymbol('INR').trim()})`}
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1.5 text-right font-bold tabular-nums`}>{num(netPayable)}</td>
+                    </tr>
+                  )}
                   {deposit > 0 && (
                     <tr>
                       <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>{L.deposit}</td>

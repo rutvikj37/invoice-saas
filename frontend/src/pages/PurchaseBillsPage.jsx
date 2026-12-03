@@ -672,6 +672,9 @@ export function ManualPurchasePage() {
   const [dueDate, setDueDate] = useState('');
   const [stateCode, setStateCode] = useState('27');
   const [notes, setNotes] = useState('');
+  const [tdsSection, setTdsSection] = useState('');
+  const [tdsRate, setTdsRate] = useState(0);
+  const [tcsRate, setTcsRate] = useState(0);
   const [items, setItems] = useState([emptyPurchaseLine()]);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -691,7 +694,7 @@ export function ManualPurchasePage() {
   }, []);
 
   const summary = useMemo(() => {
-    return items.reduce(
+    const sums = items.reduce(
       (acc, it) => {
         const taxable = Number(it.qty || 0) * Number(it.rate || 0);
         const gst = (taxable * Number(it.gstRate || 0)) / 100;
@@ -702,7 +705,12 @@ export function ManualPurchasePage() {
       },
       { taxable: 0, gst: 0, total: 0 }
     );
-  }, [items]);
+    const grand = Math.round(sums.total);
+    const tds = Math.round(((sums.taxable * Number(tdsRate || 0)) / 100) * 100) / 100;
+    const tcs = Math.round(((grand * Number(tcsRate || 0)) / 100) * 100) / 100;
+    const netPayable = Math.max(0, Math.round((grand + tcs - tds) * 100) / 100);
+    return { ...sums, grand, tds, tcs, netPayable };
+  }, [items, tdsRate, tcsRate]);
 
   const updateLine = (idx, patch) => {
     setItems((prev) => prev.map((line, i) => (i === idx ? { ...line, ...patch } : line)));
@@ -723,6 +731,9 @@ export function ManualPurchasePage() {
           placeOfSupplyCode: stateCode,
           entrySource: 'MANUAL',
           notes,
+          tdsSection: Number(tdsRate || 0) > 0 && tdsSection ? tdsSection : null,
+          tdsRate: Number(tdsRate || 0),
+          tcsRate: Number(tcsRate || 0),
           items: items.map((it) => ({
             itemId: it.itemId || undefined,
             itemName: it.itemName,
@@ -788,6 +799,37 @@ export function ManualPurchasePage() {
             <span className="font-label text-label-md">Notes</span>
             <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional remarks" className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
           </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-md">TDS Section (optional)</span>
+            <select
+              value={tdsSection}
+              onChange={(e) => {
+                const sec = e.target.value;
+                setTdsSection(sec);
+                const rates = { '': 0, '194C': 1, '194C-CO': 2, '194J': 10, '194H': 5, '194I': 10, '194Q': 0.1 };
+                if (sec in rates) setTdsRate(rates[sec]);
+              }}
+              className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
+            >
+              <option value="">None (No TDS)</option>
+              <option value="194C">194C — Contractor Ind/HUF (1%)</option>
+              <option value="194C-CO">194C — Contractor Co/Firm (2%)</option>
+              <option value="194J">194J — Professional / Tech (10%)</option>
+              <option value="194H">194H — Commission (5%)</option>
+              <option value="194I">194I — Rent (10%)</option>
+              <option value="194Q">194Q — Purchase Goods (0.1%)</option>
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md">TDS %</span>
+              <input type="number" min="0" max="30" step="0.01" value={tdsRate} onChange={(e) => setTdsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md">TCS %</span>
+              <input type="number" min="0" max="10" step="0.01" value={tcsRate} onChange={(e) => setTcsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+            </label>
+          </div>
         </div>
 
         <div className="pt-3 border-t border-light-outline-variant flex flex-col gap-3">
@@ -861,7 +903,10 @@ export function ManualPurchasePage() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-light-outline-variant">
           <div className="font-title text-title-md tabular-nums">
-            Taxable: {formatINR(summary.taxable)} · GST: {formatINR(summary.gst)} · Total: {formatINR(Math.round(summary.total))}
+            Taxable: {formatINR(summary.taxable)} · GST: {formatINR(summary.gst)} · Total: {formatINR(summary.grand)}
+            {summary.tds > 0 && <span className="text-light-error"> · −TDS: {formatINR(summary.tds)}</span>}
+            {summary.tcs > 0 && <span className="text-light-primary"> · +TCS: {formatINR(summary.tcs)}</span>}
+            {(summary.tds > 0 || summary.tcs > 0) && <span> · Net Payable: {formatINR(summary.netPayable)}</span>}
           </div>
           <div className="flex gap-3">
             <Link to="/purchases/bills" className="h-10 px-4 rounded-md border border-light-outline-variant inline-flex items-center font-label text-label-md">Cancel</Link>

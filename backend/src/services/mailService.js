@@ -214,6 +214,48 @@ export async function sendTopupInvoiceEmail({ to, buyerName, invoiceNumber, topu
   });
 }
 
+export async function sendSubscriptionInvoiceEmail({ to, buyerName, invoiceNumber, subscription, pdfBuffer }) {
+  const baseAmt = Number(subscription.amount_inr || 0);
+  const gstAmt = Number(subscription.gst_inr || 0);
+  const totalAmt = Number(subscription.total_inr || baseAmt + gstAmt);
+  const totalStr = totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const subject = `Invoice ${invoiceNumber} — ${subscription.plan_name || 'TechX Annual Plan'}`;
+  const text = [
+    `Hello ${buyerName || 'Customer'},`,
+    '',
+    `Thank you for your subscription (${subscription.plan_name || 'TechX Annual Plan'}).`,
+    `Invoice No: ${invoiceNumber}`,
+    `Total Paid (incl. GST): ₹${totalStr}`,
+    `Payment ID: ${subscription.razorpay_payment_id || '—'}`,
+    '',
+    'Your GST tax invoice PDF is attached to this email.',
+  ].join('\n');
+  const html = `
+    <div style="font-family: 'IBM Plex Sans', Arial, sans-serif; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; padding: 24px; color: #0f172a;">
+      <div style="font-weight: 700; font-size: 16px; color: #991b1b; margin-bottom: 12px;">TechX Invoice AI — Subscription Tax Invoice</div>
+      <p style="font-size: 14px;">Hello ${buyerName || 'Customer'},</p>
+      <p style="font-size: 14px;">Your workspace subscription <strong>${subscription.plan_name || 'TechX Annual Plan'}</strong> is active.</p>
+      <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
+        <tr><td style="padding: 6px 0; color: #64748b;">Invoice Number</td><td style="padding: 6px 0; font-family: monospace; font-weight: 600; text-align: right;">${invoiceNumber}</td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b;">Base Amount</td><td style="padding: 6px 0; text-align: right;">₹${baseAmt.toFixed(2)}</td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b;">GST</td><td style="padding: 6px 0; text-align: right;">₹${gstAmt.toFixed(2)}</td></tr>
+        <tr style="border-top: 1px solid #e2e8f0;"><td style="padding: 8px 0; font-weight: 700;">Total Paid</td><td style="padding: 8px 0; font-weight: 700; text-align: right;">₹${totalStr}</td></tr>
+        <tr><td style="padding: 4px 0; color: #64748b;">Payment Ref</td><td style="padding: 4px 0; font-family: monospace; text-align: right;">${subscription.razorpay_payment_id || '—'}</td></tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; margin: 0;">Your GST Tax Invoice PDF (${invoiceNumber}.pdf) is attached for your accounting / ITC records.</p>
+    </div>
+  `;
+  return sendMail({
+    to,
+    subject,
+    text,
+    html,
+    attachments: pdfBuffer
+      ? [{ filename: `${invoiceNumber}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
+      : [],
+  });
+}
+
 export const DEFAULT_EMAIL_SUBJECT = '{doc_type} {invoice_number} from {company_name}';
 export const DEFAULT_EMAIL_BODY = [
   'Dear {customer_name},',

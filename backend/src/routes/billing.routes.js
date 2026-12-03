@@ -4,8 +4,8 @@ import { Router } from 'express';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, signToken, requirePermission } from '../middleware/auth.js';
-import { getMailStatus, sendActivationEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
-import { formatTopupInvoiceNumber, renderTopupInvoicePdf } from '../services/pdfService.js';
+import { getMailStatus, sendActivationEmail, sendSubscriptionInvoiceEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
+import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../services/pdfService.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 
 const router = Router();
@@ -383,10 +383,12 @@ router.post('/activate-account', async (req, res, next) => {
 
       const expiresAt = new Date(Date.now() + Number(order.duration_days || 365) * 24 * 60 * 60 * 1000);
       const [subRes] = await conn.execute(
-        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-         VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-        [user.id, order.plan_code, order.plan_name, order.amount_inr, order.ai_credits_total, order.razorpay_order_id, order.razorpay_payment_id, expiresAt]
+        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+        [user.id, order.plan_code, order.plan_name, order.amount_inr, order.gst_inr || 0, order.total_inr || order.amount_inr, order.ai_credits_total, order.razorpay_order_id, order.razorpay_payment_id, expiresAt]
       );
+      const subInvNo = formatSubscriptionInvoiceNumber({ id: subRes.insertId });
+      await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [subInvNo, subRes.insertId]);
 
       const [existingCompanies] = await conn.execute(`SELECT * FROM companies WHERE owner_user_id = ? LIMIT 1`, [user.id]);
       let company = existingCompanies[0] || null;
@@ -620,18 +622,72 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
 
 export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId }) {
   const plan = await getActivePlan();
-  return withTransaction(async (conn) => {
+  const gstInr = Number(((plan.priceInr * plan.gstPct) / 100).toFixed(2));
+  const totalInr = Number((plan.priceInr + gstInr).toFixed(2));
+  const out = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
     if (existing.length) return { alreadyProcessed: true, subscription: existing[0], plan };
     const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
     const [ins] = await conn.execute(
-      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-       VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-      [userId, plan.code, plan.name, plan.priceInr, plan.aiCredits, orderId, paymentId || '', expiresAt]
+      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+      [userId, plan.code, plan.name, plan.priceInr, gstInr, totalInr, plan.aiCredits, orderId, paymentId || '', expiresAt]
     );
+    const invNo = formatSubscriptionInvoiceNumber({ id: ins.insertId });
+    await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [invNo, ins.insertId]);
     const [created] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [ins.insertId]);
     return { alreadyProcessed: false, subscription: created[0], plan };
   });
+
+  if (!out.alreadyProcessed && out.subscription) {
+    try {
+      const ctx = await loadSubscriptionInvoiceContext(out.subscription);
+      if (ctx.buyer.email) {
+        const invoiceNumber = formatSubscriptionInvoiceNumber(out.subscription);
+        const pdfBuffer = await renderSubscriptionInvoicePdf({ subscription: out.subscription, ...ctx });
+        await sendSubscriptionInvoiceEmail({
+          to: ctx.buyer.email,
+          buyerName: ctx.buyer.companyName || ctx.buyer.fullName,
+          invoiceNumber,
+          subscription: out.subscription,
+          pdfBuffer,
+        });
+      }
+    } catch (mailErr) {
+      console.warn('[Subscription Invoice Email]', mailErr?.message || mailErr);
+    }
+  }
+  return out;
+}
+
+async function loadSubscriptionInvoiceContext(subRow, fallbackCompany = null, fallbackUser = null) {
+  const [platRows, compRows, userRows, orderRows] = await Promise.all([
+    query(`SELECT primary_domain, support_email, gst_rate FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+    query(`SELECT legal_name, gstin FROM companies WHERE owner_user_id = ? ORDER BY id ASC LIMIT 1`, [subRow.user_id]).catch(() => []),
+    query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [subRow.user_id]).catch(() => []),
+    subRow.razorpay_order_id
+      ? query(`SELECT gst_inr, total_inr, buyer_company, buyer_gstin FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [subRow.razorpay_order_id]).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const plat = platRows[0] || {};
+  const comp = compRows[0] || fallbackCompany || {};
+  const u = userRows[0] || fallbackUser || {};
+  const po = orderRows[0] || {};
+  const gstPct = Number(plat.gst_rate ?? 18);
+  const baseAmt = Number(subRow.amount_inr || 0);
+  const gstAmt = Number(subRow.gst_inr || po.gst_inr || 0) || Number(((baseAmt * gstPct) / 100).toFixed(2));
+  const totalAmt = Number(subRow.total_inr || po.total_inr || 0) || Number((baseAmt + gstAmt).toFixed(2));
+
+  return {
+    platform: plat,
+    enrichedSub: { ...subRow, gst_inr: gstAmt, total_inr: totalAmt, invoice_number: formatSubscriptionInvoiceNumber(subRow) },
+    buyer: {
+      companyName: comp.legal_name || po.buyer_company || '',
+      gstin: comp.gstin || po.buyer_gstin || '',
+      fullName: u.full_name || '',
+      email: u.email || '',
+    },
+  };
 }
 
 router.post('/razorpay/webhook', async (req, res, next) => {
@@ -718,9 +774,16 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
       const gstInr = Number(((p.priceInr * gstPct) / 100).toFixed(2));
       return { ...p, gstPct, gstInr, totalInr: Number((p.priceInr + gstInr).toFixed(2)) };
     });
+    const enrichSub = (s) => {
+      if (!s) return null;
+      const baseAmt = Number(s.amount_inr || 0);
+      const gstAmt = Number(s.gst_inr || 0) || Number(((baseAmt * gstPct) / 100).toFixed(2));
+      const totalAmt = Number(s.total_inr || 0) || Number((baseAmt + gstAmt).toFixed(2));
+      return { ...s, gst_inr: gstAmt, total_inr: totalAmt, invoice_number: formatSubscriptionInvoiceNumber(s) };
+    };
     res.json({
-      current: req.subscription || subs[0] || null,
-      history: subs,
+      current: enrichSub(req.subscription || subs[0] || null),
+      history: (subs || []).map(enrichSub),
       plans: [plan],
       topupPacks,
       topups: (topups || []).map((t) => ({ ...t, invoice_number: formatTopupInvoiceNumber(t) })),
@@ -953,7 +1016,65 @@ router.post('/subscription/renew/verify', requireAuth, requirePermission('billin
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
     });
-    res.json({ subscription: out.subscription, message: `Renewed ${out.plan.name} successfully.` });
+    const invNo = formatSubscriptionInvoiceNumber(out.subscription);
+    res.json({
+      subscription: { ...out.subscription, invoice_number: invNo },
+      invoiceNumber: invNo,
+      message: `Renewed ${out.plan.name} successfully. Tax invoice ${invNo} is ready.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/subscriptions/:id/invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM subscriptions WHERE id = ? AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Subscription invoice not found.' });
+    const ctx = await loadSubscriptionInvoiceContext(rows[0], req.company, req.user);
+    const pdf = await renderSubscriptionInvoicePdf({
+      subscription: ctx.enrichedSub,
+      platform: ctx.platform,
+      buyer: ctx.buyer,
+    });
+    const invNo = formatSubscriptionInvoiceNumber(ctx.enrichedSub);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${invNo}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subscriptions/:id/email-invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM subscriptions WHERE id = ? AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Subscription invoice not found.' });
+    const ctx = await loadSubscriptionInvoiceContext(rows[0], req.company, req.user);
+    const to = String(req.body?.email || ctx.buyer.email || req.user?.email || '').trim();
+    if (!to) return res.status(400).json({ error: 'Recipient email address is unavailable.' });
+    const invoiceNumber = formatSubscriptionInvoiceNumber(ctx.enrichedSub);
+    const pdfBuffer = await renderSubscriptionInvoicePdf({
+      subscription: ctx.enrichedSub,
+      platform: ctx.platform,
+      buyer: { ...ctx.buyer, email: to },
+    });
+    await sendSubscriptionInvoiceEmail({
+      to,
+      buyerName: ctx.buyer.companyName || ctx.buyer.fullName || '',
+      invoiceNumber,
+      subscription: ctx.enrichedSub,
+      pdfBuffer,
+    });
+    res.json({ success: true, sentTo: to, invoiceNumber });
   } catch (err) {
     next(err);
   }

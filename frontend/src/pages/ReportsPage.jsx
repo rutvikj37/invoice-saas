@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, FileCode2, FileJson, FileUp, Info } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
+import { apiRequest, openBlob } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { BusinessReports } from '../components/reports/BusinessReports.jsx';
@@ -24,6 +24,7 @@ function GstReports() {
   const [g2bErr, setG2bErr] = useState('');
   const [g2bResult, setG2bResult] = useState(null);
   const [g2bFilter, setG2bFilter] = useState('ALL');
+  const [zipBusy, setZipBusy] = useState(false);
 
   const g2bFilteredRows = useMemo(() => {
     const rows = g2bResult?.rows || [];
@@ -131,6 +132,17 @@ function GstReports() {
     triggerDownload(xml, 'techx-tally-prime-vouchers.xml', 'application/xml;charset=utf-8;');
   };
 
+  const exportInvoicesZip = async () => {
+    setZipBusy(true);
+    try {
+      await openBlob('/reports/export/invoices-zip', 'techx-finalized-invoices.zip');
+    } catch (err) {
+      alert(err.message || 'Unable to export PDF ZIP.');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
   if (!data) return <div className="py-12 text-center text-light-on-surface-variant">Loading GST reports...</div>;
 
   const g3b = data.gstr3b || {
@@ -164,6 +176,14 @@ function GstReports() {
           </button>
           <button type="button" onClick={exportTallyXml} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
             <FileCode2 className="w-4 h-4" /> Tally Prime XML
+          </button>
+          <button
+            type="button"
+            disabled={zipBusy}
+            onClick={exportInvoicesZip}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md disabled:opacity-60"
+          >
+            <Download className="w-4 h-4 text-light-primary" /> {zipBusy ? 'Zipping PDFs...' : 'All PDFs (ZIP)'}
           </button>
         </div>
       </div>

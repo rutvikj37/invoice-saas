@@ -6,7 +6,7 @@ import { computeGstPreview } from '../../frontend/src/utils/gstCalc.js';
 const TOTAL_KEYS = [
   'supplyType', 'subtotal', 'discountTotal', 'invoiceDiscountAmount', 'shippingCost', 'shippingTaxRate',
   'shippingTaxAmount', 'taxableTotal', 'cgstTotal', 'sgstTotal', 'igstTotal', 'roundOff', 'grandTotal',
-  'depositAmount', 'amountDue',
+  'tdsRate', 'tdsAmount', 'tcsRate', 'tcsAmount', 'netPayable', 'depositAmount', 'amountDue',
 ];
 
 function pick(obj) {
@@ -76,6 +76,22 @@ test('bill of supply (zeroTax) charges no GST', () => {
   assert.equal(res.grandTotal, 1099);
 });
 
+test('TDS deducts from taxable value and TCS adds on gross total cleanly', () => {
+  const res = calculateInvoiceTotals({
+    autoRoundOff: false,
+    tdsRate: 10,
+    tcsRate: 1,
+    depositAmount: 500,
+    items: [{ itemName: 'Consulting', qty: 1, rate: 10000, gstRate: 18 }],
+  });
+  assert.equal(res.taxableTotal, 10000);
+  assert.equal(res.grandTotal, 11800);
+  assert.equal(res.tdsAmount, 1000);
+  assert.equal(res.tcsAmount, 118);
+  assert.equal(res.netPayable, 10918);
+  assert.equal(res.amountDue, 10418);
+});
+
 test('backend engine and frontend preview stay in parity', () => {
   const scenarios = [];
   const modes = ['EXCLUSIVE', 'INCLUSIVE'];
@@ -98,6 +114,8 @@ test('backend engine and frontend preview stay in parity', () => {
       shippingCost: rnd() > 0.5 ? Math.round(rnd() * 500) : 0,
       shippingTaxRate: [0, 5, 12, 18][Math.floor(rnd() * 4)],
       depositAmount: rnd() > 0.6 ? Math.round(rnd() * 1000) : 0,
+      tdsRate: rnd() > 0.7 ? [1, 2, 5, 10][Math.floor(rnd() * 4)] : 0,
+      tcsRate: rnd() > 0.8 ? 1 : 0,
       items: Array.from({ length: lineCount }, () => ({
         itemName: 'X',
         qty: Math.round(rnd() * 20 * 100) / 100,

@@ -19,6 +19,7 @@ export function BillingPage() {
   const [renewing, setRenewing] = useState(false);
   const [buyingPack, setBuyingPack] = useState('');
   const [emailingTopupId, setEmailingTopupId] = useState(null);
+  const [emailingSubId, setEmailingSubId] = useState(null);
   const [lastTopupInvoice, setLastTopupInvoice] = useState(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
@@ -135,6 +136,20 @@ export function BillingPage() {
     }
   };
 
+  const handleEmailSubInvoice = async (sub) => {
+    setError('');
+    setSuccessMsg('');
+    setEmailingSubId(sub.id);
+    try {
+      const res = await apiRequest(`/billing/subscriptions/${sub.id}/email-invoice`, { method: 'POST', body: {} });
+      setSuccessMsg(`Subscription tax invoice ${res.invoiceNumber} emailed to ${res.sentTo}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEmailingSubId(null);
+    }
+  };
+
   const cur = data.current;
   const plan = data.plans?.[0];
   const remaining = cur ? Math.max(0, Number(cur.ai_credits_total || 0) - Number(cur.ai_credits_used || 0)) : 0;
@@ -178,15 +193,24 @@ export function BillingPage() {
               Valid until {formatDate(cur.expires_at)} · AI Credits: <strong>{remaining} remaining</strong> ({cur.ai_credits_used} / {cur.ai_credits_total} used)
             </div>
           </div>
-          <button
-            type="button"
-            disabled={renewing}
-            onClick={handleRenew}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 999)})`}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openBlob(`/billing/subscriptions/${cur.id}/invoice?download=1`, `${cur.invoice_number || `TX-SUB-${String(cur.id).padStart(4, '0')}`}.pdf`).catch((e) => setError(e.message))}
+              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md"
+            >
+              <FileDown className="w-4 h-4" /> Tax Invoice PDF
+            </button>
+            <button
+              type="button"
+              disabled={renewing}
+              onClick={handleRenew}
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md shrink-0"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{renewing ? 'Opening Razorpay...' : `Renew Plan (${formatINR(plan?.priceInr || 999)})`}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -238,6 +262,64 @@ export function BillingPage() {
               </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Subscription & Renewal Tax Invoices */}
+      {data.history?.length > 0 && (
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
+            Subscription &amp; Renewal Invoices
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                  <th className="px-4 py-3 font-label text-label-md">Invoice #</th>
+                  <th className="px-4 py-3 font-label text-label-md">Plan</th>
+                  <th className="px-4 py-3 font-label text-label-md">Valid Period</th>
+                  <th className="px-4 py-3 font-label text-label-md">Paid (incl. GST)</th>
+                  <th className="px-4 py-3 font-label text-label-md">Status</th>
+                  <th className="px-4 py-3 font-label text-label-md text-right">Invoice</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-light-outline-variant">
+                {data.history.map((sub) => {
+                  const invNo = sub.invoice_number || `TX-SUB-${String(sub.id).padStart(4, '0')}`;
+                  return (
+                    <tr key={sub.id}>
+                      <td className="px-4 py-3 font-mono text-mono-sm text-light-primary">{invNo}</td>
+                      <td className="px-4 py-3 font-medium">{sub.plan_name}</td>
+                      <td className="px-4 py-3 text-body-sm tabular-nums">
+                        {formatDate(sub.starts_at || sub.created_at)} – {formatDate(sub.expires_at)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">{formatINR(sub.total_inr || sub.amount_inr)}</td>
+                      <td className="px-4 py-3"><Badge variant={statusVariant(sub.status)}>{sub.status}</Badge></td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openBlob(`/billing/subscriptions/${sub.id}/invoice?download=1`, `${invNo}.pdf`).catch((e) => setError(e.message))}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1"
+                          >
+                            <FileDown className="w-3.5 h-3.5" /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={emailingSubId === sub.id}
+                            onClick={() => handleEmailSubInvoice(sub)}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Mail className="w-3.5 h-3.5" /> {emailingSubId === sub.id ? 'Sending...' : 'Email'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

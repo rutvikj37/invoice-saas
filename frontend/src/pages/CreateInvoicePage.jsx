@@ -24,6 +24,16 @@ import {
 let uidCounter = 0;
 const uid = () => `l${Date.now().toString(36)}${(uidCounter += 1)}`;
 
+const TDS_PRESETS = [
+  ['', 'None (No TDS)', 0],
+  ['194C', '194C — Contractor Ind/HUF (1%)', 1],
+  ['194C-CO', '194C — Contractor Co/Firm (2%)', 2],
+  ['194J', '194J — Professional / Tech (10%)', 10],
+  ['194H', '194H — Commission (5%)', 5],
+  ['194I', '194I — Rent (10%)', 10],
+  ['194Q', '194Q — Goods Purchase (0.1%)', 0.1],
+];
+
 const blankLine = (lineType = 'PRODUCT', gstRate = 18) => ({
   key: uid(),
   lineType,
@@ -72,7 +82,7 @@ export function CreateInvoicePage() {
   const [terms, setTerms] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
   const [header, setHeader] = useState({ subTitle: '', poNumber: '', poDate: '', shippingMethod: '', salesperson: '', recipientName: '', shippingAddress: '' });
-  const [adjust, setAdjust] = useState({ invoiceDiscountType: 'PERCENT', invoiceDiscountValue: 0, discountBeforeTax: true, shippingCost: 0, shippingTaxRate: defaultGst, depositAmount: 0 });
+  const [adjust, setAdjust] = useState({ invoiceDiscountType: 'PERCENT', invoiceDiscountValue: 0, discountBeforeTax: true, shippingCost: 0, shippingTaxRate: defaultGst, depositAmount: 0, tdsSection: '', tdsRate: 0, tcsRate: 0 });
   const [currencyCode, setCurrencyCode] = useState(company?.currency_code || 'INR');
   const [exchangeRate, setExchangeRate] = useState(1);
   const [receiptPaymentMode, setReceiptPaymentMode] = useState('CASH');
@@ -132,6 +142,9 @@ export function CreateInvoicePage() {
             shippingCost: Number(inv.shipping_cost || 0),
             shippingTaxRate: Number(inv.shipping_tax_rate || 0),
             depositAmount: Number(inv.deposit_amount || 0),
+            tdsSection: inv.tds_section || '',
+            tdsRate: Number(inv.tds_rate || 0),
+            tcsRate: Number(inv.tcs_rate || 0),
           });
           setCurrencyCode(inv.currency_code || 'INR');
           setExchangeRate(Number(inv.exchange_rate || 1));
@@ -191,6 +204,8 @@ export function CreateInvoicePage() {
         shippingCost: fs.fields.shippingCost ? adjust.shippingCost : 0,
         shippingTaxRate: fs.fields.shippingTax ? adjust.shippingTaxRate : 0,
         depositAmount: fs.fields.deposit && !isReceipt ? adjust.depositAmount : 0,
+        tdsRate: Number(adjust.tdsRate || 0),
+        tcsRate: Number(adjust.tcsRate || 0),
         items: lines,
       }),
     [company, placeOfSupplyCode, priceMode, docType, zeroTax, lines, adjust, fs, isReceipt]
@@ -269,6 +284,9 @@ export function CreateInvoicePage() {
           shippingCost: fs.fields.shippingCost ? adjust.shippingCost : 0,
           shippingTaxRate: fs.fields.shippingTax ? adjust.shippingTaxRate : 0,
           depositAmount: fs.fields.deposit && !isReceipt ? adjust.depositAmount : 0,
+          tdsSection: Number(adjust.tdsRate || 0) > 0 && adjust.tdsSection ? adjust.tdsSection : null,
+          tdsRate: Number(adjust.tdsRate || 0),
+          tcsRate: Number(adjust.tcsRate || 0),
           currencyCode,
           exchangeRate,
           receiptPaymentMode,
@@ -685,6 +703,29 @@ export function CreateInvoicePage() {
                   <input type="number" min="0" step="0.01" value={adjust.depositAmount} onChange={(e) => setAdjust({ ...adjust, depositAmount: Number(e.target.value) })} className={inputCls} />
                 </Field>
               )}
+              <div className="pt-2 border-t border-light-outline-variant grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Field label="TDS section">
+                  <select
+                    value={adjust.tdsSection}
+                    onChange={(e) => {
+                      const sec = e.target.value;
+                      const match = TDS_PRESETS.find(([id]) => id === sec);
+                      setAdjust((a) => ({ ...a, tdsSection: sec, tdsRate: match ? match[2] : a.tdsRate }));
+                    }}
+                    className={inputCls}
+                  >
+                    {TDS_PRESETS.map(([id, label]) => (
+                      <option key={id || 'none'} value={id}>{label}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="TDS %">
+                  <input type="number" min="0" max="30" step="0.01" value={adjust.tdsRate} onChange={(e) => setAdjust({ ...adjust, tdsRate: Number(e.target.value) })} className={inputCls} />
+                </Field>
+                <Field label="TCS %">
+                  <input type="number" min="0" max="10" step="0.01" value={adjust.tcsRate} onChange={(e) => setAdjust({ ...adjust, tcsRate: Number(e.target.value) })} className={inputCls} />
+                </Field>
+              </div>
             </div>
             <div className="flex flex-col gap-1.5 text-body-sm">
               <h2 className="font-title text-title-lg">Summary</h2>
@@ -708,6 +749,24 @@ export function CreateInvoicePage() {
                 <span>Total</span>
                 <span className="tabular-nums">{money(calc.grandTotal)}</span>
               </div>
+              {calc.tdsAmount > 0 && (
+                <div className="flex justify-between text-light-error">
+                  <span>Less: TDS ({adjust.tdsSection ? `${adjust.tdsSection} @ ` : ''}{calc.tdsRate}%)</span>
+                  <span className="tabular-nums">{money(-calc.tdsAmount)}</span>
+                </div>
+              )}
+              {calc.tcsAmount > 0 && (
+                <div className="flex justify-between text-light-primary">
+                  <span>Add: TCS ({calc.tcsRate}%)</span>
+                  <span className="tabular-nums">{money(calc.tcsAmount)}</span>
+                </div>
+              )}
+              {(calc.tdsAmount > 0 || calc.tcsAmount > 0) && (
+                <div className="flex justify-between font-semibold">
+                  <span>Net Receivable</span>
+                  <span className="tabular-nums">{money(calc.netPayable)}</span>
+                </div>
+              )}
               {calc.depositAmount > 0 && (
                 <>
                   <div className="flex justify-between text-success">
@@ -785,6 +844,11 @@ export function CreateInvoicePage() {
                 igst_total: calc.igstTotal,
                 round_off: calc.roundOff,
                 grand_total: calc.grandTotal,
+                tds_section: calc.tdsRate > 0 ? adjust.tdsSection : '',
+                tds_rate: calc.tdsRate,
+                tds_amount: calc.tdsAmount,
+                tcs_rate: calc.tcsRate,
+                tcs_amount: calc.tcsAmount,
                 invoice_discount_amount: calc.invoiceDiscountAmount,
                 discount_before_tax: adjust.discountBeforeTax ? 1 : 0,
                 shipping_cost: calc.shippingCost,

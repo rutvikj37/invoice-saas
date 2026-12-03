@@ -124,6 +124,11 @@ export async function ensureV2Schema() {
     ['customer_signed_at', 'ADD COLUMN customer_signed_at DATETIME NULL'],
     ['recurring_schedule_id', 'ADD COLUMN recurring_schedule_id INT NULL'],
     ['pdf_settings_json', 'ADD COLUMN pdf_settings_json JSON NULL'],
+    ['tds_section', 'ADD COLUMN tds_section VARCHAR(24) NULL'],
+    ['tds_rate', 'ADD COLUMN tds_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
+    ['tds_amount', 'ADD COLUMN tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
+    ['tcs_rate', 'ADD COLUMN tcs_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
+    ['tcs_amount', 'ADD COLUMN tcs_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
   ]);
 
   await addColumns('sales_invoice_items', [
@@ -150,6 +155,10 @@ export async function ensureV2Schema() {
     ['source_expense_id', 'ADD COLUMN source_expense_id INT NULL'],
     ['supply_type', "ADD COLUMN supply_type VARCHAR(12) NOT NULL DEFAULT 'INTRA_STATE'"],
     ['updated_at', 'ADD COLUMN updated_at DATETIME NULL'],
+    ['tds_section', 'ADD COLUMN tds_section VARCHAR(24) NULL'],
+    ['tds_rate', 'ADD COLUMN tds_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
+    ['tds_amount', 'ADD COLUMN tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
+    ['net_payable', 'ADD COLUMN net_payable DECIMAL(14,2) NULL'],
   ]);
 
   // ---------- Recurring invoice schedules ----------
@@ -260,5 +269,21 @@ export async function ensureV2Schema() {
   // ---------- Platform Config: Customizable AI Credit Top-Up Packs ----------
   await addColumns('platform_config', [
     ['topup_packs_json', 'ADD COLUMN topup_packs_json JSON NULL'],
+  ]);
+
+  // ---------- Subscriptions: GST Tax Invoice fields ----------
+  await addColumns('subscriptions', [
+    ['invoice_number', 'ADD COLUMN invoice_number VARCHAR(40) NULL'],
+    ['gst_inr', 'ADD COLUMN gst_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+    ['total_inr', 'ADD COLUMN total_inr DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+  ]);
+
+  // ---------- Purchase Bills: TDS / TCS fields ----------
+  await addColumns('purchase_bills', [
+    ['tds_section', 'ADD COLUMN tds_section VARCHAR(24) NULL'],
+    ['tds_rate', 'ADD COLUMN tds_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
+    ['tds_amount', 'ADD COLUMN tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
+    ['tcs_rate', 'ADD COLUMN tcs_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
+    ['tcs_amount', 'ADD COLUMN tcs_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
   ]);
 }

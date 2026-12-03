@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { env } from '../src/config/env.js';
 import { TOPUP_PACKS, normalizeTopupPacks, verifyRazorpaySignature, verifyRazorpayWebhookSignature } from '../src/routes/billing.routes.js';
-import { formatTopupInvoiceNumber, renderTopupInvoicePdf } from '../src/services/pdfService.js';
+import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../src/services/pdfService.js';
 
 test('TOPUP_PACKS expose valid credit packs and pricing', () => {
   assert.ok(TOPUP_PACKS.length >= 3);
@@ -86,4 +86,28 @@ test('verifyRazorpayWebhookSignature verifies exact raw JSON payload', () => {
   } finally {
     env.razorpayWebhookSecret = prevSecret;
   }
+});
+
+test('renderSubscriptionInvoicePdf builds a valid GST Tax Invoice PDF for annual plan subscriptions', async () => {
+  const sub = {
+    id: 7,
+    plan_code: 'PRO_ANNUAL',
+    amount_inr: 1999,
+    gst_inr: 359.82,
+    total_inr: 2358.82,
+    starts_at: '2026-12-03',
+    expires_at: '2027-12-03',
+    razorpay_order_id: 'order_sub123',
+    razorpay_payment_id: 'pay_sub456',
+    created_at: '2026-12-03T08:30:00Z',
+  };
+  assert.equal(formatSubscriptionInvoiceNumber(sub), 'TX-SUB-0007');
+  const buf = await renderSubscriptionInvoicePdf({
+    subscription: sub,
+    buyer: { companyName: 'Acme Infra Pvt Ltd', gstin: '27AABCA1234E1Z2', fullName: 'Raj Sharma', email: 'raj@acme.in' },
+    platform: { primary_domain: 'app.techxsolutions.io', support_email: 'invoices@techxsolutions.io' },
+  });
+  assert.ok(Buffer.isBuffer(buf));
+  assert.ok(buf.length > 1000);
+  assert.equal(buf.subarray(0, 5).toString('utf8'), '%PDF-');
 });

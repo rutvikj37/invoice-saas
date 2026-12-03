@@ -32,6 +32,7 @@ export function SalesListPage({ mode = 'SALES' }) {
   const [noteTypeFilter, setNoteTypeFilter] = useState('CREDIT_NOTE');
   const [salesTypeFilter, setSalesTypeFilter] = useState('SALES');
   const [error, setError] = useState('');
+  const [zipBusy, setZipBusy] = useState(false);
 
   const listCtrl = useListControls(invoices, { defaultPageSize: 15 });
   const canDelete = can('records.delete');
@@ -98,6 +99,23 @@ export function SalesListPage({ mode = 'SALES' }) {
     downloadText(xml, 'techx-sales-tally-prime.xml', 'application/xml;charset=utf-8;');
   };
 
+  const handleExportZip = async () => {
+    setZipBusy(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams();
+      if (salesTypeFilter && salesTypeFilter !== 'SALES') qs.set('docType', salesTypeFilter);
+      if (fromDate) qs.set('from', fromDate);
+      if (toDate) qs.set('to', toDate);
+      const q = qs.toString();
+      await openBlob(`/reports/export/invoices-zip${q ? `?${q}` : ''}`, 'techx-sales-invoices.zip');
+    } catch (err) {
+      setError(err.message || 'Unable to export PDF ZIP.');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
   const title = cfg.title;
 
   return (
@@ -125,6 +143,15 @@ export function SalesListPage({ mode = 'SALES' }) {
               >
                 <Download className="w-4 h-4 text-light-primary" />
                 <span>Tally XML</span>
+              </button>
+              <button
+                type="button"
+                disabled={zipBusy}
+                onClick={handleExportZip}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md disabled:opacity-60"
+              >
+                <FileDown className="w-4 h-4 text-light-primary" />
+                <span>{zipBusy ? 'Zipping...' : 'All PDFs (ZIP)'}</span>
               </button>
             </>
           )}

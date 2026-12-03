@@ -10,6 +10,7 @@ export async function insertPurchaseBill(conn, company, {
   posCode,
   posName,
   calc,
+  tdsSection = null,
   status = 'APPROVED',
   entrySource = 'MANUAL',
   aiScanId = null,
@@ -26,14 +27,16 @@ export async function insertPurchaseBill(conn, company, {
       company_id, vendor_id, bill_number, vendor_invoice_no, financial_year, bill_date, due_date,
       place_of_supply_code, place_of_supply_name, supply_type,
       taxable_total, cgst_total, sgst_total, igst_total, round_off, grand_total,
+      tds_section, tds_rate, tds_amount, tcs_rate, tcs_amount,
       paid_amount, balance_due, status, payment_status, entry_source, ai_scan_id, notes, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
     [
       company.id, vendorId, billNumber, vendorInvoiceNo, fresh.financial_year,
       billDate || today, dueDate || billDate || today,
       posCode, posName, calc.supplyType,
       calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal, calc.roundOff, calc.grandTotal,
-      calc.grandTotal, status, entrySource, aiScanId, notes, userId,
+      tdsSection || null, calc.tdsRate || 0, calc.tdsAmount || 0, calc.tcsRate || 0, calc.tcsAmount || 0,
+      calc.amountDue ?? calc.netPayable ?? calc.grandTotal, status, entrySource, aiScanId, notes, userId,
     ]
   );
   for (const l of calc.items) {

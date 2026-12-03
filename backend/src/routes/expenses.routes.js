@@ -49,6 +49,8 @@ function buildExpense(body) {
     supplyType = 'INTRA_STATE',
     paymentMode = 'UPI',
     itcEligible = true,
+    tdsSection = null,
+    tdsRate = 0,
     notes = '',
     recurringFrequency = 'NONE',
     recurringEndDate = null,
@@ -63,6 +65,10 @@ function buildExpense(body) {
   const cgst = intra ? round2(totalTax / 2) : 0;
   const sgst = intra ? round2(totalTax - cgst) : 0;
   const igst = intra ? 0 : totalTax;
+  const totalAmount = round2(taxable + totalTax);
+  const safeTdsRate = round2(Math.min(30, Math.max(0, Number(tdsRate || 0))));
+  const tdsAmount = safeTdsRate > 0 ? round2((taxable * safeTdsRate) / 100) : 0;
+  const netPayable = round2(Math.max(0, totalAmount - tdsAmount));
   const date = String(expenseDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
   const freq = RECURRING_FREQS.includes(recurringFrequency) ? recurringFrequency : 'NONE';
   return {
@@ -76,7 +82,11 @@ function buildExpense(body) {
       cgst_amount: cgst,
       sgst_amount: sgst,
       igst_amount: igst,
-      total_amount: round2(taxable + totalTax),
+      total_amount: totalAmount,
+      tds_section: safeTdsRate > 0 && tdsSection ? String(tdsSection).trim().slice(0, 20) : null,
+      tds_rate: safeTdsRate,
+      tds_amount: tdsAmount,
+      net_payable: netPayable,
       payment_mode: paymentMode,
       itc_eligible: itcEligible ? 1 : 0,
       notes,

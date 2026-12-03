@@ -35,6 +35,8 @@ export function computeGstPreview({
   shippingCost = 0,
   shippingTaxRate = 0,
   depositAmount = 0,
+  tdsRate = 0,
+  tcsRate = 0,
   items = [],
 }) {
   const compCode = String(companyStateCode || '27').padStart(2, '0');
@@ -123,7 +125,12 @@ export function computeGstPreview({
 
   const grandTotal = autoRoundOff ? Math.round(rawGrand) : rawGrand;
   const roundOff = round2(grandTotal - rawGrand);
-  const deposit = round2(Math.min(Math.max(0, Number(depositAmount || 0)), grandTotal));
+  const safeTdsRate = round2(Math.min(30, Math.max(0, Number(tdsRate || 0))));
+  const tdsAmount = safeTdsRate > 0 ? round2((taxableTotal * safeTdsRate) / 100) : 0;
+  const safeTcsRate = round2(Math.min(10, Math.max(0, Number(tcsRate || 0))));
+  const tcsAmount = safeTcsRate > 0 ? round2((grandTotal * safeTcsRate) / 100) : 0;
+  const netPayable = round2(Math.max(0, grandTotal + tcsAmount - tdsAmount));
+  const deposit = round2(Math.min(Math.max(0, Number(depositAmount || 0)), netPayable));
 
   return {
     supplyType: isInterState ? 'INTER_STATE' : 'INTRA_STATE',
@@ -139,8 +146,13 @@ export function computeGstPreview({
     igstTotal,
     roundOff,
     grandTotal,
+    tdsRate: safeTdsRate,
+    tdsAmount,
+    tcsRate: safeTcsRate,
+    tcsAmount,
+    netPayable,
     depositAmount: deposit,
-    amountDue: round2(grandTotal - deposit),
+    amountDue: round2(netPayable - deposit),
     lines,
   };
 }

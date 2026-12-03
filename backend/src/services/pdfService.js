@@ -319,6 +319,11 @@ export function renderInvoicePdf({ invoice, items }) {
           : [['IGST', invoice.igst_total]]),
         Number(invoice.round_off) ? ['Round Off', invoice.round_off] : null,
         [`Total (${currency})`, invoice.grand_total, true],
+        Number(invoice.tds_amount) > 0 ? [`Less: TDS (${invoice.tds_section ? `${invoice.tds_section} @ ` : ''}${Number(invoice.tds_rate || 0)}%)`, -Number(invoice.tds_amount)] : null,
+        Number(invoice.tcs_amount) > 0 ? [`Add: TCS (${Number(invoice.tcs_rate || 0)}%)`, Number(invoice.tcs_amount)] : null,
+        (Number(invoice.tds_amount) > 0 || Number(invoice.tcs_amount) > 0)
+          ? [`Net Receivable (${currency})`, Number((Number(invoice.grand_total) + Number(invoice.tcs_amount || 0) - Number(invoice.tds_amount || 0)).toFixed(2)), true]
+          : null,
         Number(invoice.deposit_amount) > 0 ? ['Deposit Received', -Number(invoice.deposit_amount)] : null,
         Number(invoice.paid_amount) > 0 ? ['Balance Due', invoice.balance_due, true] : null,
       ].filter(Boolean);
@@ -408,19 +413,28 @@ export function formatTopupInvoiceNumber(topup) {
   return topup.invoice_number || `TX-TOP-${String(topup.id || 0).padStart(4, '0')}`;
 }
 
-/**
- * Renders a GST Tax Invoice PDF for an AI Credit Top-Up purchase.
- */
-export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
-  const invoiceNumber = formatTopupInvoiceNumber(topup);
-  const issueDate = new Date(topup.paid_at || topup.created_at || Date.now()).toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  const baseAmt = Number(topup.amount_inr || 0);
-  const gstAmt = Number(topup.gst_inr || 0);
-  const totalAmt = Number(topup.total_inr || baseAmt + gstAmt);
+export function formatSubscriptionInvoiceNumber(sub) {
+  if (!sub) return 'TX-SUB-0000';
+  return sub.invoice_number || `TX-SUB-${String(sub.id || 0).padStart(4, '0')}`;
+}
+
+function renderBillingTaxInvoicePdf({
+  invoiceNumber,
+  issueDate,
+  paymentId,
+  orderId,
+  itemTitle,
+  itemSubtitle,
+  qtyLabel = '1',
+  qtyHeader = 'Qty',
+  sac = '998314',
+  baseAmt = 0,
+  gstAmt = 0,
+  totalAmt = 0,
+  footerNote = '',
+  buyer = {},
+  platform = {},
+}) {
   const gstPct = baseAmt > 0 && gstAmt > 0 ? Math.round((gstAmt / baseAmt) * 100) : 0;
 
   return new Promise((resolve, reject) => {
@@ -473,8 +487,8 @@ export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
     doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
     doc.text(`Invoice No: ${invoiceNumber}`, rx, y + 26);
     doc.text(`Date: ${issueDate}`, rx, y + 40);
-    doc.text(`Payment ID: ${topup.razorpay_payment_id || '—'}`, rx, y + 54);
-    doc.text(`Order ID: ${topup.razorpay_order_id || '—'}`, rx, y + 68);
+    doc.text(`Payment ID: ${paymentId || '—'}`, rx, y + 54);
+    doc.text(`Order ID: ${orderId || '—'}`, rx, y + 68);
 
     // Table Header
     y += 106;
@@ -482,18 +496,18 @@ export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155');
     doc.text('Description', L + 12, y + 8, { width: 220 });
     doc.text('SAC', L + 240, y + 8, { width: 55 });
-    doc.text('Credits', L + 300, y + 8, { width: 65, align: 'right' });
+    doc.text(qtyHeader, L + 300, y + 8, { width: 65, align: 'right' });
     doc.text('Taxable (INR)', L + 372, y + 8, { width: 65, align: 'right' });
     doc.text('Total (INR)', L + 442, y + 8, { width: 60, align: 'right' });
 
     // Line Row
     y += 24;
     doc.save().rect(L, y, W, 38).lineWidth(0.5).stroke('#E2E8F0').restore();
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(topup.pack_name || 'AI Scan Credits Top-Up', L + 12, y + 9, { width: 220 });
-    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(`Code: ${topup.pack_code || 'TOPUP'} · Instant wallet credit`, L + 12, y + 22, { width: 220 });
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(itemTitle, L + 12, y + 9, { width: 220 });
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(itemSubtitle, L + 12, y + 22, { width: 220 });
     doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
-    doc.text('998314', L + 240, y + 13, { width: 55 });
-    doc.text(`+${Number(topup.credits_added || 0)}`, L + 300, y + 13, { width: 65, align: 'right' });
+    doc.text(sac, L + 240, y + 13, { width: 55 });
+    doc.text(qtyLabel, L + 300, y + 13, { width: 65, align: 'right' });
     doc.text(baseAmt.toFixed(2), L + 372, y + 13, { width: 65, align: 'right' });
     doc.text(totalAmt.toFixed(2), L + 442, y + 13, { width: 60, align: 'right' });
 
@@ -518,12 +532,82 @@ export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
     doc.font('Helvetica').fontSize(9.5).fillColor('#0F172A').text(amountInWords(totalAmt, 'INR'), L, y + 13);
 
     doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(
-      'This is a computer-generated GST tax invoice & payment receipt for digital AI bill scan credits purchased on TechX Invoice AI.',
+      footerNote || 'This is a computer-generated GST tax invoice & payment receipt issued by TechX Invoice AI.',
       L,
       doc.page.height - 65,
       { width: W, align: 'center' }
     );
 
     doc.end();
+  });
+}
+
+/**
+ * Renders a GST Tax Invoice PDF for an AI Credit Top-Up purchase.
+ */
+export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
+  const invoiceNumber = formatTopupInvoiceNumber(topup);
+  const issueDate = new Date(topup.paid_at || topup.created_at || Date.now()).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const baseAmt = Number(topup.amount_inr || 0);
+  const gstAmt = Number(topup.gst_inr || 0);
+  const totalAmt = Number(topup.total_inr || baseAmt + gstAmt);
+
+  return renderBillingTaxInvoicePdf({
+    invoiceNumber,
+    issueDate,
+    paymentId: topup.razorpay_payment_id,
+    orderId: topup.razorpay_order_id,
+    itemTitle: topup.pack_name || 'AI Scan Credits Top-Up',
+    itemSubtitle: `Code: ${topup.pack_code || 'TOPUP'} · Instant wallet credit`,
+    qtyLabel: `+${Number(topup.credits_added || 0)}`,
+    qtyHeader: 'Credits',
+    baseAmt,
+    gstAmt,
+    totalAmt,
+    footerNote: 'This is a computer-generated GST tax invoice & payment receipt for digital AI bill scan credits purchased on TechX Invoice AI.',
+    buyer,
+    platform,
+  });
+}
+
+/**
+ * Renders a GST Tax Invoice PDF for an annual subscription purchase or renewal.
+ */
+export function renderSubscriptionInvoicePdf({ subscription, buyer = {}, platform = {} }) {
+  const invoiceNumber = formatSubscriptionInvoiceNumber(subscription);
+  const startDt = new Date(subscription.starts_at || subscription.created_at || Date.now());
+  const endDt = subscription.expires_at ? new Date(subscription.expires_at) : null;
+  const issueDate = startDt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const endStr = endDt && !Number.isNaN(endDt.getTime())
+    ? endDt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : '1 Year';
+  const baseAmt = Number(subscription.amount_inr || 0);
+  const defaultGstRate = Number(platform.gst_rate ?? 18);
+  const gstAmt = Number(subscription.gst_inr || 0) > 0
+    ? Number(subscription.gst_inr)
+    : Number(((baseAmt * defaultGstRate) / 100).toFixed(2));
+  const totalAmt = Number(subscription.total_inr || 0) > 0
+    ? Number(subscription.total_inr)
+    : Number((baseAmt + gstAmt).toFixed(2));
+
+  return renderBillingTaxInvoicePdf({
+    invoiceNumber,
+    issueDate,
+    paymentId: subscription.razorpay_payment_id,
+    orderId: subscription.razorpay_order_id,
+    itemTitle: subscription.plan_name || 'TechX Annual SaaS Plan',
+    itemSubtitle: `Valid ${issueDate} to ${endStr} · ${Number(subscription.ai_credits_total || 50)} AI Scan Credits`,
+    qtyLabel: '1 Year',
+    qtyHeader: 'Term',
+    baseAmt,
+    gstAmt,
+    totalAmt,
+    footerNote: 'This is a computer-generated GST tax invoice for your TechX Invoice AI cloud SaaS subscription (SAC 998314).',
+    buyer,
+    platform,
   });
 }
