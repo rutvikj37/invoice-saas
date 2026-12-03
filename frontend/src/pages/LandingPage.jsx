@@ -43,7 +43,7 @@ function Reveal({ children, className = '', delay = 0 }) {
     <div
       ref={ref}
       style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-500 ease-out ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+      className={`transition-all duration-300 ease-out max-sm:opacity-100 max-sm:translate-y-0 ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
         } ${className}`}
     >
       {children}
@@ -966,7 +966,7 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => setSupplyMode('INTRA')}
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${supplyMode === 'INTRA' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
+                    className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold border transition-colors ${supplyMode === 'INTRA' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
                       }`}
                   >
                     Same State (CGST+SGST)
@@ -974,7 +974,7 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => setSupplyMode('INTER')}
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${supplyMode === 'INTER' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
+                    className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold border transition-colors ${supplyMode === 'INTER' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
                       }`}
                   >
                     Other State (IGST)
