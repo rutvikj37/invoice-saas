@@ -332,7 +332,6 @@ export function LandingPage() {
   const basePriceLabel = basePrice.toLocaleString('en-IN');
   const effectivePriceLabel = effectiveBasePrice.toLocaleString('en-IN');
   const gstPct = Number(pubConfig.gst_rate || 18);
-  const totalWithGst = appliedPromo ? Number(appliedPromo.totalAmount) : basePrice * (1 + gstPct / 100);
   const monthlyEq = Math.round(effectiveBasePrice / 12);
 
   const features = [
@@ -467,7 +466,7 @@ export function LandingPage() {
     },
     {
       q: 'How much does it cost?',
-      a: `₹${basePrice} per year + ${gstPct}% GST (₹${formatINRPlain(totalWithGst)} total). All core features included with a 7-day money-back guarantee.`,
+      a: `₹${effectivePriceLabel} per year + ${gstPct}% GST. All core features included with a 7-day money-back guarantee.`,
     },
     {
       q: 'Do I get a GST Tax Invoice to claim 18% Input Tax Credit (ITC)?',
@@ -1275,7 +1274,7 @@ export function LandingPage() {
                       <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/year</span>
                     </div>
                     <div className="text-sm sm:text-[15px] text-[#4B5875] mt-2 tabular-nums font-medium">
-                      + {gstPct}% GST = ₹{formatINRPlain(totalWithGst)} · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
+                      + {gstPct}% GST · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
                     </div>
                   </div>
                   <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-4 py-2.5 text-sm sm:text-[15px] border border-[#BBF7D0]">
@@ -1290,7 +1289,7 @@ export function LandingPage() {
                   {appliedPromo ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] rounded-lg px-3 py-2">
                       <span>
-                        Applied <strong>{appliedPromo.code}</strong> · Flat <strong>₹{appliedPromo.discountInr}</strong> deducted before GST (you save extra ₹{formatINRPlain(basePrice * (1 + gstPct / 100) - totalWithGst)} total)
+                        Applied <strong>{appliedPromo.code}</strong> · Flat <strong>₹{appliedPromo.discountInr}</strong> off before {gstPct}% GST
                       </span>
                       <button
                         type="button"
@@ -1340,7 +1339,7 @@ export function LandingPage() {
                   onClick={handleBuyNow}
                   className="cta-pulse w-full mt-5 flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl p-4 sm:p-5 rounded-[14px] text-center cursor-pointer"
                 >
-                  <span>{rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now with Razorpay – ₹${formatINRPlain(totalWithGst)}`}</span>
+                  <span>{rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now – ₹${effectivePriceLabel}/yr + ${gstPct}% GST`}</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
 
