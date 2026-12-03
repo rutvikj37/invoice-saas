@@ -54,14 +54,12 @@ function Reveal({ children, className = '', delay = 0 }) {
 export function LandingPage() {
   const navigate = useNavigate();
   const [countdown, setCountdown] = useState({ d: '06', h: '14', m: '30', s: '00' });
-  const [heroMedia, setHeroMedia] = useState('VIDEO'); // VIDEO | MOCKUP
-  const [phoneTab, setPhoneTab] = useState('INVOICE'); // INVOICE | SCAN | REPORTS
   const [videoMuted, setVideoMuted] = useState(true);
   const [videoPlaying, setVideoPlaying] = useState(true);
   const [videoProgress, setVideoProgress] = useState(0);
   const videoRef = useRef(null);
   const hasRestartedWithSoundRef = useRef(false);
-  const [waToast, setWaToast] = useState(false);
+  const userManuallyMutedRef = useRef(false);
   const [rzpBusy, setRzpBusy] = useState(false);
   const [rzpError, setRzpError] = useState('');
   const [activePromo, setActivePromo] = useState(null);
@@ -169,18 +167,51 @@ export function LandingPage() {
 
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || heroMedia !== 'VIDEO') return;
-    v.muted = videoMuted;
-    if (videoPlaying) {
-      v.play().catch(() => {});
-    }
-  }, [heroMedia, videoMuted, videoPlaying]);
+    if (!v) return undefined;
+
+    // Attempt unmuted autoplay first; if blocked by browser policy, play muted and unlock audio on first tap/key
+    const startPlayback = async () => {
+      try {
+        v.muted = false;
+        await v.play();
+        setVideoMuted(false);
+        setVideoPlaying(true);
+      } catch {
+        v.muted = true;
+        setVideoMuted(true);
+        try {
+          await v.play();
+          setVideoPlaying(true);
+        } catch {
+          // ignore if blocked in headless/restricted environment
+        }
+      }
+    };
+    startPlayback();
+
+    const unlockSoundOnFirstTouch = () => {
+      if (userManuallyMutedRef.current || !videoRef.current) return;
+      if (videoRef.current.muted) {
+        videoRef.current.muted = false;
+        setVideoMuted(false);
+        videoRef.current.play().catch(() => {});
+        setVideoPlaying(true);
+      }
+    };
+    window.addEventListener('pointerdown', unlockSoundOnFirstTouch, { once: true, passive: true });
+    window.addEventListener('keydown', unlockSoundOnFirstTouch, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockSoundOnFirstTouch);
+      window.removeEventListener('keydown', unlockSoundOnFirstTouch);
+    };
+  }, []);
 
   const handleVideoToggleSound = (e) => {
     e?.stopPropagation?.();
     const v = videoRef.current;
     if (!v) return;
     if (videoMuted) {
+      userManuallyMutedRef.current = false;
       if (!hasRestartedWithSoundRef.current) {
         v.currentTime = 0;
         hasRestartedWithSoundRef.current = true;
@@ -190,6 +221,7 @@ export function LandingPage() {
       v.play().catch(() => {});
       setVideoPlaying(true);
     } else {
+      userManuallyMutedRef.current = true;
       v.muted = true;
       setVideoMuted(true);
     }
@@ -610,259 +642,107 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Autoplay VSL Reel Video + Interactive Phone Showcase */}
-            <div className="w-full lg:w-[370px] shrink-0 flex flex-col items-center relative py-2">
-              {/* Switch between Autoplay 44s Video Demo and Interactive App Mockup */}
-              <div className="mb-3.5 inline-flex p-1 rounded-full bg-white/15 backdrop-blur-sm">
-                <button
-                  type="button"
-                  onClick={() => setHeroMedia('VIDEO')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                    heroMedia === 'VIDEO' ? 'bg-[#FACC15] text-[#0B1B3F] shadow' : 'text-white hover:bg-white/10'
-                  }`}
+            {/* Autoplay VSL Reel Video */}
+            <div className="w-full lg:w-[350px] shrink-0 flex flex-col items-center relative py-1">
+              <div className="relative flex flex-col items-center w-full">
+                <div
+                  onClick={handleVideoPlayPause}
+                  className="relative w-[252px] sm:w-[284px] aspect-[9/16] rounded-[34px] bg-[#06112B] p-2.5 border border-white/20 cursor-pointer group select-none"
+                  style={{ boxShadow: '0 36px 80px rgba(0,0,0,0.45)' }}
                 >
-                  <span className="w-2 h-2 rounded-full bg-[#DC2626] animate-pulse" />
-                  <span>44s Video Demo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeroMedia('MOCKUP')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                    heroMedia === 'MOCKUP' ? 'bg-[#FACC15] text-[#0B1B3F] shadow' : 'text-white hover:bg-white/10'
-                  }`}
-                >
-                  Interactive Screens
-                </button>
-              </div>
+                  <div className="relative w-full h-full rounded-[24px] overflow-hidden bg-[#0B1B3F]">
+                    <video
+                      ref={videoRef}
+                      src="/demo-reel.mp4"
+                      poster="/demo-reel-poster.jpg"
+                      autoPlay
+                      muted={videoMuted}
+                      loop
+                      playsInline
+                      preload="auto"
+                      onPlay={() => setVideoPlaying(true)}
+                      onPause={() => setVideoPlaying(false)}
+                      onTimeUpdate={(e) => {
+                        const v = e.currentTarget;
+                        if (v.duration) setVideoProgress((v.currentTime / v.duration) * 100);
+                      }}
+                      className="w-full h-full object-cover"
+                    />
 
-              {heroMedia === 'VIDEO' ? (
-                <div className="relative flex flex-col items-center w-full">
-                  <div
-                    onClick={handleVideoPlayPause}
-                    className="relative w-[248px] sm:w-[276px] aspect-[9/16] rounded-[34px] bg-[#06112B] p-2.5 border border-white/20 cursor-pointer group select-none"
-                    style={{ boxShadow: '0 36px 80px rgba(0,0,0,0.45)' }}
-                  >
-                    <div className="relative w-full h-full rounded-[24px] overflow-hidden bg-[#0B1B3F]">
-                      <video
-                        ref={videoRef}
-                        src="/demo-reel.mp4"
-                        poster="/demo-reel-poster.jpg"
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        preload="auto"
-                        onPlay={() => setVideoPlaying(true)}
-                        onPause={() => setVideoPlaying(false)}
-                        onTimeUpdate={(e) => {
-                          const v = e.currentTarget;
-                          if (v.duration) setVideoProgress((v.currentTime / v.duration) * 100);
-                        }}
-                        className="w-full h-full object-cover"
-                      />
+                    {/* Tap for Sound prompt while browser holds audio muted */}
+                    {videoMuted && (
+                      <button
+                        type="button"
+                        onClick={handleVideoToggleSound}
+                        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#FACC15] hover:bg-[#FDE047] text-[#0B1B3F] font-extrabold text-xs sm:text-sm px-4 py-2.5 rounded-full shadow-2xl border-2 border-white inline-flex items-center gap-2 transition-transform group-hover:scale-105 cursor-pointer whitespace-nowrap"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                        </svg>
+                        <span>Tap for Sound</span>
+                      </button>
+                    )}
 
-                      {/* Prominent VSL Unmute CTA overlay while muted */}
-                      {videoMuted && (
-                        <button
-                          type="button"
-                          onClick={handleVideoToggleSound}
-                          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#FACC15] hover:bg-[#FDE047] text-[#0B1B3F] font-extrabold text-xs sm:text-sm px-4 py-2.5 rounded-full shadow-2xl border-2 border-white inline-flex items-center gap-2 transition-transform group-hover:scale-105 cursor-pointer whitespace-nowrap"
-                        >
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
-                            <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                          </svg>
-                          <span>Tap for Sound</span>
-                        </button>
-                      )}
-
-                      {/* Bottom gradient controls */}
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-6 pb-2.5 px-3 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2 text-white text-[11px] font-semibold">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              aria-label={videoPlaying ? 'Pause video' : 'Play video'}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const v = videoRef.current;
-                                if (!v) return;
-                                if (v.paused) {
-                                  v.play().catch(() => {});
-                                  setVideoPlaying(true);
-                                } else {
-                                  v.pause();
-                                  setVideoPlaying(false);
-                                }
-                              }}
-                              className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center cursor-pointer"
-                            >
-                              {videoPlaying ? '❚❚' : '▶'}
-                            </button>
-                            <span className="text-[#FDE68A]">TechX Live Demo</span>
-                          </div>
+                    {/* Minimal bottom player bar */}
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-6 pb-2.5 px-3 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 text-white text-[11px] font-semibold">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            aria-label={videoMuted ? 'Unmute video' : 'Mute video'}
-                            onClick={handleVideoToggleSound}
-                            className="px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] font-bold cursor-pointer"
+                            aria-label={videoPlaying ? 'Pause video' : 'Play video'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const v = videoRef.current;
+                              if (!v) return;
+                              if (v.paused) {
+                                v.play().catch(() => {});
+                                setVideoPlaying(true);
+                              } else {
+                                v.pause();
+                                setVideoPlaying(false);
+                              }
+                            }}
+                            className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center cursor-pointer"
                           >
-                            {videoMuted ? '🔇 Muted' : '🔊 Sound On'}
+                            {videoPlaying ? '❚❚' : '▶'}
                           </button>
+                          <span className="text-[#FDE68A]">44s Product Demo</span>
                         </div>
-                        <div className="w-full h-1 rounded-full bg-white/25 overflow-hidden">
-                          <div
-                            className="h-full bg-[#FACC15] transition-all duration-150"
-                            style={{ width: `${Math.min(100, Math.max(0, videoProgress))}%` }}
-                          />
-                        </div>
+                        <button
+                          type="button"
+                          aria-label={videoMuted ? 'Turn sound on' : 'Turn sound off'}
+                          onClick={handleVideoToggleSound}
+                          className="w-7 h-7 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center cursor-pointer"
+                        >
+                          {videoMuted ? (
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                              <line x1="23" y1="9" x2="17" y2="15" />
+                              <line x1="17" y1="9" x2="23" y2="15" />
+                            </svg>
+                          ) : (
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                            </svg>
+                          )}
+                        </button>
+                      </div>
+                      <div className="w-full h-1 rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          className="h-full bg-[#FACC15] transition-all duration-150"
+                          style={{ width: `${Math.min(100, Math.max(0, videoProgress))}%` }}
+                        />
                       </div>
                     </div>
                   </div>
-                  <p className="mt-2.5 mb-0 text-xs text-[#DCE6FF] text-center font-medium">
-                    Watch how businesses create GST bills in 30 sec
-                  </p>
                 </div>
-              ) : (
-                <div className="w-full flex flex-col items-center">
-                  <div className="mb-3 inline-flex p-1 rounded-full bg-white/10">
-                    {[
-                      { id: 'INVOICE', label: 'GST Bill' },
-                      { id: 'SCAN', label: 'AI Bill Scan' },
-                      { id: 'REPORTS', label: 'CA GSTR-1' },
-                    ].map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setPhoneTab(t.id)}
-                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                          phoneTab === t.id ? 'bg-white text-[#0B1B3F] shadow' : 'text-white/85 hover:bg-white/10'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative flex justify-center w-full max-w-[360px]">
-                    <div
-                      className="w-[260px] sm:w-[285px] rounded-[40px] bg-[#0B1B3F] p-3 transition-transform duration-300"
-                      style={{ boxShadow: '0 40px 80px rgba(0,0,0,0.35)' }}
-                    >
-                      <div className="bg-white text-[#0B1B3F] rounded-[30px] px-4 py-5 flex flex-col gap-2.5 min-h-[305px] justify-between">
-                        {phoneTab === 'INVOICE' && (
-                          <>
-                            <div className="flex flex-col gap-2.5 animate-fade-up">
-                              <div className="flex justify-between items-center">
-                                <b className="text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>Tax Invoice #1042</b>
-                                <span className="bg-[#DCFCE7] text-[#166534] text-[11px] font-bold px-2 py-0.5 rounded-md">PAID</span>
-                              </div>
-                              <div className="text-[13px] text-[#4B5875]">Sharma Traders · GSTIN 27AABCA</div>
-                              <div className="border-t border-dashed border-[#D5DDEE] pt-2.5 flex flex-col gap-1.5 text-[13px]">
-                                <div className="flex justify-between"><span>LED Panel × 10</span><b>₹12,000</b></div>
-                                <div className="flex justify-between"><span>Wiring kit × 4</span><b>₹3,200</b></div>
-                                <div className="flex justify-between text-[#4B5875]"><span>CGST 9%</span><span>₹1,368</span></div>
-                                <div className="flex justify-between text-[#4B5875]"><span>SGST 9%</span><span>₹1,368</span></div>
-                              </div>
-                              <div className="bg-[#F1F5FF] rounded-[10px] px-3 py-2.5 flex justify-between font-extrabold">
-                                <span>Total</span>
-                                <span>₹17,936</span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setWaToast(true);
-                                setTimeout(() => setWaToast(false), 2200);
-                              }}
-                              className="bg-[#16A34A] hover:bg-[#15803D] text-white text-center font-bold py-3 rounded-[10px] text-sm transition-colors"
-                            >
-                              {waToast ? '✓ PDF Sent on WhatsApp!' : 'Share on WhatsApp'}
-                            </button>
-                          </>
-                        )}
-
-                        {phoneTab === 'SCAN' && (
-                          <>
-                            <div className="flex flex-col gap-2.5 animate-fade-up">
-                              <div className="flex justify-between items-center">
-                                <b className="text-[#6D28D9]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>AI Bill Scanner</b>
-                                <span className="bg-[#F3EEFF] text-[#6D28D9] text-[11px] font-bold px-2 py-0.5 rounded-md">98% MATCH</span>
-                              </div>
-                              <div className="p-2.5 rounded-lg bg-[#F5F8FF] border border-[#D5DDEE] text-xs">
-                                <div className="font-bold">Bharat Steel Traders</div>
-                                <div className="text-[#4B5875]">GSTIN: 27AAACB3312F1Z9</div>
-                                <div className="text-[#4B5875]">Inv: BST/25-26/884</div>
-                              </div>
-                              <div className="flex flex-col gap-1 text-xs">
-                                <div className="flex justify-between"><span>MS Angle 50mm · 680 Kg</span><b>₹40,847</b></div>
-                                <div className="flex justify-between text-[#4B5875]"><span>ITC (CGST+SGST 18%)</span><span>₹7,353</span></div>
-                              </div>
-                              <div className="bg-[#DCFCE7] text-[#166534] rounded-lg px-3 py-2 text-xs font-bold">
-                                ✓ Math &amp; Duplicate Check Passed
-                              </div>
-                            </div>
-                            <Link
-                              to="/pricing"
-                              className="bg-[#1D4ED8] text-white text-center font-bold py-3 rounded-[10px] text-sm"
-                            >
-                              Approve Purchase (₹48,200)
-                            </Link>
-                          </>
-                        )}
-
-                        {phoneTab === 'REPORTS' && (
-                          <>
-                            <div className="flex flex-col gap-2.5 animate-fade-up">
-                              <div className="flex justify-between items-center">
-                                <b className="text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>GSTR-1 Summary</b>
-                                <span className="bg-[#E8EFFF] text-[#1D4ED8] text-[11px] font-bold px-2 py-0.5 rounded-md">CA READY</span>
-                              </div>
-                              <div className="flex flex-col gap-1.5 text-xs pt-1">
-                                <div className="p-2 rounded-lg bg-[#F5F8FF] flex justify-between">
-                                  <span>4A · B2B Invoices (38)</span><b>₹6,42,000</b>
-                                </div>
-                                <div className="p-2 rounded-lg bg-[#F5F8FF] flex justify-between">
-                                  <span>7 · B2C Others (14)</span><b>₹84,560</b>
-                                </div>
-                                <div className="p-2 rounded-lg bg-[#F5F8FF] flex justify-between">
-                                  <span>ITC Claimable</span><b className="text-[#16A34A]">₹38,520</b>
-                                </div>
-                              </div>
-                            </div>
-                            <Link
-                              to="/pricing"
-                              className="bg-[#0B1B3F] text-[#FACC15] text-center font-bold py-3 rounded-[10px] text-sm"
-                            >
-                              Export Excel / CSV / Tally
-                            </Link>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Floating Cards */}
-                    <div
-                      className="hidden md:flex animate-float-slow absolute -left-8 top-12 bg-white text-[#0B1B3F] rounded-[14px] px-3.5 py-3 text-[13px] font-bold gap-2 items-center"
-                      style={{ boxShadow: '0 14px 30px rgba(0,0,0,0.2)' }}
-                    >
-                      <span className="w-[30px] h-[30px] rounded-lg bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M7 18a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z" /></svg>
-                      </span>
-                      Synced to cloud
-                    </div>
-
-                    <div
-                      className="hidden md:block animate-float-delayed absolute -right-8 bottom-12 bg-white text-[#0B1B3F] rounded-[14px] px-3.5 py-3 text-[13px] font-bold"
-                      style={{ boxShadow: '0 14px 30px rgba(0,0,0,0.2)' }}
-                    >
-                      <span className="text-[#16A34A]">+ ₹17,936</span> received
-                      <br />
-                      <span className="text-[#4B5875] font-medium">via UPI · just now</span>
-                    </div>
-                  </div>
-                </div>
-              )}
+                <p className="mt-2.5 mb-0 text-xs text-[#DCE6FF] text-center font-medium">
+                  Watch how businesses create GST bills in 30 sec
+                </p>
+              </div>
             </div>
           </div>
         </section>
