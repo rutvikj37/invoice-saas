@@ -577,7 +577,7 @@ export function LandingPage() {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   disabled={rzpBusy}
@@ -590,18 +590,18 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => setShowSampleInvoice(true)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 border border-white/35 hover:bg-white/10 text-white font-semibold text-sm px-4 py-3 rounded-xl transition-colors cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 sm:border sm:border-white/35 sm:hover:bg-white/10 text-white/95 hover:text-white font-semibold text-xs sm:text-sm py-1.5 sm:px-4 sm:py-3 rounded-xl transition-colors cursor-pointer"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
-                  <span>View Sample GST Invoice</span>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+                  <span className="underline sm:no-underline">View Sample GST Invoice</span>
                 </button>
               </div>
 
-              <p className="mt-3 text-sm sm:text-[15px] text-[#DCE6FF]">
+              <p className="mt-2.5 sm:mt-3 text-xs sm:text-[15px] text-[#DCE6FF]">
                 Only <b className="text-white">₹{monthlyEq}/month</b> · 7-day money-back guarantee · Instant activation
               </p>
 
-              <div className="flex flex-wrap gap-2 mt-3.5">
+              <div className="hidden sm:flex flex-wrap gap-2 mt-3.5">
                 {['Razorpay', 'UPI', 'GPay', 'PhonePe', 'Cards', 'Netbanking'].map((badge) => (
                   <span key={badge} className="bg-white/15 text-xs sm:text-[13px] font-semibold px-3 py-1.5 rounded-md">
                     {badge}
@@ -1797,10 +1797,10 @@ export function LandingPage() {
         target="_blank"
         rel="noreferrer"
         aria-label="Chat with us on WhatsApp (+91 92270 48595)"
-        className="fixed right-4 bottom-20 sm:bottom-5 z-30 w-[56px] h-[56px] rounded-full bg-[#16A34A] flex items-center justify-center transition-transform hover:scale-105"
+        className="fixed right-3.5 bottom-[74px] sm:right-4 sm:bottom-5 z-30 w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-[#16A34A] flex items-center justify-center transition-transform hover:scale-105"
         style={{ boxShadow: '0 10px 24px rgba(22,163,74,0.4)' }}
       >
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" aria-hidden="true" className="sm:w-7 sm:h-7">
           <path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.2A8.5 8.5 0 1 1 21 11.5z" />
           <path d="M9 9.5c0 3 2.5 5.5 5.5 5.5" />
         </svg>
