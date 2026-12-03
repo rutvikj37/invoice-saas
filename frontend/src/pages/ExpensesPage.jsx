@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pencil, Plus, Repeat, Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { PAYMENT_MODES } from '../utils/docTypes.js';
@@ -55,6 +56,11 @@ export function ExpensesPage() {
   const [pending, setPending] = useState([]);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [itcFilter, setItcFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   const load = () => apiRequest('/expenses').then(setData).catch(() => {});
   useEffect(() => {
@@ -113,8 +119,24 @@ export function ExpensesPage() {
 
   const taxable = Number(form.taxableAmount || 0);
   const gst = Math.round(taxable * Number(form.gstRate || 0)) / 100;
-  const rows = data.expenses.filter((ex) => (filter === 'RECURRING' ? ex.recurring_frequency !== 'NONE' : filter === 'AUTO' ? ex.source_expense_id : true));
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (data.expenses || []).filter((ex) => {
+      if (filter === 'RECURRING' && ex.recurring_frequency === 'NONE') return false;
+      if (filter === 'AUTO' && !ex.source_expense_id) return false;
+      if (categoryFilter !== 'ALL' && ex.category !== categoryFilter) return false;
+      if (itcFilter === 'ITC' && !ex.itc_eligible) return false;
+      if (itcFilter === 'NON_ITC' && ex.itc_eligible) return false;
+      const d = String(ex.expense_date || '').slice(0, 10);
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+      if (q && ![ex.vendor_name, ex.category, ex.notes].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }, [data.expenses, filter, categoryFilter, itcFilter, fromDate, toDate, search]);
   const canWrite = can('expenses.write');
+  const canDelete = can('records.delete');
+  const listCtrl = useListControls(rows, { defaultPageSize: 15 });
 
   return (
     <div className="flex flex-col gap-5">
@@ -148,26 +170,79 @@ export function ExpensesPage() {
         </div>
       </div>
 
-      <div className="inline-flex rounded-md bg-light-surface-container p-1 self-start text-label-md">
-        {[['ALL', 'All'], ['RECURRING', 'Recurring templates'], ['AUTO', 'Auto-created']].map(([v, l]) => (
-          <button key={v} type="button" onClick={() => setFilter(v)} className={`px-3 py-1 rounded-sm ${filter === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
-        ))}
+      {error && !editing && <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-md bg-light-surface-container p-1 text-label-md">
+          {[['ALL', 'All'], ['RECURRING', 'Recurring templates'], ['AUTO', 'Auto-created']].map(([v, l]) => (
+            <button key={v} type="button" onClick={() => setFilter(v)} className={`px-3 py-1 rounded-sm ${filter === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
+          ))}
+        </div>
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search vendor, category, notes..." className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        </div>
+        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} aria-label="Category" className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">Category: All</option>
+          {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select value={itcFilter} onChange={(e) => setItcFilter(e.target.value)} aria-label="ITC filter" className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">ITC: All</option>
+          <option value="ITC">ITC Eligible</option>
+          <option value="NON_ITC">Non-ITC</option>
+        </select>
+        <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
       </div>
 
-      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-light-surface-container border-b border-light-outline-variant">
-              {['Date', 'Category & Vendor', 'Taxable', 'GST', 'Total', 'ITC', 'Repeats', ''].map((h, i) => (
-                <th key={h || i} className={`px-4 py-3 font-label text-label-md ${['Taxable', 'GST', 'Total'].includes(h) ? 'text-right' : ''}`}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-light-outline-variant">
-            {rows.length === 0 ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No expenses here yet.</td></tr>
-            ) : rows.map((ex) => (
-              <tr key={ex.id}>
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="expenses"
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/expenses/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          load();
+        }}
+      />
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
+                {['Date', 'Category & Vendor', 'Taxable', 'GST', 'Total', 'ITC', 'Repeats', ''].map((h, i) => (
+                  <th key={h || i} className={`px-4 py-3 font-label text-label-md ${['Taxable', 'GST', 'Total'].includes(h) ? 'text-right' : ''}`}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-light-outline-variant">
+              {rows.length === 0 ? (
+                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No expenses match your filter.</td></tr>
+              ) : listCtrl.paginatedRows.map((ex) => (
+                <tr key={ex.id}>
+                  {canDelete && (
+                    <td className="pl-4 pr-2 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select expense #${ex.id}`}
+                        checked={listCtrl.isSelected(ex.id)}
+                        onChange={() => listCtrl.toggleOne(ex.id)}
+                        className="rounded border-light-outline-variant"
+                      />
+                    </td>
+                  )}
                 <td className="px-4 py-3 text-body-sm tabular-nums">{formatDate(ex.expense_date)}</td>
                 <td className="px-4 py-3">
                   <div className="font-medium">{ex.vendor_name}</div>
@@ -195,8 +270,10 @@ export function ExpensesPage() {
                 </td>
               </tr>
             ))}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar control={listCtrl} itemLabel="expenses" />
       </div>
 
       <Modal

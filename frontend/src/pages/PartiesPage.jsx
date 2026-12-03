@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Download, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 
@@ -21,6 +22,8 @@ export function PartiesPage() {
   const { can } = useAuth();
   const [parties, setParties] = useState([]);
   const [typeFilter, setTypeFilter] = useState('ALL');
+  const [gstFilter, setGstFilter] = useState('ALL');
+  const [stateFilter, setStateFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -29,6 +32,19 @@ export function PartiesPage() {
 
   const [ledgerData, setLedgerData] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
+
+  const canDelete = can('records.delete');
+
+  const filteredParties = useMemo(() => {
+    return parties.filter((p) => {
+      if (gstFilter === 'REGISTERED' && !p.gstin) return false;
+      if (gstFilter === 'UNREGISTERED' && p.gstin) return false;
+      if (stateFilter !== 'ALL' && p.state_code !== stateFilter) return false;
+      return true;
+    });
+  }, [parties, gstFilter, stateFilter]);
+
+  const listCtrl = useListControls(filteredParties, { defaultPageSize: 15 });
 
   const load = useCallback(() => {
     const params = new URLSearchParams();
@@ -231,14 +247,46 @@ export function PartiesPage() {
           <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search party name or GSTIN..." className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
         </div>
+        <select value={gstFilter} onChange={(e) => setGstFilter(e.target.value)} aria-label="GST status" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">GST: All</option>
+          <option value="REGISTERED">GST Registered</option>
+          <option value="UNREGISTERED">Unregistered</option>
+        </select>
+        <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} aria-label="State" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">State: All</option>
+          {INDIAN_STATES.map((st) => <option key={st.code} value={st.code}>{st.code} — {st.name}</option>)}
+        </select>
         <button type="button" onClick={load} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Filter</button>
       </div>
+
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="parties"
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/parties/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} skipped: ${failed[0].error}`);
+          if (ledgerData?.party && deleted.includes(ledgerData.party.id)) setLedgerData(null);
+          load();
+        }}
+      />
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Party Name</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Type</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">GSTIN & State</th>
@@ -248,11 +296,22 @@ export function PartiesPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
-              {parties.length === 0 ? (
-                <tr><td colSpan={6} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No matching parties found.</td></tr>
+              {filteredParties.length === 0 ? (
+                <tr><td colSpan={canDelete ? 7 : 6} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No matching parties found.</td></tr>
               ) : (
-                parties.map((p) => (
+                listCtrl.paginatedRows.map((p) => (
                   <tr key={p.id} onClick={() => openLedger(p.id)} className="hover:bg-light-surface-container-low cursor-pointer">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.name}`}
+                          checked={listCtrl.isSelected(p.id)}
+                          onChange={() => listCtrl.toggleOne(p.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-3.5">
                       <div className="font-medium">{p.name}</div>
                       <div className="text-body-sm text-light-outline">{p.email || p.phone || '—'}</div>
@@ -303,6 +362,7 @@ export function PartiesPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar control={listCtrl} itemLabel="parties" />
       </div>
 
       {/* Party Ledger / Statement Drawer */}

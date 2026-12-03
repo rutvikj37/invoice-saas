@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Package, Pencil, Plus, Search, Trash2, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatINR } from '../utils/format.js';
 
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
@@ -43,6 +44,8 @@ export function ItemsPage({ mode = 'GOODS' }) {
   const { can } = useAuth();
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState('');
+  const [gstFilter, setGstFilter] = useState('ALL');
+  const [stockFilter, setStockFilter] = useState('ALL');
   const [editing, setEditing] = useState(null); // null | 'new' | item
   const [form, setForm] = useState(emptyForm(mode));
   const [error, setError] = useState('');
@@ -108,6 +111,18 @@ export function ItemsPage({ mode = 'GOODS' }) {
   const stockValue = items.reduce((s, it) => s + Number(it.stock_qty || 0) * Number(it.purchase_price || 0), 0);
   const lowStock = items.filter((it) => Number(it.stock_qty) <= Number(it.low_stock_alert)).length;
   const canWrite = can('items.write');
+  const canDelete = can('records.delete');
+
+  const filteredItems = useMemo(() => {
+    return items.filter((it) => {
+      if (gstFilter !== 'ALL' && Number(it.gst_rate) !== Number(gstFilter)) return false;
+      if (!isService && stockFilter === 'LOW' && Number(it.stock_qty) > Number(it.low_stock_alert)) return false;
+      if (!isService && stockFilter === 'IN_STOCK' && Number(it.stock_qty) <= 0) return false;
+      return true;
+    });
+  }, [items, gstFilter, stockFilter, isService]);
+
+  const listCtrl = useListControls(filteredItems, { defaultPageSize: 15 });
 
   return (
     <div className="flex flex-col gap-5">
@@ -152,35 +167,82 @@ export function ItemsPage({ mode = 'GOODS' }) {
         </div>
       )}
 
-      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex gap-3">
-        <div className="relative flex-1 max-w-md">
+      {error && !editing && <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
           <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={`Search name, code, ${isService ? 'SAC' : 'HSN'} or category…`} className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
         </div>
+        <select value={gstFilter} onChange={(e) => setGstFilter(e.target.value)} aria-label="GST rate filter" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">GST: All</option>
+          {GST_RATES.map((r) => <option key={r} value={String(r)}>{r}% GST</option>)}
+        </select>
+        {!isService && (
+          <select value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} aria-label="Stock filter" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+            <option value="ALL">Stock: All</option>
+            <option value="LOW">Low Stock Only</option>
+            <option value="IN_STOCK">In Stock (&gt; 0)</option>
+          </select>
+        )}
         <button type="button" onClick={load} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Search</button>
       </div>
 
-      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-light-surface-container border-b border-light-outline-variant">
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{isService ? 'Service' : 'Product'}</th>
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{isService ? 'SAC' : 'HSN'}</th>
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Category</th>
-              {!isService && <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">MRP</th>}
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">{isService ? 'Rate' : 'Sale Price'}</th>
-              {!isService && <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">Buy Price</th>}
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">GST</th>
-              <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">{isService ? 'Default qty' : 'Stock'}</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-light-outline-variant">
-            {items.length === 0 ? (
-              <tr><td colSpan={9} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No {isService ? 'services' : 'products'} yet.</td></tr>
-            ) : (
-              items.map((it) => (
-                <tr key={it.id} className="hover:bg-light-surface-container-low">
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel={isService ? 'services' : 'products'}
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/items/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          load();
+        }}
+      />
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{isService ? 'Service' : 'Product'}</th>
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{isService ? 'SAC' : 'HSN'}</th>
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Category</th>
+                {!isService && <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">MRP</th>}
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">{isService ? 'Rate' : 'Sale Price'}</th>
+                {!isService && <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">Buy Price</th>}
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">GST</th>
+                <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant text-right">{isService ? 'Default qty' : 'Stock'}</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-light-outline-variant">
+              {filteredItems.length === 0 ? (
+                <tr><td colSpan={canDelete ? 10 : 9} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No {isService ? 'services' : 'products'} found.</td></tr>
+              ) : (
+                listCtrl.paginatedRows.map((it) => (
+                  <tr key={it.id} className="hover:bg-light-surface-container-low">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${it.name}`}
+                          checked={listCtrl.isSelected(it.id)}
+                          onChange={() => listCtrl.toggleOne(it.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                   <td className="px-4 py-3">
                     <div className="font-medium">{it.name}</div>
                     <div className="font-mono text-mono-sm text-light-outline">{it.sku || '—'}</div>
@@ -215,9 +277,11 @@ export function ItemsPage({ mode = 'GOODS' }) {
                 </tr>
               ))
             )}
-          </tbody>
-        </table>
-      </div>
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar control={listCtrl} itemLabel={isService ? 'services' : 'products'} />
+        </div>
 
       <Modal
         open={Boolean(editing)}

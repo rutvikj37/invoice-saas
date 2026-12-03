@@ -3,6 +3,7 @@ import { Download, Mail, MessageCircle, Plus, Printer, Search, Trash2, X } from 
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
@@ -45,6 +46,11 @@ export function PaymentsPage() {
   useEffect(() => {
     load();
   }, [modeFilter]);
+
+  const canDelete = can('records.delete');
+  const recCtrl = useListControls(data.receivables || [], { defaultPageSize: 15 });
+  const payCtrl = useListControls(data.payables || [], { defaultPageSize: 15 });
+  const ledgerCtrl = useListControls(data.payments || [], { defaultPageSize: 15 });
 
   const totals = useMemo(() => {
     const rec = (data.receivables || []).reduce((s, r) => s + Number(r.balance_due || 0), 0);
@@ -309,7 +315,7 @@ export function PaymentsPage() {
                 {data.receivables.length === 0 ? (
                   <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">All finalized invoices are paid!</td></tr>
                 ) : (
-                  data.receivables.map((r) => {
+                  recCtrl.paginatedRows.map((r) => {
                     const overdue = r.due_date && String(r.due_date).slice(0, 10) < today;
                     return (
                       <tr key={r.id}>
@@ -363,6 +369,7 @@ export function PaymentsPage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar control={recCtrl} itemLabel="receivables" />
         </div>
       )}
 
@@ -383,7 +390,7 @@ export function PaymentsPage() {
                 {data.payables.length === 0 ? (
                   <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">All approved purchase bills are paid!</td></tr>
                 ) : (
-                  data.payables.map((p) => (
+                  payCtrl.paginatedRows.map((p) => (
                     <tr key={p.id}>
                       <td className="px-4 py-3.5 font-mono text-mono-sm">{p.bill_number}</td>
                       <td className="px-4 py-3.5 font-medium">{p.party_name}</td>
@@ -407,30 +414,65 @@ export function PaymentsPage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar control={payCtrl} itemLabel="payables" />
         </div>
       )}
 
       {tab === 'LEDGER' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                  <th className="px-4 py-3 font-label text-label-md">Date</th>
-                  <th className="px-4 py-3 font-label text-label-md">Party</th>
-                  <th className="px-4 py-3 font-label text-label-md">Linked Invoice / Bill</th>
-                  <th className="px-4 py-3 font-label text-label-md">Direction</th>
-                  <th className="px-4 py-3 font-label text-label-md">Mode & Ref</th>
-                  <th className="px-4 py-3 font-label text-label-md text-right">Amount</th>
-                  <th className="px-4 py-3 font-label text-label-md text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-light-outline-variant">
-                {data.payments.length === 0 ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No payment entries match your filter.</td></tr>
-                ) : (
-                  data.payments.map((pay) => (
-                    <tr key={pay.id}>
+        <div className="flex flex-col gap-3">
+          <BulkActionBar
+            control={ledgerCtrl}
+            entityLabel="payments"
+            canDelete={canDelete}
+            deleteOne={(id) => apiRequest(`/payments/${id}`, { method: 'DELETE' })}
+            onResult={({ deleted, failed }) => {
+              if (failed.length) setError(`Reversed ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+              else if (deleted.length) setNotice({ type: 'info', text: `Reversed and deleted ${deleted.length} payment entry(ies).` });
+              load();
+            }}
+          />
+          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                    {canDelete && (
+                      <th className="pl-4 pr-2 py-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all on page"
+                          checked={ledgerCtrl.allPageSelected}
+                          onChange={ledgerCtrl.togglePageAll}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </th>
+                    )}
+                    <th className="px-4 py-3 font-label text-label-md">Date</th>
+                    <th className="px-4 py-3 font-label text-label-md">Party</th>
+                    <th className="px-4 py-3 font-label text-label-md">Linked Invoice / Bill</th>
+                    <th className="px-4 py-3 font-label text-label-md">Direction</th>
+                    <th className="px-4 py-3 font-label text-label-md">Mode & Ref</th>
+                    <th className="px-4 py-3 font-label text-label-md text-right">Amount</th>
+                    <th className="px-4 py-3 font-label text-label-md text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-light-outline-variant">
+                  {data.payments.length === 0 ? (
+                    <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No payment entries match your filter.</td></tr>
+                  ) : (
+                    ledgerCtrl.paginatedRows.map((pay) => (
+                      <tr key={pay.id}>
+                        {canDelete && (
+                          <td className="pl-4 pr-2 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select payment #${pay.id}`}
+                              checked={ledgerCtrl.isSelected(pay.id)}
+                              onChange={() => ledgerCtrl.toggleOne(pay.id)}
+                              className="rounded border-light-outline-variant"
+                            />
+                          </td>
+                        )}
                       <td className="px-4 py-3 text-body-sm tabular-nums">{formatDate(pay.payment_date)}</td>
                       <td className="px-4 py-3 font-medium">{pay.party_name}</td>
                       <td className="px-4 py-3 font-mono text-mono-sm text-light-primary">
@@ -473,6 +515,8 @@ export function PaymentsPage() {
               </tbody>
             </table>
           </div>
+          <PaginationBar control={ledgerCtrl} itemLabel="payments" />
+        </div>
         </div>
       )}
 

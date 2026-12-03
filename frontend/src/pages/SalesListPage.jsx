@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search } from 'lucide-react';
+import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search, Trash2 } from 'lucide-react';
 import { apiRequest, downloadText, openBlob } from '../api/client.js';
 import { DOC_TYPES } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 
@@ -26,31 +27,54 @@ export function SalesListPage({ mode = 'SALES' }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [noteTypeFilter, setNoteTypeFilter] = useState('CREDIT_NOTE');
   const [salesTypeFilter, setSalesTypeFilter] = useState('SALES');
+  const [error, setError] = useState('');
+
+  const listCtrl = useListControls(invoices, { defaultPageSize: 15 });
+  const canDelete = can('records.delete');
 
   const cfg = MODES[mode] || MODES.SALES;
   const docTypeQuery = mode === 'SALES' ? salesTypeFilter : mode === 'NOTES' ? noteTypeFilter : cfg.docType;
   const createDocType = mode === 'NOTES' ? noteTypeFilter : mode === 'SALES' ? (salesTypeFilter === 'SALES' ? 'TAX_INVOICE' : salesTypeFilter) : cfg.docType;
   const isRevenue = mode === 'SALES' || mode === 'RECEIPT';
 
-  const load = () => {
+  const load = (overrides = {}) => {
     setLoading(true);
+    setError('');
+    const s = overrides.search !== undefined ? overrides.search : search;
+    const f = overrides.fromDate !== undefined ? overrides.fromDate : fromDate;
+    const t = overrides.toDate !== undefined ? overrides.toDate : toDate;
     const params = new URLSearchParams();
     params.set('docType', docTypeQuery);
     if (statusFilter !== 'ALL') params.set('status', statusFilter);
     if (paymentFilter !== 'ALL') params.set('paymentStatus', paymentFilter);
-    if (search.trim()) params.set('search', search.trim());
+    if (s.trim()) params.set('search', s.trim());
+    if (f) params.set('from', f);
+    if (t) params.set('to', t);
 
     apiRequest(`/sales?${params.toString()}`)
       .then((d) => setInvoices(d.invoices || []))
-      .catch(() => {})
+      .catch((err) => setError(err.message || 'Could not load documents.'))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     load();
   }, [docTypeQuery, statusFilter, paymentFilter]);
+
+  const handleDeleteOne = async (inv) => {
+    if (!window.confirm(`Permanently delete ${inv.invoice_number} (${inv.party_name})? This restores stock and removes linked payments.`)) return;
+    setError('');
+    try {
+      await apiRequest(`/sales/${inv.id}`, { method: 'DELETE' });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const handleConvertQuotation = async (id) => {
     try {
@@ -169,14 +193,62 @@ export function SalesListPage({ mode = 'SALES' }) {
           </select>
         )}
 
+        <input
+          type="date"
+          aria-label="From date"
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+          className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+        />
+        <input
+          type="date"
+          aria-label="To date"
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+          className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+        />
+
         <button
           type="button"
-          onClick={load}
+          onClick={() => load()}
           className="h-9 px-4 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md"
         >
           Apply
         </button>
+        {(search || fromDate || toDate || statusFilter !== 'ALL' || paymentFilter !== 'ALL') && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setFromDate('');
+              setToDate('');
+              setStatusFilter('ALL');
+              setPaymentFilter('ALL');
+              load({ search: '', fromDate: '', toDate: '' });
+            }}
+            className="h-9 px-3 rounded-md text-label-sm text-light-on-surface-variant hover:text-light-on-surface"
+          >
+            Clear
+          </button>
+        )}
       </div>
+
+      {error && (
+        <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">
+          {error}
+        </div>
+      )}
+
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="documents"
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/sales/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          load();
+        }}
+      />
 
       {/* Table */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
@@ -184,6 +256,17 @@ export function SalesListPage({ mode = 'SALES' }) {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Document #</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Date</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Customer & GSTIN</th>
@@ -195,12 +278,23 @@ export function SalesListPage({ mode = 'SALES' }) {
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading documents...</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading documents...</td></tr>
               ) : invoices.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No documents found.</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No documents found.</td></tr>
               ) : (
-                invoices.map((inv) => (
+                listCtrl.paginatedRows.map((inv) => (
                   <tr key={inv.id} className="hover:bg-light-surface-container-low">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${inv.invoice_number}`}
+                          checked={listCtrl.isSelected(inv.id)}
+                          onChange={() => listCtrl.toggleOne(inv.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-3.5 font-mono text-mono-sm">
                       <Link to={`/sales/${inv.id}`} className="text-light-primary hover:underline">
                         {inv.invoice_number}
@@ -277,6 +371,17 @@ export function SalesListPage({ mode = 'SALES' }) {
                             <ArrowRightLeft className="w-3 h-3" /> Convert
                           </button>
                         )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOne(inv)}
+                            title={`Delete ${inv.invoice_number}`}
+                            aria-label={`Delete ${inv.invoice_number}`}
+                            className="p-1.5 rounded text-light-outline hover:text-light-error hover:bg-light-error-container"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -285,6 +390,7 @@ export function SalesListPage({ mode = 'SALES' }) {
             </tbody>
           </table>
         </div>
+        <PaginationBar control={listCtrl} itemLabel="documents" />
       </div>
     </div>
   );

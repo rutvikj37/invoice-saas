@@ -9,6 +9,7 @@ import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { computeGstPreview } from '../utils/gstCalc.js';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 import { resolveFieldSettings } from '../utils/docTypes.js';
@@ -23,21 +24,50 @@ export function PurchaseOrdersPage() {
   const [orders, setOrders] = useState([]);
   const [status, setStatus] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const canDelete = can('records.delete');
 
   const load = () => {
     setLoading(true);
+    setError('');
     const p = new URLSearchParams({ status });
     if (search.trim()) p.set('search', search.trim());
     apiRequest(`/purchase-orders?${p}`)
       .then((d) => setOrders(d.orders || []))
-      .catch(() => {})
+      .catch((err) => setError(err.message || 'Could not load purchase orders.'))
       .finally(() => setLoading(false));
   };
 
   useEffect(load, [status]);
 
-  const openValue = orders.filter((o) => ['OPEN', 'SENT', 'DRAFT'].includes(o.status)).reduce((s, o) => s + Number(o.grand_total || 0), 0);
+  const filteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      const d = String(o.po_date || '').slice(0, 10);
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+      return true;
+    });
+  }, [orders, fromDate, toDate]);
+
+  const deletableOrders = useMemo(() => filteredOrders.filter((o) => o.status !== 'CONVERTED'), [filteredOrders]);
+  const listCtrl = useListControls(filteredOrders, { defaultPageSize: 15 });
+
+  const handleDeleteOrder = async (o) => {
+    if (!window.confirm(`Permanently delete purchase order ${o.po_number}?`)) return;
+    setError('');
+    try {
+      await apiRequest(`/purchase-orders/${o.id}`, { method: 'DELETE' });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const openValue = filteredOrders.filter((o) => ['OPEN', 'SENT', 'DRAFT'].includes(o.status)).reduce((s, o) => s + Number(o.grand_total || 0), 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -57,46 +87,99 @@ export function PurchaseOrdersPage() {
       </div>
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[220px]">
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search PO # or vendor…" className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
         </div>
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
           {['ALL', 'DRAFT', 'OPEN', 'SENT', 'CONVERTED', 'CANCELLED'].map((s) => <option key={s} value={s}>{s === 'ALL' ? 'Status: All' : s}</option>)}
         </select>
-        <span className="text-body-sm text-light-on-surface-variant">Open order value: <strong className="tabular-nums">{formatINR(openValue)}</strong></span>
+        <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        <button type="button" onClick={load} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-sm">Apply</button>
+        <span className="text-body-sm text-light-on-surface-variant ml-auto">Open order value: <strong className="tabular-nums">{formatINR(openValue)}</strong></span>
       </div>
 
-      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-light-surface-container border-b border-light-outline-variant">
-              {['PO #', 'Date', 'Vendor', 'Expected', 'Amount', 'Status', 'Bill', ''].map((h) => (
-                <th key={h} className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-light-outline-variant">
-            {loading ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading…</td></tr>
-            ) : orders.length === 0 ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No purchase orders yet.</td></tr>
-            ) : (
-              orders.map((o) => (
-                <tr key={o.id} className="hover:bg-light-surface-container-low">
-                  <td className="px-4 py-3 font-mono text-mono-sm"><Link to={`/purchases/orders/${o.id}`} className="text-light-primary hover:underline">{o.po_number}</Link></td>
-                  <td className="px-4 py-3 text-body-sm">{formatDate(o.po_date)}</td>
-                  <td className="px-4 py-3"><div className="font-medium">{o.vendor_name}</div><div className="font-mono text-mono-sm text-light-outline">{o.vendor_gstin || 'Unregistered'}</div></td>
-                  <td className="px-4 py-3 text-body-sm">{o.expected_date ? formatDate(o.expected_date) : '—'}</td>
-                  <td className="px-4 py-3 tabular-nums font-medium">{formatINR(o.grand_total)}</td>
-                  <td className="px-4 py-3"><Badge dot variant={statusVariant(o.status)}>{o.status}</Badge></td>
-                  <td className="px-4 py-3 font-mono text-mono-sm">{o.linked_bill_number || '—'}</td>
-                  <td className="px-4 py-3 text-right"><Link to={`/purchases/orders/${o.id}`} className="px-2.5 py-1 rounded border border-light-outline-variant text-label-sm hover:bg-light-surface-container">Open</Link></td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+      {error && <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
+
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="purchase orders"
+        canDelete={canDelete}
+        extraHint={deletableOrders.length < filteredOrders.length ? 'Converted POs are skipped.' : ''}
+        deleteOne={(id) => apiRequest(`/purchase-orders/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} skipped: ${failed[0].error}`);
+          load();
+        }}
+      />
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
+                {['PO #', 'Date', 'Vendor', 'Expected', 'Amount', 'Status', 'Bill', ''].map((h) => (
+                  <th key={h} className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-light-outline-variant">
+              {loading ? (
+                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading…</td></tr>
+              ) : filteredOrders.length === 0 ? (
+                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No purchase orders yet.</td></tr>
+              ) : (
+                listCtrl.paginatedRows.map((o) => (
+                  <tr key={o.id} className="hover:bg-light-surface-container-low">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3">
+                        {o.status !== 'CONVERTED' && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${o.po_number}`}
+                            checked={listCtrl.isSelected(o.id)}
+                            onChange={() => listCtrl.toggleOne(o.id)}
+                            className="rounded border-light-outline-variant"
+                          />
+                        )}
+                      </td>
+                    )}
+                    <td className="px-4 py-3 font-mono text-mono-sm"><Link to={`/purchases/orders/${o.id}`} className="text-light-primary hover:underline">{o.po_number}</Link></td>
+                    <td className="px-4 py-3 text-body-sm">{formatDate(o.po_date)}</td>
+                    <td className="px-4 py-3"><div className="font-medium">{o.vendor_name}</div><div className="font-mono text-mono-sm text-light-outline">{o.vendor_gstin || 'Unregistered'}</div></td>
+                    <td className="px-4 py-3 text-body-sm">{o.expected_date ? formatDate(o.expected_date) : '—'}</td>
+                    <td className="px-4 py-3 tabular-nums font-medium">{formatINR(o.grand_total)}</td>
+                    <td className="px-4 py-3"><Badge dot variant={statusVariant(o.status)}>{o.status}</Badge></td>
+                    <td className="px-4 py-3 font-mono text-mono-sm">{o.linked_bill_number || '—'}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link to={`/purchases/orders/${o.id}`} className="px-2.5 py-1 rounded border border-light-outline-variant text-label-sm hover:bg-light-surface-container">Open</Link>
+                        {canDelete && o.status !== 'CONVERTED' && (
+                          <button type="button" onClick={() => handleDeleteOrder(o)} title={`Delete ${o.po_number}`} className="p-1.5 rounded text-light-outline hover:text-light-error hover:bg-light-error-container">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar control={listCtrl} itemLabel="purchase orders" />
       </div>
     </div>
   );

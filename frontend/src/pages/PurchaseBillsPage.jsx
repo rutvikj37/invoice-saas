@@ -15,6 +15,7 @@ import {
 import { apiRequest } from '../api/client.js';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
@@ -33,6 +34,9 @@ export function PurchaseBillsPage() {
   const [bills, setBills] = useState([]);
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -150,6 +154,20 @@ export function PurchaseBillsPage() {
     }
   };
 
+  const canDelete = can('records.delete');
+
+  const filteredBills = useMemo(() => {
+    return bills.filter((b) => {
+      if (sourceFilter !== 'ALL' && b.entry_source !== sourceFilter) return false;
+      const d = String(b.bill_date || '').slice(0, 10);
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+      return true;
+    });
+  }, [bills, sourceFilter, fromDate, toDate]);
+
+  const listCtrl = useListControls(filteredBills, { defaultPageSize: 15 });
+
   const handleExport = async () => {
     const csv = await apiRequest('/reports/export/csv?type=purchases');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -210,7 +228,7 @@ export function PurchaseBillsPage() {
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 flex-1">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
@@ -221,6 +239,18 @@ export function PurchaseBillsPage() {
               className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
             />
           </div>
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            aria-label="Entry source"
+            className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+          >
+            <option value="ALL">Source: All</option>
+            <option value="AI_SCAN">AI Scan</option>
+            <option value="MANUAL">Manual</option>
+          </select>
+          <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+          <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
           <button type="button" onClick={() => load()} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">
             Filter
           </button>
@@ -246,11 +276,34 @@ export function PurchaseBillsPage() {
         </div>
       </div>
 
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="purchase bills"
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/purchases/bills/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          if (detailData?.bill && deleted.includes(detailData.bill.id)) setDetailData(null);
+          load();
+        }}
+      />
+
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Bill #</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Vendor & GSTIN</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Vendor Inv #</th>
@@ -263,12 +316,23 @@ export function PurchaseBillsPage() {
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
               {loading ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm">Loading purchase bills...</td></tr>
-              ) : bills.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm">No purchase bills recorded.</td></tr>
+                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm">Loading purchase bills...</td></tr>
+              ) : filteredBills.length === 0 ? (
+                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm">No purchase bills recorded.</td></tr>
               ) : (
-                bills.map((b) => (
+                listCtrl.paginatedRows.map((b) => (
                   <tr key={b.id} onClick={() => openDetail(b.id)} className="hover:bg-light-surface-container-low cursor-pointer">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${b.bill_number}`}
+                          checked={listCtrl.isSelected(b.id)}
+                          onChange={() => listCtrl.toggleOne(b.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-3.5 font-mono text-mono-sm text-light-primary">{b.bill_number}</td>
                     <td className="px-4 py-3.5">
                       <div className="font-medium">{b.vendor_name}</div>
@@ -329,6 +393,7 @@ export function PurchaseBillsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar control={listCtrl} itemLabel="purchase bills" />
       </div>
 
       {/* Purchase Bill Detail Drawer / Modal */}

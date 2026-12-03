@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, Mail, Pause, Pencil, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Mail, Pause, Pencil, Play, Plus, Search, Trash2, Zap } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 
 const FREQUENCIES = [
@@ -34,6 +35,9 @@ export function RecurringInvoicesPage() {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [freqFilter, setFreqFilter] = useState('ALL');
 
   const load = () => {
     Promise.all([apiRequest('/sales/recurring'), apiRequest('/parties?type=CUSTOMER'), apiRequest('/sales?docType=SALES&status=FINALIZED')])
@@ -115,6 +119,17 @@ export function RecurringInvoicesPage() {
 
   const updateItem = (idx, patch) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)) }));
   const due = schedules.filter((s) => s.is_active && String(s.next_run_date).slice(0, 10) <= today());
+  const filteredSchedules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return schedules.filter((s) => {
+      if (statusFilter === 'ACTIVE' && !s.is_active) return false;
+      if (statusFilter === 'PAUSED' && s.is_active) return false;
+      if (freqFilter !== 'ALL' && s.frequency !== freqFilter) return false;
+      if (q && ![s.title, s.party_name].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+  }, [schedules, search, statusFilter, freqFilter]);
+  const listCtrl = useListControls(filteredSchedules, { defaultPageSize: 15 });
 
   return (
     <div className="flex flex-col gap-5">
@@ -141,26 +156,76 @@ export function RecurringInvoicesPage() {
 
       {notice && <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm" role="alert">{notice}</div>}
 
-      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-light-surface-container border-b border-light-outline-variant">
-              {['Schedule', 'Customer', 'Repeats', 'Next invoice', 'Last invoice', 'Amount', 'Status', ''].map((h) => (
-                <th key={h} className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-light-outline-variant">
-            {schedules.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-body-sm text-light-on-surface-variant">
-                  <CalendarClock className="w-6 h-6 mx-auto mb-2 text-light-outline" />
-                  No recurring schedules yet. Set one up for retainers, AMCs, rent or subscriptions.
-                </td>
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
+          <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search schedule title or customer..." className="w-full h-9 pl-9 pr-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        </div>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">Status: All</option>
+          <option value="ACTIVE">Active</option>
+          <option value="PAUSED">Paused / Ended</option>
+        </select>
+        <select value={freqFilter} onChange={(e) => setFreqFilter(e.target.value)} aria-label="Frequency" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+          <option value="ALL">Frequency: All</option>
+          {FREQUENCIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </div>
+
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="recurring schedules"
+        canDelete={canManage}
+        deleteOne={(id) => apiRequest(`/sales/recurring/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setNotice(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          load();
+        }}
+      />
+
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canManage && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
+                {['Schedule', 'Customer', 'Repeats', 'Next invoice', 'Last invoice', 'Amount', 'Status', ''].map((h) => (
+                  <th key={h} className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">{h}</th>
+                ))}
               </tr>
-            ) : (
-              schedules.map((s) => (
-                <tr key={s.id} className="hover:bg-light-surface-container-low align-top">
+            </thead>
+            <tbody className="divide-y divide-light-outline-variant">
+              {filteredSchedules.length === 0 ? (
+                <tr>
+                  <td colSpan={canManage ? 9 : 8} className="px-4 py-10 text-center text-body-sm text-light-on-surface-variant">
+                    <CalendarClock className="w-6 h-6 mx-auto mb-2 text-light-outline" />
+                    No recurring schedules match your filter.
+                  </td>
+                </tr>
+              ) : (
+                listCtrl.paginatedRows.map((s) => (
+                  <tr key={s.id} className="hover:bg-light-surface-container-low align-top">
+                    {canManage && (
+                      <td className="pl-4 pr-2 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${s.title}`}
+                          checked={listCtrl.isSelected(s.id)}
+                          onChange={() => listCtrl.toggleOne(s.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                   <td className="px-4 py-3">
                     <div className="font-medium">{s.title}</div>
                     <div className="text-label-sm text-light-on-surface-variant inline-flex items-center gap-1.5">
@@ -212,9 +277,11 @@ export function RecurringInvoicesPage() {
                 </tr>
               ))
             )}
-          </tbody>
-        </table>
-      </div>
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar control={listCtrl} itemLabel="schedules" />
+        </div>
 
       {history.length > 0 && (
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
