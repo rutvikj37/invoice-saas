@@ -64,6 +64,7 @@ export function LandingPage() {
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState('');
   const [showPromoPopup, setShowPromoPopup] = useState(false);
+  const [showSampleInvoice, setShowSampleInvoice] = useState(false);
 
   const dismissPromoPopup = () => {
     setShowPromoPopup(false);
@@ -198,13 +199,16 @@ export function LandingPage() {
   }, [activePromo, appliedPromo, rzpBusy]);
 
   useEffect(() => {
-    if (!showPromoPopup) return undefined;
+    if (!showPromoPopup && !showSampleInvoice) return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape') dismissPromoPopup();
+      if (e.key === 'Escape') {
+        if (showSampleInvoice) setShowSampleInvoice(false);
+        if (showPromoPopup) dismissPromoPopup();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showPromoPopup, activePromo]);
+  }, [showPromoPopup, showSampleInvoice, activePromo]);
 
   useEffect(() => {
     const tick = () => {
@@ -371,6 +375,14 @@ export function LandingPage() {
       q: 'How much does it cost?',
       a: `₹${basePrice} per year + ${gstPct}% GST (₹${formatINRPlain(totalWithGst)} total). All core features included with a 7-day money-back guarantee.`,
     },
+    {
+      q: 'Do I get a GST Tax Invoice to claim 18% Input Tax Credit (ITC)?',
+      a: 'Yes. Immediately after payment you receive a proper GST Tax Invoice with SAC 998314 and your GSTIN so your business can claim full 18% Input Tax Credit.',
+    },
+    {
+      q: 'How does the 7-day money-back guarantee work?',
+      a: 'Try TechX for 7 days across desktop and mobile. If it does not fit your workflow, message us on WhatsApp (+91 92270 48595) or email billing@techxsolutions.io within 7 days for a full refund.',
+    },
   ];
 
   return (
@@ -455,74 +467,82 @@ export function LandingPage() {
         {/* Hero Section */}
         <section
           aria-labelledby="hero-h"
-          className="text-white px-4 sm:px-5 pt-8 pb-14 sm:pb-16"
+          className="text-white px-4 sm:px-5 pt-5 pb-10 sm:pt-8 sm:pb-16"
           style={{ background: 'radial-gradient(circle at 80% 10%, #2F6BFF 0%, #1D4ED8 40%, #1636A8 100%)' }}
         >
-          <div className="max-w-[1160px] mx-auto flex flex-col lg:flex-row gap-10 items-center">
+          <div className="max-w-[1160px] mx-auto flex flex-col lg:flex-row gap-8 lg:gap-10 items-center">
             <div className="flex-1 w-full animate-fade-up">
-              <p className="inline-flex items-center gap-2 bg-white/15 font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-full m-0">
+              <p className="inline-flex items-center gap-2 bg-white/15 font-semibold text-xs sm:text-sm px-3 py-1.5 rounded-full m-0">
                 <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-ping" />
                 Cloud GST billing &amp; invoice software
               </p>
 
               <h1
                 id="hero-h"
-                className="text-[32px] sm:text-[52px] lg:text-[56px] leading-[1.08] font-extrabold my-4 tracking-[-0.025em]"
+                className="text-[28px] sm:text-[52px] lg:text-[56px] leading-[1.08] font-extrabold my-3 sm:my-4 tracking-[-0.025em]"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
                 Create GST Invoices in 30 Seconds. <span className="text-[#FACC15]">Get Paid Faster.</span>
               </h1>
 
-              <p className="text-base sm:text-[19px] leading-relaxed text-[#DCE6FF] mb-5">
-                Online billing software for Indian shops, traders and small businesses. Make GST bills, manage purchases, stock and payments, and export Tally-ready reports — from any phone or laptop, saved safely in the cloud.
+              <p className="text-sm sm:text-[18px] leading-relaxed text-[#DCE6FF] mb-4 sm:mb-5">
+                Online billing software for Indian shops, traders &amp; SMEs. Make GST bills, scan purchase invoices with AI, track stock, and export CA-ready Tally reports from any phone or laptop.
               </p>
 
-              <ul className="list-none p-0 m-0 mb-6 flex flex-col gap-2.5 text-sm sm:text-[17px] font-semibold">
-                <li className="flex gap-2.5 items-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                  Auto GST calculation — CGST, SGST &amp; IGST
+              <ul className="list-none p-0 m-0 mb-4 sm:mb-6 grid grid-cols-2 sm:grid-cols-1 gap-x-2.5 gap-y-2 text-[12px] sm:text-[17px] font-semibold">
+                <li className="flex gap-1.5 sm:gap-2.5 items-center">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
+                  <span>Auto CGST / SGST &amp; IGST</span>
                 </li>
-                <li className="flex gap-2.5 items-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                  100% cloud — no installation, works on any device
+                <li className="flex gap-1.5 sm:gap-2.5 items-center">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
+                  <span>100% cloud, mobile + PC</span>
                 </li>
-                <li className="flex gap-2.5 items-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                  {pubConfig.default_ai_pages || 100} AI bill scan credits/yr (1 image = 1 credit) — zero typing
+                <li className="flex gap-1.5 sm:gap-2.5 items-center">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
+                  <span>{pubConfig.default_ai_pages || 100} AI bill scans/yr</span>
                 </li>
-                <li className="flex gap-2.5 items-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                  Tally Prime XML, e-Invoice IRN, E-Way Bill &amp; Bulk PDF ZIP
+                <li className="flex gap-1.5 sm:gap-2.5 items-center">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
+                  <span>Tally XML, IRN &amp; PDF ZIP</span>
                 </li>
               </ul>
 
-              <div className="mb-4 inline-flex flex-wrap items-center gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-4 py-2.5">
-                <span className="text-2xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
+              <div className="mb-3.5 sm:mb-4 inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5">
+                <span className="text-xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
                   ₹5,000
                 </span>
                 <div className="flex items-baseline gap-1">
                   <span
-                    className="text-3xl sm:text-[40px] font-extrabold leading-none text-[#FACC15] tabular-nums"
+                    className="text-[28px] sm:text-[40px] font-extrabold leading-none text-[#FACC15] tabular-nums"
                     style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
                   >
                     ₹{effectivePriceLabel}
                   </span>
-                  <span className="text-base sm:text-lg font-bold text-white">/year</span>
+                  <span className="text-sm sm:text-lg font-bold text-white">/year</span>
                 </div>
-                <span className="bg-[#DC2626] text-white text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full">
+                <span className="bg-[#DC2626] text-white text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider px-2 sm:px-2.5 py-1 rounded-full">
                   {appliedPromo ? `Save ₹${3001 + Math.round(appliedPromo.discountInr)}` : 'Save 60%'}
                 </span>
               </div>
 
-              <div>
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   disabled={rzpBusy}
                   onClick={handleBuyNow}
-                  className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-9 py-4 rounded-[14px] cursor-pointer"
+                  className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-9 py-3.5 sm:py-4 rounded-[14px] cursor-pointer"
                 >
                   <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSampleInvoice(true)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 border border-white/35 hover:bg-white/10 text-white font-semibold text-sm px-4 py-3 rounded-xl transition-colors cursor-pointer"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+                  <span>View Sample GST Invoice</span>
                 </button>
               </div>
 
@@ -967,45 +987,48 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Excel vs TechX Comparison Table */}
+        {/* Excel & Legacy Apps vs TechX Comparison Table */}
         <section aria-labelledby="cmp-h" className="bg-[#F5F8FF] px-4 sm:px-5 py-12 sm:py-[72px]">
-          <div className="max-w-[900px] mx-auto">
+          <div className="max-w-[1000px] mx-auto">
             <Reveal>
               <h2
                 id="cmp-h"
-                className="text-[27px] sm:text-[40px] leading-[1.15] font-extrabold text-center mb-7"
+                className="text-[26px] sm:text-[38px] leading-[1.15] font-extrabold text-center mb-7"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
-                Excel &amp; register books vs TechX billing software
+                Why switch from Excel &amp; expensive billing apps to TechX
               </h2>
             </Reveal>
             <div className="overflow-x-auto bg-white rounded-[20px]" style={{ boxShadow: '0 10px 30px rgba(11,27,63,0.06)' }}>
-              <table className="w-full min-w-[520px] border-collapse text-sm sm:text-base">
+              <table className="w-full min-w-[640px] border-collapse text-sm sm:text-base">
                 <thead>
                   <tr className="text-left">
-                    <th scope="col" className="px-4 py-4 border-b border-[#E6ECF7]"><span className="sr-only">Task</span></th>
+                    <th scope="col" className="px-4 py-4 border-b border-[#E6ECF7]"><span className="sr-only">Feature</span></th>
                     <th scope="col" className="px-4 py-4 border-b border-[#E6ECF7] text-[#6B7591]">Excel / Paper</th>
+                    <th scope="col" className="px-4 py-4 border-b border-[#E6ECF7] text-[#6B7591]">Legacy Billing Apps</th>
                     <th scope="col" className="px-4 py-4 bg-[#1D4ED8] text-white">TechX Invoice AI</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[
-                    ['Making a GST bill', 'Manual maths, typos', '30 sec, auto GST'],
-                    ['Purchase bills', 'Type every line', 'Snap photo, AI fills it'],
-                    ['Access', 'One computer / one book', 'Cloud, any device'],
-                    ['Backup', 'Lost if file / book is lost', 'Automatic'],
-                    ['Data for your CA', 'Days of sorting', 'Tally XML, e-Invoice IRN, GSTR-1 & ZIP'],
-                  ].map(([task, oldWay, techxWay]) => (
+                    ['Making a GST bill', 'Manual maths, typos', 'Clunky, desktop-locked', '30 sec, auto GST + UPI QR'],
+                    ['Purchase bill entry', 'Type every item line', 'Paid add-on / manual', 'Snap photo, AI fills it'],
+                    ['Cloud access & sync', 'One PC / one register', 'Paid sync or single device', 'Mobile + PC, real-time sync'],
+                    ['CA exports (Tally & IRN)', 'Days of sorting', 'Extra AMC / paid plan', '1-click Tally XML, IRN & ZIP'],
+                    ['Backup & data safety', 'Lost if PC crashes', 'Manual backup / dongle', 'Automatic encrypted cloud'],
+                  ].map(([task, oldWay, legacyWay, techxWay]) => (
                     <tr key={task}>
                       <th scope="row" className="text-left px-4 py-3.5 border-b border-[#EEF2F9] font-semibold">{task}</th>
                       <td className="px-4 py-3.5 border-b border-[#EEF2F9] text-[#9F1239]">{oldWay}</td>
-                      <td className="px-4 py-3.5 border-b border-[#EEF2F9] bg-[#F1F5FF] font-bold">{techxWay}</td>
+                      <td className="px-4 py-3.5 border-b border-[#EEF2F9] text-[#64748B]">{legacyWay}</td>
+                      <td className="px-4 py-3.5 border-b border-[#EEF2F9] bg-[#F1F5FF] font-bold text-[#0B1B3F]">{techxWay}</td>
                     </tr>
                   ))}
                   <tr>
-                    <th scope="row" className="text-left px-4 py-3.5 font-semibold">Cost</th>
-                    <td className="px-4 py-3.5 text-[#9F1239]">Your time, daily</td>
-                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">₹{monthlyEq}/month</td>
+                    <th scope="row" className="text-left px-4 py-3.5 font-semibold">Annual cost</th>
+                    <td className="px-4 py-3.5 text-[#9F1239]">Daily wasted hours</td>
+                    <td className="px-4 py-3.5 text-[#64748B]">₹3,500 – ₹22,500+/yr</td>
+                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">₹{effectivePriceLabel}/yr (₹{monthlyEq}/mo)</td>
                   </tr>
                 </tbody>
               </table>
@@ -1234,8 +1257,44 @@ export function LandingPage() {
                 </button>
 
                 <p className="text-center mt-3 mb-0 text-xs sm:text-sm text-[#4B5875]">
-                  Secure Razorpay checkout · UPI / Cards / Netbanking · GST invoice provided
+                  Secure Razorpay checkout · UPI / Cards / Netbanking · GST tax invoice for 18% ITC provided
                 </p>
+
+                {/* What happens after you pay — 3-step reassurance */}
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-2xl bg-[#F8FAFF] border border-[#DCE6FF] p-3 text-center text-xs">
+                  <div className="px-2 py-1.5">
+                    <div className="font-extrabold text-[#1D4ED8]">1. Pay on Razorpay</div>
+                    <div className="text-[#4B5875] mt-0.5">UPI, GPay, PhonePe or Card</div>
+                  </div>
+                  <div className="px-2 py-1.5 sm:border-x border-[#DCE6FF]">
+                    <div className="font-extrabold text-[#1D4ED8]">2. Instant Account Setup</div>
+                    <div className="text-[#4B5875] mt-0.5">Set password immediately on screen</div>
+                  </div>
+                  <div className="px-2 py-1.5">
+                    <div className="font-extrabold text-[#1D4ED8]">3. Start Billing in 30s</div>
+                    <div className="text-[#4B5875] mt-0.5">All features unlocked + GST invoice</div>
+                  </div>
+                </div>
+
+                {/* Pre-sale WhatsApp & Sample Invoice helper links */}
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px]">
+                  <button
+                    type="button"
+                    onClick={() => setShowSampleInvoice(true)}
+                    className="font-bold text-[#1D4ED8] hover:underline cursor-pointer"
+                  >
+                    Preview Sample GST Invoice →
+                  </button>
+                  <span className="text-[#CBD5E1]">|</span>
+                  <a
+                    href="https://wa.me/919227048595?text=Hi%2C%20I%20have%20a%20question%20before%20buying%20TechX%20Invoice%20AI"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-bold text-[#15803D] hover:underline"
+                  >
+                    Questions before paying? WhatsApp +91 92270 48595 →
+                  </a>
+                </div>
 
                 <div className="mt-5 flex gap-3.5 items-center bg-[#F5F8FF] rounded-2xl p-4">
                   <div className="shrink-0 w-[56px] h-[56px] sm:w-[60px] sm:h-[60px] rounded-full border-[3px] border-[#1D4ED8] text-[#1D4ED8] flex flex-col items-center justify-center font-extrabold text-lg leading-none">
@@ -1331,8 +1390,10 @@ export function LandingPage() {
         style={{ boxShadow: '0 -6px 20px rgba(0,0,0,0.1)' }}
       >
         <div className="text-[13px] leading-tight">
-          <b className="text-lg">₹{effectivePriceLabel}/yr</b>
-          <br />
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xs font-bold text-[#94A3B8] line-through decoration-[#EF4444]">₹5,000</span>
+            <b className="text-lg text-[#0B1B3F]">₹{effectivePriceLabel}/yr</b>
+          </div>
           <span className="text-[#4B5875]">+GST · ₹{monthlyEq}/month</span>
         </div>
         <button
@@ -1345,6 +1406,131 @@ export function LandingPage() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         </button>
       </div>
+
+      {/* Sample GST Tax Invoice Modal */}
+      {showSampleInvoice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sample-inv-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1B3F]/70 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto"
+          onClick={() => setShowSampleInvoice(false)}
+        >
+          <div
+            className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-[#DCE6FF] overflow-hidden my-auto animate-fade-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 bg-[#0B1B3F] text-white">
+              <div>
+                <h3 id="sample-inv-title" className="text-base sm:text-lg font-extrabold m-0">
+                  Sample GST Tax Invoice Output (A4 PDF)
+                </h3>
+                <p className="text-xs text-[#C7D2EA] m-0">Generated automatically in 30 seconds · 6 templates included</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close sample invoice"
+                onClick={() => setShowSampleInvoice(false)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 bg-[#F8FAFC] text-[#0B1B3F] text-xs sm:text-[13px]">
+              <div className="bg-white border border-[#CBD5E1] rounded-xl p-4 sm:p-5 shadow-xs">
+                <div className="flex flex-wrap justify-between gap-3 border-b-2 border-[#1D4ED8] pb-3 mb-3">
+                  <div>
+                    <div className="text-base sm:text-lg font-extrabold text-[#1D4ED8]">SHREE GANESH ELECTRONICS</div>
+                    <div className="text-[#475569]">GSTIN: 27AABCS1429B1Z5 · Pune, Maharashtra (27)</div>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block bg-[#EFF6FF] text-[#1D4ED8] font-extrabold px-2.5 py-0.5 rounded text-[11px] uppercase">
+                      Tax Invoice
+                    </span>
+                    <div className="font-bold mt-1">INV-2026-1042 · Date: 03 Dec 2026</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3 bg-[#F8FAFF] p-2.5 rounded-lg border border-[#E2E8F0]">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-[#64748B]">Billed To</div>
+                    <div className="font-bold">Sharma Infra &amp; Traders Pvt Ltd</div>
+                    <div className="text-[#475569]">GSTIN: 27AABCT8821K1Z2 · State: Maharashtra (27)</div>
+                  </div>
+                  <div className="sm:text-right">
+                    <div className="text-[10px] font-bold uppercase text-[#64748B]">Place of Supply &amp; Terms</div>
+                    <div className="font-semibold">27 - Maharashtra · Net 15 Days</div>
+                    <div className="text-[#16A34A] font-bold">e-Invoice IRN &amp; UPI QR Ready</div>
+                  </div>
+                </div>
+
+                <table className="w-full border-collapse text-left mb-3">
+                  <thead>
+                    <tr className="bg-[#0B1B3F] text-white text-[11px]">
+                      <th className="py-2 px-2">Item &amp; HSN</th>
+                      <th className="py-2 px-2 text-right">Qty</th>
+                      <th className="py-2 px-2 text-right">Rate</th>
+                      <th className="py-2 px-2 text-right">GST</th>
+                      <th className="py-2 px-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    <tr>
+                      <td className="py-2 px-2"><b>LED Flood Light 100W</b> <span className="text-[#64748B]">(HSN 9405)</span></td>
+                      <td className="py-2 px-2 text-right tabular-nums">10 Nos</td>
+                      <td className="py-2 px-2 text-right tabular-nums">₹1,200</td>
+                      <td className="py-2 px-2 text-right tabular-nums">18%</td>
+                      <td className="py-2 px-2 text-right font-bold tabular-nums">₹14,160</td>
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-2"><b>Copper Armoured Cable</b> <span className="text-[#64748B]">(HSN 8544)</span></td>
+                      <td className="py-2 px-2 text-right tabular-nums">4 Coils</td>
+                      <td className="py-2 px-2 text-right tabular-nums">₹800</td>
+                      <td className="py-2 px-2 text-right tabular-nums">18%</td>
+                      <td className="py-2 px-2 text-right font-bold tabular-nums">₹3,776</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-3">
+                  <div className="flex items-center gap-2.5 bg-[#ECFDF5] border border-[#BBF7D0] rounded-lg px-3 py-2">
+                    <div className="w-10 h-10 rounded bg-white border border-[#16A34A]/30 flex items-center justify-center font-mono text-[10px] font-bold text-[#166534]">
+                      UPI QR
+                    </div>
+                    <div>
+                      <div className="font-bold text-[#166534]">Instant Scan &amp; Pay UPI QR</div>
+                      <div className="text-[11px] text-[#475569]">Customer scans invoice to pay directly to your bank</div>
+                    </div>
+                  </div>
+                  <div className="text-right tabular-nums ml-auto">
+                    <div className="text-[#475569]">Taxable: ₹15,200 · CGST (9%): ₹1,368 · SGST (9%): ₹1,368</div>
+                    <div className="text-base font-extrabold text-[#1D4ED8] mt-0.5">Grand Total: ₹17,936.00</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-[#475569]">
+                  Includes A4 Modern/Classic/Compact, Tally XML, WhatsApp PDF &amp; Thermal prints.
+                </span>
+                <button
+                  type="button"
+                  disabled={rzpBusy}
+                  onClick={() => {
+                    setShowSampleInvoice(false);
+                    handleBuyNow();
+                  }}
+                  className="cta-pulse bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] text-[#0B1B3F] font-extrabold text-sm px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <span>{rzpBusy ? 'Opening...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Limited-Time Promo Code Popup Modal */}
       {showPromoPopup && activePromo && !appliedPromo && (
