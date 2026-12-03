@@ -4,7 +4,8 @@ import { Router } from 'express';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, signToken, requirePermission } from '../middleware/auth.js';
-import { getMailStatus, sendActivationEmail } from '../services/mailService.js';
+import { getMailStatus, sendActivationEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
+import { formatTopupInvoiceNumber, renderTopupInvoicePdf } from '../services/pdfService.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 
 const router = Router();
@@ -500,7 +501,7 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
       history: subs,
       plans: [plan],
       topupPacks,
-      topups,
+      topups: (topups || []).map((t) => ({ ...t, invoice_number: formatTopupInvoiceNumber(t) })),
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
@@ -603,9 +604,10 @@ router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePerm
         return { alreadyProcessed: true, topup, subscription: subs[0] };
       }
 
+      const invoiceNumber = formatTopupInvoiceNumber(topup);
       await conn.execute(
-        `UPDATE ai_credit_topups SET status = 'PAID', razorpay_payment_id = ?, paid_at = NOW() WHERE id = ?`,
-        [razorpay_payment_id, topup.id]
+        `UPDATE ai_credit_topups SET status = 'PAID', razorpay_payment_id = ?, invoice_number = COALESCE(invoice_number, ?), paid_at = NOW() WHERE id = ?`,
+        [razorpay_payment_id, invoiceNumber, topup.id]
       );
       await conn.execute(
         `UPDATE subscriptions SET ai_credits_total = ai_credits_total + ? WHERE id = ?`,
@@ -617,33 +619,156 @@ router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePerm
       return { alreadyProcessed: false, topup: updatedTopup[0], subscription: updatedSub[0] };
     });
 
-    if (!result.alreadyProcessed && req.company?.id) {
-      await logAudit({
-        companyId: req.company.id,
-        userId: req.user.id,
-        actorName: req.user.full_name,
-        entityType: 'SUBSCRIPTION',
-        entityId: String(result.subscription.id),
-        action: 'AI_CREDITS_TOPPED_UP',
-        details: { packCode: result.topup.pack_code, creditsAdded: result.topup.credits_added, paymentId: razorpay_payment_id },
-      });
-      await createNotification({
-        companyId: req.company.id,
-        userId: req.user.id,
-        category: 'SUBSCRIPTION',
-        title: `AI Credits Top-Up Confirmed (+${result.topup.credits_added} Credits)`,
-        message: `${result.topup.pack_name} added to your workspace. Remaining AI credits updated immediately.`,
-        linkPath: '/purchases/scanner',
-      });
+    const invoiceNumber = formatTopupInvoiceNumber(result.topup);
+    let invoiceEmailSent = false;
+
+    async function loadTopupInvoiceContext(topupRow) {
+      const [platRows, compRows, userRows] = await Promise.all([
+        query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+        topupRow.company_id
+          ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topupRow.company_id]).catch(() => [])
+          : Promise.resolve([]),
+        query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topupRow.user_id]).catch(() => []),
+      ]);
+      const comp = compRows[0] || req.company || {};
+      const u = userRows[0] || req.user || {};
+      const buyer = {
+        companyName: comp.legal_name || '',
+        gstin: comp.gstin || '',
+        fullName: u.full_name || req.user?.full_name || '',
+        email: u.email || req.user?.email || '',
+      };
+      return { platform: platRows[0] || {}, buyer };
+    }
+
+    if (!result.alreadyProcessed) {
+      if (req.company?.id) {
+        await logAudit({
+          companyId: req.company.id,
+          userId: req.user.id,
+          actorName: req.user.full_name,
+          entityType: 'SUBSCRIPTION',
+          entityId: String(result.subscription.id),
+          action: 'AI_CREDITS_TOPPED_UP',
+          details: { packCode: result.topup.pack_code, creditsAdded: result.topup.credits_added, paymentId: razorpay_payment_id, invoiceNumber },
+        });
+        await createNotification({
+          companyId: req.company.id,
+          userId: req.user.id,
+          category: 'SUBSCRIPTION',
+          title: `AI Credits Top-Up Confirmed (+${result.topup.credits_added} Credits)`,
+          message: `${result.topup.pack_name} credited. Tax invoice ${invoiceNumber} is ready in Billing & Credits.`,
+          linkPath: '/billing',
+        });
+      }
+      try {
+        const ctx = await loadTopupInvoiceContext(result.topup);
+        if (ctx.buyer.email) {
+          const pdfBuffer = await renderTopupInvoicePdf({ topup: result.topup, ...ctx });
+          await sendTopupInvoiceEmail({
+            to: ctx.buyer.email,
+            buyerName: ctx.buyer.companyName || ctx.buyer.fullName,
+            invoiceNumber,
+            topup: result.topup,
+            pdfBuffer,
+          });
+          invoiceEmailSent = true;
+        }
+      } catch (mailErr) {
+        console.warn('[TopUp Invoice Email]', mailErr?.message || mailErr);
+      }
     }
 
     res.json({
       success: true,
       creditsAdded: result.topup.credits_added,
-      topup: result.topup,
+      invoiceNumber,
+      invoiceEmailSent,
+      topup: { ...result.topup, invoice_number: invoiceNumber },
       subscription: result.subscription,
-      message: `Added +${result.topup.credits_added} AI scan credits to your account.`,
+      message: `Added +${result.topup.credits_added} AI scan credits. Invoice ${invoiceNumber}${invoiceEmailSent ? ' emailed to you.' : ' is ready to download.'}`,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/topups/:id/invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM ai_credit_topups WHERE id = ? AND status = 'PAID' AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Top-up invoice not found.' });
+    const topup = rows[0];
+    const [platRows, compRows, userRows] = await Promise.all([
+      query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+      topup.company_id
+        ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topup.company_id]).catch(() => [])
+        : Promise.resolve([]),
+      query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topup.user_id]).catch(() => []),
+    ]);
+    const comp = compRows[0] || req.company || {};
+    const u = userRows[0] || req.user || {};
+    const pdf = await renderTopupInvoicePdf({
+      topup,
+      platform: platRows[0] || {},
+      buyer: {
+        companyName: comp.legal_name || '',
+        gstin: comp.gstin || '',
+        fullName: u.full_name || '',
+        email: u.email || '',
+      },
+    });
+    const invNo = formatTopupInvoiceNumber(topup);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${invNo}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/topups/:id/email-invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM ai_credit_topups WHERE id = ? AND status = 'PAID' AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Top-up invoice not found.' });
+    const topup = rows[0];
+    const [platRows, compRows, userRows] = await Promise.all([
+      query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+      topup.company_id
+        ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topup.company_id]).catch(() => [])
+        : Promise.resolve([]),
+      query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topup.user_id]).catch(() => []),
+    ]);
+    const comp = compRows[0] || req.company || {};
+    const u = userRows[0] || req.user || {};
+    const to = String(req.body?.email || u.email || req.user?.email || '').trim();
+    if (!to) return res.status(400).json({ error: 'Recipient email address is unavailable.' });
+    const invoiceNumber = formatTopupInvoiceNumber(topup);
+    const pdfBuffer = await renderTopupInvoicePdf({
+      topup,
+      platform: platRows[0] || {},
+      buyer: {
+        companyName: comp.legal_name || '',
+        gstin: comp.gstin || '',
+        fullName: u.full_name || '',
+        email: to,
+      },
+    });
+    await sendTopupInvoiceEmail({
+      to,
+      buyerName: comp.legal_name || u.full_name || '',
+      invoiceNumber,
+      topup,
+      pdfBuffer,
+    });
+    res.json({ success: true, sentTo: to, invoiceNumber });
   } catch (err) {
     next(err);
   }

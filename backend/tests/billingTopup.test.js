@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { env } from '../src/config/env.js';
 import { TOPUP_PACKS, normalizeTopupPacks, verifyRazorpaySignature } from '../src/routes/billing.routes.js';
+import { formatTopupInvoiceNumber, renderTopupInvoicePdf } from '../src/services/pdfService.js';
 
 test('TOPUP_PACKS expose valid credit packs and pricing', () => {
   assert.ok(TOPUP_PACKS.length >= 3);
@@ -47,4 +48,28 @@ test('verifyRazorpaySignature validates genuine HMAC-SHA256 signature and reject
   } finally {
     env.razorpayKeySecret = prevSecret;
   }
+});
+
+test('renderTopupInvoicePdf builds a valid PDF tax invoice for AI credit top-up purchases', async () => {
+  const topup = {
+    id: 12,
+    pack_code: 'TOPUP_150',
+    pack_name: '150 AI Scan Credits',
+    credits_added: 150,
+    amount_inr: 249,
+    gst_inr: 44.82,
+    total_inr: 293.82,
+    razorpay_order_id: 'order_test123',
+    razorpay_payment_id: 'pay_test456',
+    paid_at: '2026-12-03T08:00:00Z',
+  };
+  assert.equal(formatTopupInvoiceNumber(topup), 'TX-TOP-0012');
+  const buf = await renderTopupInvoicePdf({
+    topup,
+    buyer: { companyName: 'TechX Demo Co', gstin: '27AABCT1234F1Z5', fullName: 'Demo Owner', email: 'demo@techxsolutions.io' },
+    platform: { primary_domain: 'app.techxsolutions.io', support_email: 'billing@techxsolutions.io' },
+  });
+  assert.ok(Buffer.isBuffer(buf));
+  assert.ok(buf.length > 1000);
+  assert.equal(buf.subarray(0, 5).toString('utf8'), '%PDF-');
 });

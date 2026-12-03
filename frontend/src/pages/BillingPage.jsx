@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, Sparkles, Zap } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
+import { CheckCircle2, FileDown, Mail, RefreshCw, Sparkles, Zap } from 'lucide-react';
+import { apiRequest, openBlob } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
@@ -18,6 +18,8 @@ export function BillingPage() {
   });
   const [renewing, setRenewing] = useState(false);
   const [buyingPack, setBuyingPack] = useState('');
+  const [emailingTopupId, setEmailingTopupId] = useState(null);
+  const [lastTopupInvoice, setLastTopupInvoice] = useState(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -94,6 +96,12 @@ export function BillingPage() {
             await refreshMe();
             load();
             window.dispatchEvent(new Event('techx:notifications-refresh'));
+            if (verified.topup?.id) {
+              setLastTopupInvoice({
+                id: verified.topup.id,
+                invoiceNumber: verified.invoiceNumber || verified.topup.invoice_number,
+              });
+            }
             setSuccessMsg(verified.message || `Added +${pack.credits} AI scan credits.`);
           } catch (vErr) {
             setError(vErr.message);
@@ -113,6 +121,20 @@ export function BillingPage() {
     }
   };
 
+  const handleEmailInvoice = async (topup) => {
+    setError('');
+    setSuccessMsg('');
+    setEmailingTopupId(topup.id);
+    try {
+      const res = await apiRequest(`/billing/topups/${topup.id}/email-invoice`, { method: 'POST', body: {} });
+      setSuccessMsg(`Tax invoice ${res.invoiceNumber} emailed to ${res.sentTo}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEmailingTopupId(null);
+    }
+  };
+
   const cur = data.current;
   const plan = data.plans?.[0];
   const remaining = cur ? Math.max(0, Number(cur.ai_credits_total || 0) - Number(cur.ai_credits_used || 0)) : 0;
@@ -128,8 +150,20 @@ export function BillingPage() {
 
       {error && <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
       {successMsg && (
-        <div className="p-3 rounded-md bg-success-container text-on-success-container text-body-sm flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" /> {successMsg}
+        <div className="p-3 rounded-md bg-success-container text-on-success-container text-body-sm flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+          {lastTopupInvoice && (
+            <button
+              type="button"
+              onClick={() => openBlob(`/billing/topups/${lastTopupInvoice.id}/invoice?download=1`, `${lastTopupInvoice.invoiceNumber}.pdf`).catch((e) => setError(e.message))}
+              className="h-8 px-3 rounded-md bg-white/90 text-light-on-surface border border-light-outline-variant font-label text-label-sm inline-flex items-center gap-1.5"
+            >
+              <FileDown className="w-3.5 h-3.5" /> Download Invoice ({lastTopupInvoice.invoiceNumber})
+            </button>
+          )}
         </div>
       )}
 
@@ -218,23 +252,49 @@ export function BillingPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                  <th className="px-4 py-3 font-label text-label-md">Invoice #</th>
                   <th className="px-4 py-3 font-label text-label-md">Date</th>
                   <th className="px-4 py-3 font-label text-label-md">Pack</th>
                   <th className="px-4 py-3 font-label text-label-md">Credits Added</th>
                   <th className="px-4 py-3 font-label text-label-md">Paid (incl. GST)</th>
                   <th className="px-4 py-3 font-label text-label-md">Payment ID</th>
+                  <th className="px-4 py-3 font-label text-label-md text-right">Invoice</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant">
-                {data.topups.map((t) => (
+                {data.topups.map((t) => {
+                  const invNo = t.invoice_number || `TX-TOP-${String(t.id).padStart(4, '0')}`;
+                  return (
                   <tr key={t.id}>
+                    <td className="px-4 py-3 font-mono text-mono-sm text-light-primary">{invNo}</td>
                     <td className="px-4 py-3 text-body-sm">{formatDate(t.paid_at || t.created_at)}</td>
                     <td className="px-4 py-3 font-medium">{t.pack_name}</td>
                     <td className="px-4 py-3 font-semibold text-success tabular-nums">+{t.credits_added}</td>
                     <td className="px-4 py-3 tabular-nums">{formatINR(t.total_inr)}</td>
                     <td className="px-4 py-3 font-mono text-mono-sm text-light-outline">{t.razorpay_payment_id}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openBlob(`/billing/topups/${t.id}/invoice?download=1`, `${invNo}.pdf`).catch((e) => setError(e.message))}
+                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1"
+                        >
+                          <FileDown className="w-3.5 h-3.5" /> PDF
+                        </button>
+                        <button
+                          type="button"
+                          disabled={emailingTopupId === t.id}
+                          onClick={() => handleEmailInvoice(t)}
+                          title="Send tax invoice PDF to email"
+                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Mail className="w-3.5 h-3.5" /> {emailingTopupId === t.id ? 'Sending...' : 'Email'}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

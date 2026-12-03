@@ -402,3 +402,128 @@ export function renderInvoicePdf({ invoice, items }) {
     doc.end();
   });
 }
+
+export function formatTopupInvoiceNumber(topup) {
+  if (!topup) return 'TX-TOP-0000';
+  return topup.invoice_number || `TX-TOP-${String(topup.id || 0).padStart(4, '0')}`;
+}
+
+/**
+ * Renders a GST Tax Invoice PDF for an AI Credit Top-Up purchase.
+ */
+export function renderTopupInvoicePdf({ topup, buyer = {}, platform = {} }) {
+  const invoiceNumber = formatTopupInvoiceNumber(topup);
+  const issueDate = new Date(topup.paid_at || topup.created_at || Date.now()).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const baseAmt = Number(topup.amount_inr || 0);
+  const gstAmt = Number(topup.gst_inr || 0);
+  const totalAmt = Number(topup.total_inr || baseAmt + gstAmt);
+  const gstPct = baseAmt > 0 && gstAmt > 0 ? Math.round((gstAmt / baseAmt) * 100) : 0;
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 40 });
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const L = 40;
+    const W = doc.page.width - 80;
+
+    // Header band
+    doc.save().rect(L, 38, W, 62).fill('#0F172A').restore();
+    doc.font('Helvetica-Bold').fontSize(16).fillColor('#FFFFFF').text('TechX Invoice AI', L + 16, 52);
+    doc.font('Helvetica').fontSize(9).fillColor('#CBD5E1').text(
+      `${platform.primary_domain || 'app.techxsolutions.io'}  |  ${platform.support_email || 'billing@techxsolutions.io'}`,
+      L + 16,
+      74
+    );
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#FFFFFF').text('TAX INVOICE', L, 52, { width: W - 16, align: 'right' });
+    doc.font('Helvetica').fontSize(9).fillColor('#86EFAC').text(`PAID  •  ${invoiceNumber}`, L, 72, { width: W - 16, align: 'right' });
+
+    // Metadata + Buyer row
+    let y = 118;
+    doc.save().rect(L, y, W, 86).lineWidth(0.75).stroke('#CBD5E1').restore();
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('BILLED TO', L + 14, y + 12);
+    doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#0F172A').text(
+      buyer.companyName || buyer.fullName || 'Workspace Customer',
+      L + 14,
+      y + 26,
+      { width: W * 0.54 }
+    );
+    let by = doc.y + 2;
+    doc.font('Helvetica').fontSize(9).fillColor('#334155');
+    if (buyer.fullName && buyer.companyName) {
+      doc.text(`Attn: ${buyer.fullName}`, L + 14, by, { width: W * 0.54 });
+      by = doc.y + 1;
+    }
+    if (buyer.email) {
+      doc.text(`Email: ${buyer.email}`, L + 14, by, { width: W * 0.54 });
+      by = doc.y + 1;
+    }
+    if (buyer.gstin) {
+      doc.text(`GSTIN: ${buyer.gstin}`, L + 14, by, { width: W * 0.54 });
+    }
+
+    const rx = L + W * 0.58;
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('INVOICE DETAILS', rx, y + 12);
+    doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
+    doc.text(`Invoice No: ${invoiceNumber}`, rx, y + 26);
+    doc.text(`Date: ${issueDate}`, rx, y + 40);
+    doc.text(`Payment ID: ${topup.razorpay_payment_id || '—'}`, rx, y + 54);
+    doc.text(`Order ID: ${topup.razorpay_order_id || '—'}`, rx, y + 68);
+
+    // Table Header
+    y += 106;
+    doc.save().rect(L, y, W, 24).fill('#F1F5F9').restore();
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155');
+    doc.text('Description', L + 12, y + 8, { width: 220 });
+    doc.text('SAC', L + 240, y + 8, { width: 55 });
+    doc.text('Credits', L + 300, y + 8, { width: 65, align: 'right' });
+    doc.text('Taxable (INR)', L + 372, y + 8, { width: 65, align: 'right' });
+    doc.text('Total (INR)', L + 442, y + 8, { width: 60, align: 'right' });
+
+    // Line Row
+    y += 24;
+    doc.save().rect(L, y, W, 38).lineWidth(0.5).stroke('#E2E8F0').restore();
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(topup.pack_name || 'AI Scan Credits Top-Up', L + 12, y + 9, { width: 220 });
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(`Code: ${topup.pack_code || 'TOPUP'} · Instant wallet credit`, L + 12, y + 22, { width: 220 });
+    doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
+    doc.text('998314', L + 240, y + 13, { width: 55 });
+    doc.text(`+${Number(topup.credits_added || 0)}`, L + 300, y + 13, { width: 65, align: 'right' });
+    doc.text(baseAmt.toFixed(2), L + 372, y + 13, { width: 65, align: 'right' });
+    doc.text(totalAmt.toFixed(2), L + 442, y + 13, { width: 60, align: 'right' });
+
+    // Totals block
+    y += 52;
+    const tx = L + W - 210;
+    doc.font('Helvetica').fontSize(9.5).fillColor('#475569');
+    doc.text('Taxable Amount:', tx, y, { width: 120 });
+    doc.text(`INR ${baseAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
+    y += 16;
+    doc.text(`GST (${gstPct}%):`, tx, y, { width: 120 });
+    doc.text(`INR ${gstAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
+    y += 18;
+    doc.save().moveTo(tx, y - 3).lineTo(L + W, y - 3).lineWidth(0.75).stroke('#CBD5E1').restore();
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#0F172A');
+    doc.text('Total Paid:', tx, y + 2, { width: 120 });
+    doc.text(`INR ${totalAmt.toFixed(2)}`, tx + 120, y + 2, { width: 90, align: 'right' });
+
+    // Amount in words & footer
+    y += 32;
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('AMOUNT IN WORDS', L, y);
+    doc.font('Helvetica').fontSize(9.5).fillColor('#0F172A').text(amountInWords(totalAmt, 'INR'), L, y + 13);
+
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(
+      'This is a computer-generated GST tax invoice & payment receipt for digital AI bill scan credits purchased on TechX Invoice AI.',
+      L,
+      doc.page.height - 65,
+      { width: W, align: 'center' }
+    );
+
+    doc.end();
+  });
+}

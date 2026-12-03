@@ -175,6 +175,45 @@ export async function sendActivationEmail({ to, buyerName, activationUrl, orderI
   return sendMail({ to, subject, text, html });
 }
 
+export async function sendTopupInvoiceEmail({ to, buyerName, invoiceNumber, topup, pdfBuffer }) {
+  const totalInr = Number(topup.total_inr || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const subject = `Invoice ${invoiceNumber} — AI Credits Purchase (+${topup.credits_added} Credits)`;
+  const text = [
+    `Hello ${buyerName || 'Customer'},`,
+    '',
+    `Thank you for purchasing ${topup.pack_name} (+${topup.credits_added} AI Scan Credits).`,
+    `Invoice No: ${invoiceNumber}`,
+    `Total Paid (incl. GST): ₹${totalInr}`,
+    `Payment ID: ${topup.razorpay_payment_id || '—'}`,
+    '',
+    'Your tax invoice PDF is attached to this email.',
+  ].join('\n');
+  const html = `
+    <div style="font-family: 'IBM Plex Sans', Arial, sans-serif; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; padding: 24px; color: #0f172a;">
+      <div style="font-weight: 700; font-size: 16px; color: #991b1b; margin-bottom: 12px;">TechX Invoice AI — Tax Invoice</div>
+      <p style="font-size: 14px;">Hello ${buyerName || 'Customer'},</p>
+      <p style="font-size: 14px;">Thank you for your purchase. <strong>+${topup.credits_added} AI Scan Credits</strong> (${topup.pack_name}) have been credited to your workspace.</p>
+      <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
+        <tr><td style="padding: 6px 0; color: #64748b;">Invoice Number</td><td style="padding: 6px 0; font-family: monospace; font-weight: 600; text-align: right;">${invoiceNumber}</td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b;">Base Amount</td><td style="padding: 6px 0; text-align: right;">₹${Number(topup.amount_inr || 0).toFixed(2)}</td></tr>
+        <tr><td style="padding: 6px 0; color: #64748b;">GST</td><td style="padding: 6px 0; text-align: right;">₹${Number(topup.gst_inr || 0).toFixed(2)}</td></tr>
+        <tr style="border-top: 1px solid #e2e8f0;"><td style="padding: 8px 0; font-weight: 700;">Total Paid</td><td style="padding: 8px 0; font-weight: 700; text-align: right;">₹${totalInr}</td></tr>
+        <tr><td style="padding: 4px 0; color: #64748b;">Payment Ref</td><td style="padding: 4px 0; font-family: monospace; text-align: right;">${topup.razorpay_payment_id || '—'}</td></tr>
+      </table>
+      <p style="font-size: 12px; color: #64748b; margin: 0;">Your Tax Invoice PDF (${invoiceNumber}.pdf) is attached. You can also download it anytime from Billing &amp; Credits.</p>
+    </div>
+  `;
+  return sendMail({
+    to,
+    subject,
+    text,
+    html,
+    attachments: pdfBuffer
+      ? [{ filename: `${invoiceNumber}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
+      : [],
+  });
+}
+
 export const DEFAULT_EMAIL_SUBJECT = '{doc_type} {invoice_number} from {company_name}';
 export const DEFAULT_EMAIL_BODY = [
   'Dear {customer_name},',

@@ -236,6 +236,9 @@ export async function ensureV2Schema() {
       CONSTRAINT fk_topup_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB
   `);
+  await addColumns('ai_credit_topups', [
+    ['invoice_number', 'ADD COLUMN invoice_number VARCHAR(40) NULL'],
+  ]);
 
   // Idempotently backfill historical bill scans into ai_usage_logs once.
   await query(`
