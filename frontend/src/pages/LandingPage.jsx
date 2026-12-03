@@ -191,18 +191,29 @@ export function LandingPage() {
 
     const unlockSoundOnFirstTouch = () => {
       if (userManuallyMutedRef.current || !videoRef.current) return;
-      if (videoRef.current.muted) {
-        videoRef.current.muted = false;
-        setVideoMuted(false);
-        videoRef.current.play().catch(() => {});
-        setVideoPlaying(true);
+      const vid = videoRef.current;
+      if (vid.muted) {
+        vid.muted = false;
+        vid.play()
+          .then(() => {
+            setVideoMuted(false);
+            setVideoPlaying(true);
+            window.removeEventListener('click', unlockSoundOnFirstTouch, true);
+            window.removeEventListener('touchend', unlockSoundOnFirstTouch, true);
+            window.removeEventListener('keydown', unlockSoundOnFirstTouch, true);
+          })
+          .catch(() => {
+            vid.muted = true;
+          });
       }
     };
-    window.addEventListener('pointerdown', unlockSoundOnFirstTouch, { once: true, passive: true });
-    window.addEventListener('keydown', unlockSoundOnFirstTouch, { once: true, passive: true });
+    window.addEventListener('click', unlockSoundOnFirstTouch, { capture: true, passive: true });
+    window.addEventListener('touchend', unlockSoundOnFirstTouch, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockSoundOnFirstTouch, { capture: true, passive: true });
     return () => {
-      window.removeEventListener('pointerdown', unlockSoundOnFirstTouch);
-      window.removeEventListener('keydown', unlockSoundOnFirstTouch);
+      window.removeEventListener('click', unlockSoundOnFirstTouch, true);
+      window.removeEventListener('touchend', unlockSoundOnFirstTouch, true);
+      window.removeEventListener('keydown', unlockSoundOnFirstTouch, true);
     };
   }, []);
 
