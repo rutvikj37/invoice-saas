@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
-import { launchDirectRazorpay } from '../utils/razorpayCheckout.js';
+import { launchDirectRazorpay, loadRazorpayScript } from '../utils/razorpayCheckout.js';
 
 const OFFER_END = new Date('2026-12-07T23:59:00+05:30').getTime();
 
@@ -81,6 +81,7 @@ export function LandingPage() {
   });
 
   useEffect(() => {
+    loadRazorpayScript();
     apiRequest('/billing/public-config')
       .then((d) => {
         if (d.config) setPubConfig(d.config);
