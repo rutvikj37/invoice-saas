@@ -195,12 +195,12 @@ export function renderInvoicePdf({ invoice, items }) {
       if (s.sections.companyDetails) {
         ly = text(invoice.company_name, L + pad, ly, { bold: true, size: size + 4, color: s.accentColor, width: leftW - pad * 2 });
         const addr = [invoice.company_address, invoice.company_address_line2, invoice.company_city, invoice.company_pincode].filter(Boolean).join(', ');
-        if (addr) ly = text(addr, L + pad, ly + 1, { width: leftW - pad * 2 });
+        if (addr) ly = text(addr, L + pad, ly + 2, { width: leftW - pad * 2 });
         if (s.sections.contactDetails) {
           const contact = [invoice.company_phone && `Phone: ${invoice.company_phone}`, invoice.company_email && `Email: ${invoice.company_email}`, invoice.company_website].filter(Boolean).join('  |  ');
-          if (contact) ly = text(contact, L + pad, ly + 1, { width: leftW - pad * 2 });
+          if (contact) ly = text(contact, L + pad, ly + 2, { width: leftW - pad * 2 });
         }
-        if (invoice.company_gstin) ly = text(`GSTIN: ${invoice.company_gstin}`, L + pad, ly + 1, { bold: true, width: leftW - pad * 2 });
+        if (invoice.company_gstin) ly = text(`GSTIN: ${invoice.company_gstin}`, L + pad, ly + 2, { bold: true, width: leftW - pad * 2 });
       }
       let ry = y + pad;
       const logo = s.sections.logo ? loadLogo(invoice.logo_url) : null;
@@ -214,7 +214,7 @@ export function renderInvoicePdf({ invoice, items }) {
       }
       ry = text(title.toUpperCase(), L + leftW, ry, { bold: true, size: size + 6, width: W - leftW - pad, align: 'right' });
       ry = text(`# ${invoice.invoice_number}`, L + leftW, ry + 2, { bold: true, width: W - leftW - pad, align: 'right' });
-      if (invoice.sub_title) ry = text(invoice.sub_title, L + leftW, ry + 1, { width: W - leftW - pad, align: 'right' });
+      if (invoice.sub_title) ry = text(invoice.sub_title, L + leftW, ry + 2, { width: W - leftW - pad, align: 'right' });
       y = Math.max(ly, ry) + pad;
       hline(y);
     }
@@ -223,35 +223,53 @@ export function renderInvoicePdf({ invoice, items }) {
     const meta = [
       ['Date', fmtDate(invoice.invoice_date, dateFormat)],
       !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(invoice.doc_type) && invoice.due_date ? ['Due Date', fmtDate(invoice.due_date, dateFormat)] : null,
-      ['Place of Supply', `${invoice.place_of_supply_name || ''} (${invoice.place_of_supply_code || ''})`],
+      ['Place of Supply', `${invoice.place_of_supply_name || ''}${invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ''}`.trim()],
       invoice.po_number ? ['PO #', `${invoice.po_number}${invoice.po_date ? ` dt. ${fmtDate(invoice.po_date, dateFormat)}` : ''}`] : null,
       invoice.salesperson ? ['Salesperson', invoice.salesperson] : null,
       invoice.shipping_method ? ['Shipping', invoice.shipping_method] : null,
       currency !== 'INR' ? ['Currency', currency] : null,
     ].filter(Boolean);
     const metaColW = W / 3;
-    meta.forEach((m, i) => {
-      const cx = L + pad + (i % 3) * metaColW;
-      const cy = y + pad + Math.floor(i / 3) * (size + 6);
-      text(`${m[0]}: `, cx, cy, { bold: true, width: metaColW - pad });
-      text(m[1], cx + 62, cy, { width: metaColW - 66 });
-    });
-    y += pad * 2 + Math.ceil(meta.length / 3) * (size + 6);
+    for (let i = 0; i < meta.length; i += 3) {
+      const rowMeta = meta.slice(i, i + 3);
+      const rowTop = y + pad;
+      let rowBottom = rowTop;
+      rowMeta.forEach((m, colIdx) => {
+        const cx = L + pad + colIdx * metaColW;
+        const maxColW = metaColW - pad * 1.5;
+        const lbl = `${m[0]}: `;
+        doc.font(fonts.bold).fontSize(size);
+        const lw = doc.widthOfString(lbl);
+        if (lw + 32 <= maxColW) {
+          const lEnd = text(lbl, cx, rowTop, { bold: true, width: maxColW });
+          const vEnd = text(m[1], cx + lw + 3, rowTop, { width: Math.max(24, maxColW - lw - 3) });
+          rowBottom = Math.max(rowBottom, lEnd, vEnd);
+        } else {
+          const lEnd = text(lbl, cx, rowTop, { bold: true, width: maxColW });
+          const vEnd = text(m[1], cx, lEnd + 1, { width: maxColW });
+          rowBottom = Math.max(rowBottom, vEnd);
+        }
+      });
+      y = rowBottom + pad;
+    }
     hline(y);
 
     // ---------- Customer ----------
     if (s.sections.customerDetails) {
       const half = W / 2;
       let by = text('Bill To', L + pad, y + pad, { bold: true, color: s.accentColor });
-      by = text(invoice.party_name, L + pad, by + 1, { bold: true, width: half - pad * 2 });
-      if (invoice.party_address) by = text(invoice.party_address, L + pad, by + 1, { width: half - pad * 2 });
-      by = text(`GSTIN: ${invoice.party_gstin || 'Unregistered'}   State: ${invoice.party_state_name || ''} (${invoice.party_state_code || ''})`, L + pad, by + 1, { width: half - pad * 2 });
-      let sy = by;
+      by = text(invoice.party_name, L + pad, by + 2, { bold: true, width: half - pad * 2 });
+      if (invoice.party_address) by = text(invoice.party_address, L + pad, by + 2, { width: half - pad * 2 });
+      const partyState = invoice.party_state_name || invoice.party_state_code
+        ? `   State: ${invoice.party_state_name || ''}${invoice.party_state_code ? ` (${invoice.party_state_code})` : ''}`
+        : '';
+      by = text(`GSTIN: ${invoice.party_gstin || 'Unregistered'}${partyState}`, L + pad, by + 2, { width: half - pad * 2 });
+      let sy = y + pad;
       const shipTo = invoice.shipping_address || invoice.party_shipping_address;
       if (s.sections.shippingAddress && shipTo) {
         sy = text('Ship To', L + half + pad, y + pad, { bold: true, color: s.accentColor });
-        if (invoice.recipient_name) sy = text(invoice.recipient_name, L + half + pad, sy + 1, { bold: true, width: half - pad * 2 });
-        sy = text(shipTo, L + half + pad, sy + 1, { width: half - pad * 2 });
+        if (invoice.recipient_name) sy = text(invoice.recipient_name, L + half + pad, sy + 2, { bold: true, width: half - pad * 2 });
+        sy = text(shipTo, L + half + pad, sy + 2, { width: half - pad * 2 });
       }
       y = Math.max(by, sy) + pad;
       hline(y);
@@ -259,19 +277,27 @@ export function renderInvoicePdf({ invoice, items }) {
 
     // ---------- Items table ----------
     const columns = [
-      { key: 'sr', label: '#', w: 18, align: 'center' },
+      { key: 'sr', label: '#', w: 22, align: 'center' },
       { key: 'item', label: 'Item / Description', w: 0 },
       cols.hsn !== false ? { key: 'hsn', label: 'HSN/SAC', w: 46, align: 'center' } : null,
-      { key: 'qty', label: 'Qty', w: 38, align: 'right' },
+      { key: 'qty', label: 'Qty', w: 42, align: 'right' },
       cols.mrp ? { key: 'mrp', label: 'MRP', w: 48, align: 'right' } : null,
-      { key: 'rate', label: 'Rate', w: 56, align: 'right' },
-      cols.discount !== false ? { key: 'disc', label: 'Disc', w: 30, align: 'right' } : null,
-      { key: 'taxable', label: 'Taxable', w: 60, align: 'right' },
+      { key: 'rate', label: 'Rate', w: 54, align: 'right' },
+      cols.discount !== false ? { key: 'disc', label: 'Disc', w: 35, align: 'right' } : null,
+      { key: 'taxable', label: 'Taxable', w: 58, align: 'right' },
       cols.tax !== false ? { key: 'gst', label: isIntra ? 'CGST+SGST' : 'IGST', w: 62, align: 'right' } : null,
       { key: 'total', label: 'Amount', w: 62, align: 'right' },
     ].filter(Boolean);
-    const fixed = columns.reduce((sum, c) => sum + c.w, 0);
-    columns.find((c) => c.key === 'item').w = Math.max(90, W - fixed);
+    let fixed = columns.reduce((sum, c) => sum + c.w, 0);
+    const minItemW = Math.min(110, W * 0.25);
+    if (fixed + minItemW > W) {
+      const scale = (W - minItemW) / fixed;
+      columns.forEach((c) => {
+        if (c.key !== 'item') c.w = Math.max(18, Math.floor(c.w * scale));
+      });
+      fixed = columns.reduce((sum, c) => sum + c.w, 0);
+    }
+    columns.find((c) => c.key === 'item').w = Math.max(60, W - fixed);
 
     const drawRow = (cells, opts = {}) => {
       const heights = columns.map((c) => {
@@ -335,11 +361,12 @@ export function renderInvoicePdf({ invoice, items }) {
         const vEnd = text(money(val, invoice), L + W - 92, ty, { bold, width: 88, align: 'right' });
         ty = Math.max(ty + size + 6, lEnd + 2, vEnd + 2);
       });
+      let ay = y + pad;
       if (s.sections.amountInWords) {
-        text('Amount in words:', L + pad, y + pad, { bold: true, width: W - tw - 20 });
-        text(amountInWords(invoice.grand_total, currency), L + pad, y + pad + size + 4, { width: W - tw - 20 });
+        ay = text('Amount in words:', L + pad, y + pad, { bold: true, width: W - tw - 16 });
+        ay = text(amountInWords(invoice.grand_total, currency), L + pad, ay + 2, { width: W - tw - 16 });
       }
-      y = ty + pad;
+      y = Math.max(ty, ay) + pad;
       hline(y);
     }
 
@@ -397,12 +424,13 @@ export function renderInvoicePdf({ invoice, items }) {
     }
     y = Math.max(ly, ry) + pad;
 
+    if (s.sections.footer && invoice.tagline) {
+      ensureSpace(20);
+      y = text(invoice.tagline, L, y + 6, { bold: true, width: W, align: 'center', size: size - 0.5 }) + pad;
+    }
     if (s.outerBorder && pageCount === 1) {
       // Border around first page content area.
       doc.rect(L, margin, W, Math.min(y, doc.page.height - margin) - margin).strokeColor(s.borderColor).lineWidth(0.8).stroke();
-    }
-    if (s.sections.footer && invoice.tagline) {
-      text(invoice.tagline, L, Math.min(y + 8, doc.page.height - margin - 12), { bold: true, width: W, align: 'center', size: size - 0.5 });
     }
     doc.end();
   });
@@ -458,61 +486,74 @@ function renderBillingTaxInvoicePdf({
     doc.font('Helvetica-Bold').fontSize(13).fillColor('#FFFFFF').text('TAX INVOICE', L, 52, { width: W - 16, align: 'right' });
     doc.font('Helvetica').fontSize(9).fillColor('#86EFAC').text(`PAID  •  ${invoiceNumber}`, L, 72, { width: W - 16, align: 'right' });
 
-    // Metadata + Buyer row
+    // Metadata + Buyer row (dynamic height so long company/GSTIN/IDs never clip)
     let y = 118;
-    doc.save().rect(L, y, W, 86).lineWidth(0.75).stroke('#CBD5E1').restore();
+    const buyerBoxY = y;
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('BILLED TO', L + 14, y + 12);
     doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#0F172A').text(
       buyer.companyName || buyer.fullName || 'Workspace Customer',
       L + 14,
       y + 26,
-      { width: W * 0.54 }
+      { width: W * 0.52 }
     );
     let by = doc.y + 2;
     doc.font('Helvetica').fontSize(9).fillColor('#334155');
     if (buyer.fullName && buyer.companyName) {
-      doc.text(`Attn: ${buyer.fullName}`, L + 14, by, { width: W * 0.54 });
+      doc.text(`Attn: ${buyer.fullName}`, L + 14, by, { width: W * 0.52 });
       by = doc.y + 1;
     }
     if (buyer.email) {
-      doc.text(`Email: ${buyer.email}`, L + 14, by, { width: W * 0.54 });
+      doc.text(`Email: ${buyer.email}`, L + 14, by, { width: W * 0.52 });
       by = doc.y + 1;
     }
     if (buyer.gstin) {
-      doc.text(`GSTIN: ${buyer.gstin}`, L + 14, by, { width: W * 0.54 });
+      doc.text(`GSTIN: ${buyer.gstin}`, L + 14, by, { width: W * 0.52 });
+      by = doc.y + 1;
     }
 
-    const rx = L + W * 0.58;
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('INVOICE DETAILS', rx, y + 12);
+    const rx = L + W * 0.57;
+    const rW = W * 0.43 - 14;
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('INVOICE DETAILS', rx, y + 12, { width: rW });
     doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
-    doc.text(`Invoice No: ${invoiceNumber}`, rx, y + 26);
-    doc.text(`Date: ${issueDate}`, rx, y + 40);
-    doc.text(`Payment ID: ${paymentId || '—'}`, rx, y + 54);
-    doc.text(`Order ID: ${orderId || '—'}`, rx, y + 68);
+    let ryMeta = y + 26;
+    for (const line of [
+      `Invoice No: ${invoiceNumber}`,
+      `Date: ${issueDate}`,
+      `Payment ID: ${paymentId || '—'}`,
+      `Order ID: ${orderId || '—'}`,
+    ]) {
+      doc.text(line, rx, ryMeta, { width: rW });
+      ryMeta = doc.y + 2;
+    }
+    const metaBoxH = Math.max(86, Math.max(by, ryMeta) - buyerBoxY + 10);
+    doc.save().rect(L, buyerBoxY, W, metaBoxH).lineWidth(0.75).stroke('#CBD5E1').restore();
 
     // Table Header
-    y += 106;
+    y = buyerBoxY + metaBoxH + 18;
     doc.save().rect(L, y, W, 24).fill('#F1F5F9').restore();
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155');
-    doc.text('Description', L + 12, y + 8, { width: 220 });
-    doc.text('SAC', L + 240, y + 8, { width: 55 });
-    doc.text(qtyHeader, L + 300, y + 8, { width: 65, align: 'right' });
-    doc.text('Taxable (INR)', L + 372, y + 8, { width: 65, align: 'right' });
-    doc.text('Total (INR)', L + 442, y + 8, { width: 60, align: 'right' });
+    doc.text('Description', L + 12, y + 8, { width: 215 });
+    doc.text('SAC', L + 232, y + 8, { width: 55 });
+    doc.text(qtyHeader, L + 290, y + 8, { width: 60, align: 'right' });
+    doc.text('Taxable (INR)', L + 356, y + 8, { width: 74, align: 'right' });
+    doc.text('Total (INR)', L + 436, y + 8, { width: 67, align: 'right' });
 
-    // Line Row
+    // Line Row (dynamic height so wrapped titles/subtitles stay inside border)
     y += 24;
-    doc.save().rect(L, y, W, 38).lineWidth(0.5).stroke('#E2E8F0').restore();
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(itemTitle, L + 12, y + 9, { width: 220 });
-    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(itemSubtitle, L + 12, y + 22, { width: 220 });
+    const rowTop = y;
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(itemTitle, L + 12, y + 9, { width: 215 });
+    const titleEnd = doc.y + 2;
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(itemSubtitle, L + 12, titleEnd, { width: 215 });
+    const rowH = Math.max(38, doc.y - rowTop + 10);
     doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
-    doc.text(sac, L + 240, y + 13, { width: 55 });
-    doc.text(qtyLabel, L + 300, y + 13, { width: 65, align: 'right' });
-    doc.text(baseAmt.toFixed(2), L + 372, y + 13, { width: 65, align: 'right' });
-    doc.text(totalAmt.toFixed(2), L + 442, y + 13, { width: 60, align: 'right' });
+    doc.text(sac, L + 232, rowTop + 13, { width: 55 });
+    doc.text(qtyLabel, L + 290, rowTop + 13, { width: 60, align: 'right' });
+    doc.text(baseAmt.toFixed(2), L + 356, rowTop + 13, { width: 74, align: 'right' });
+    doc.text(totalAmt.toFixed(2), L + 436, rowTop + 13, { width: 67, align: 'right' });
+    doc.save().rect(L, rowTop, W, rowH).lineWidth(0.5).stroke('#E2E8F0').restore();
 
     // Totals block
-    y += 52;
+    y = rowTop + rowH + 14;
     const tx = L + W - 210;
     doc.font('Helvetica').fontSize(9.5).fillColor('#475569');
     doc.text('Taxable Amount:', tx, y, { width: 120 });
