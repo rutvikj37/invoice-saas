@@ -820,47 +820,47 @@ export function LandingPage() {
         </section>
 
         {/* Features Grid */}
-        <section id="features" aria-labelledby="feat-h" className="px-4 sm:px-5 py-10 sm:py-14">
+        <section id="features" aria-labelledby="feat-h" className="px-3.5 sm:px-5 py-8 sm:py-14">
           <div className="max-w-[1160px] mx-auto">
             <Reveal>
               <p className="text-center text-[#1D4ED8] font-bold text-xs tracking-[0.08em] m-0 uppercase">Features &amp; Highlights</p>
               <h2
                 id="feat-h"
-                className="text-[26px] sm:text-[36px] leading-[1.15] font-extrabold text-center mt-2 mb-2"
+                className="text-[24px] sm:text-[36px] leading-[1.15] font-extrabold text-center mt-1.5 sm:mt-2 mb-2"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
                 Everything your business needs in one place
               </h2>
-              <p className="text-center text-sm sm:text-base text-[#4B5875] mx-auto mb-7 max-w-[720px]">
+              <p className="text-center text-xs sm:text-base text-[#4B5875] mx-auto mb-5 sm:mb-7 max-w-[720px]">
                 GST billing, AI bill scanning, Tally XML, e-Invoice IRN, TDS/TCS &amp; instant UPI QR.
               </p>
             </Reveal>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
               {features.map((f, i) => (
                 <Reveal key={f.title} delay={i * 30}>
                   <article
-                    className={`h-full border rounded-2xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${f.highlight ? 'shadow-sm' : 'bg-white border-[#E1E8F5]'}`}
+                    className={`h-full border rounded-xl sm:rounded-2xl p-3 sm:p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${f.highlight ? 'shadow-sm' : 'bg-white border-[#E1E8F5]'}`}
                     style={f.highlight ? { background: f.cardBg, borderColor: f.cardBorder } : undefined}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-1.5 sm:gap-2">
                       <span
-                        className="w-10 h-10 rounded-xl flex items-center justify-center"
+                        className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl flex items-center justify-center shrink-0"
                         style={{ background: f.highlight ? '#FFFFFF' : f.bg, color: f.fg }}
                       >
                         {f.icon}
                       </span>
                       {f.badge && (
                         <span
-                          className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white"
+                          className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider px-2 sm:px-2.5 py-0.5 rounded-full bg-white truncate"
                           style={{ color: f.fg }}
                         >
                           {f.badge}
                         </span>
                       )}
                     </div>
-                    <h3 className="text-[16px] font-bold mt-2.5 mb-1 text-[#0B1B3F]">{f.title}</h3>
-                    <p className="m-0 text-[#4B5875] text-[13.5px] leading-snug">{f.desc}</p>
+                    <h3 className="text-[13.5px] sm:text-[16px] font-bold mt-2 sm:mt-2.5 mb-1 text-[#0B1B3F] leading-snug">{f.title}</h3>
+                    <p className="m-0 text-[#4B5875] text-[11.5px] sm:text-[13.5px] leading-snug">{f.desc}</p>
                   </article>
                 </Reveal>
               ))}
@@ -869,23 +869,23 @@ export function LandingPage() {
         </section>
 
         {/* Cloud Billing Software Section */}
-        <section id="cloud" aria-labelledby="cloud-h" className="bg-[#0B1B3F] text-white px-4 sm:px-5 py-12 sm:py-[72px]">
-          <div className="max-w-[1160px] mx-auto flex flex-col lg:flex-row gap-10 items-center">
+        <section id="cloud" aria-labelledby="cloud-h" className="bg-[#0B1B3F] text-white px-3.5 sm:px-5 py-9 sm:py-[72px]">
+          <div className="max-w-[1160px] mx-auto flex flex-col lg:flex-row gap-6 sm:gap-10 items-center">
             <Reveal className="flex-1">
-              <p className="text-[#7DD3FC] font-bold text-sm tracking-[0.06em] m-0">CLOUD BILLING SOFTWARE</p>
+              <p className="text-[#7DD3FC] font-bold text-xs sm:text-sm tracking-[0.06em] m-0">CLOUD BILLING SOFTWARE</p>
               <h2
                 id="cloud-h"
-                className="text-[27px] sm:text-[40px] leading-[1.15] font-extrabold mt-2.5 mb-3.5"
+                className="text-[24px] sm:text-[40px] leading-[1.15] font-extrabold mt-2 sm:mt-2.5 mb-2.5 sm:mb-3.5"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
                 Your business, on every device. Your data, always safe.
               </h2>
-              <p className="text-base sm:text-lg leading-relaxed text-[#C7D2EA] m-0">
+              <p className="text-sm sm:text-lg leading-relaxed text-[#C7D2EA] m-0">
                 TechX runs in the cloud, so there&apos;s nothing to install or update. Bill from the shop counter on your phone, check reports at home on your laptop — everything stays in sync.
               </p>
             </Reveal>
 
-            <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="flex-1 w-full grid grid-cols-2 gap-2.5 sm:gap-3.5">
               {[
                 { t: 'No installation', d: 'Open in browser and start billing.' },
                 { t: 'Any device', d: 'Mobile, tablet, laptop or desktop.' },
@@ -895,9 +895,9 @@ export function LandingPage() {
                 { t: 'Always updated', d: 'New features & GST changes, free.' },
               ].map((item, i) => (
                 <Reveal key={item.t} delay={i * 50}>
-                  <div className="h-full bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 rounded-2xl p-4 transition-colors">
-                    <b className="text-[17px]">{item.t}</b>
-                    <p className="mt-1.5 mb-0 text-sm text-[#C7D2EA] leading-snug">{item.d}</p>
+                  <div className="h-full bg-white/[0.07] hover:bg-white/[0.12] border border-white/15 rounded-xl sm:rounded-2xl p-3 sm:p-4 transition-colors">
+                    <b className="text-[14px] sm:text-[17px] leading-snug block">{item.t}</b>
+                    <p className="mt-1 sm:mt-1.5 mb-0 text-[11.5px] sm:text-sm text-[#C7D2EA] leading-snug">{item.d}</p>
                   </div>
                 </Reveal>
               ))}
