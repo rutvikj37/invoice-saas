@@ -3,7 +3,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Lock, Mail, ReceiptIndianRupee, ShieldAlert, User } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { GoogleSignInButton } from '../components/auth/GoogleSignInButton.jsx';
 import { formatINR } from '../utils/format.js';
 
 export function ActivateAccountPage() {
@@ -13,7 +12,6 @@ export function ActivateAccountPage() {
 
   const token = searchParams.get('token') || '';
   const [order, setOrder] = useState(null);
-  const [googleClientId, setGoogleClientId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -31,13 +29,9 @@ export function ActivateAccountPage() {
       setLoading(false);
       return;
     }
-    Promise.all([
-      apiRequest(`/billing/activation/${encodeURIComponent(token)}`),
-      apiRequest('/billing/public-config'),
-    ])
-      .then(([actRes, cfgRes]) => {
+    apiRequest(`/billing/activation/${encodeURIComponent(token)}`)
+      .then((actRes) => {
         setOrder(actRes.order);
-        setGoogleClientId(cfgRes.googleClientId || null);
         setForm((prev) => ({
           ...prev,
           fullName: actRes.order?.buyer_name || '',
@@ -63,28 +57,6 @@ export function ActivateAccountPage() {
           email: form.email,
           phone: form.phone,
           password: form.password,
-        },
-      });
-      setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleGoogleCreate = async (credential) => {
-    setError('');
-    setSubmitting(true);
-    try {
-      const res = await apiRequest('/billing/activate-account', {
-        method: 'POST',
-        body: {
-          activationToken: token,
-          provider: 'GOOGLE',
-          credential,
-          phone: form.phone,
         },
       });
       setSession(res);
@@ -157,7 +129,7 @@ export function ActivateAccountPage() {
             <div>
               <h1 className="font-headline text-headline-md">Step 2: Create Your Account</h1>
               <p className="text-body-sm text-light-on-surface-variant mt-1">
-                Create your login with Google or Email &amp; Password to access your GST billing workspace.
+                Create your login with Email &amp; Password to access your GST billing workspace.
               </p>
             </div>
 
@@ -167,24 +139,7 @@ export function ActivateAccountPage() {
               </div>
             )}
 
-            {/* Option A: Create Account with Google */}
-            <div className="flex flex-col gap-2">
-              <div className="font-label text-label-md text-light-on-surface">Quick Create with Google</div>
-              <GoogleSignInButton
-                clientId={googleClientId}
-                text="signup_with"
-                onCredential={handleGoogleCreate}
-                onError={setError}
-              />
-            </div>
-
-            <div className="flex items-center gap-3 text-label-sm text-light-outline">
-              <div className="flex-1 h-px bg-light-outline-variant" />
-              <span>OR CREATE WITH EMAIL &amp; PASSWORD</span>
-              <div className="flex-1 h-px bg-light-outline-variant" />
-            </div>
-
-            {/* Option B: Create Account with Email + Password */}
+            {/* Create Account with Email + Password */}
             <form onSubmit={handleEmailCreate} className="flex flex-col gap-3.5">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Full Name *</span>

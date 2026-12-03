@@ -200,7 +200,7 @@ export function LandingPage() {
       ),
     },
     {
-      title: 'Google / OTP login',
+      title: 'Email & OTP login',
       desc: 'No passwords to remember. Secure sign-in in seconds.',
       bg: '#E0F2FE',
       fg: '#0369A1',
@@ -224,7 +224,7 @@ export function LandingPage() {
     },
     {
       q: 'Do I need to install anything?',
-      a: 'No. Log in with Google or OTP and start billing. Updates happen automatically.',
+      a: 'No. Log in with Email & Password or OTP and start billing. Updates happen automatically.',
     },
     {
       q: 'Can my CA use the reports?',

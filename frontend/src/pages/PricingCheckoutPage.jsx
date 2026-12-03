@@ -61,7 +61,7 @@ export function PricingCheckoutPage() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="font-headline text-headline-md">{plan.name}</h1>
-              <p className="text-body-sm text-light-on-surface-variant">Pay with Razorpay, then create your account with Google or Email.</p>
+              <p className="text-body-sm text-light-on-surface-variant">Pay with Razorpay, then create your account with Email &amp; Password.</p>
             </div>
             <CreditCard className="w-6 h-6 text-light-primary shrink-0" />
           </div>

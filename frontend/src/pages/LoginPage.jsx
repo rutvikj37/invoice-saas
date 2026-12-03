@@ -1,16 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { KeyRound, Lock, Mail, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { GoogleSignInButton } from '../components/auth/GoogleSignInButton.jsx';
 
 export function LoginPage() {
   const navigate = useNavigate();
   const { setSession } = useAuth();
 
   const [tab, setTab] = useState('PASSWORD'); // PASSWORD | OTP | FORGOT
-  const [googleClientId, setGoogleClientId] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -18,12 +16,6 @@ export function LoginPage() {
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    apiRequest('/billing/public-config')
-      .then((d) => setGoogleClientId(d.googleClientId || null))
-      .catch(() => {});
-  }, []);
 
   const handlePasswordLogin = async (e) => {
     e.preventDefault();
@@ -96,23 +88,6 @@ export function LoginPage() {
     }
   };
 
-  const handleGoogleCredential = async (credential) => {
-    setError('');
-    setLoading(true);
-    try {
-      const res = await apiRequest('/auth/google', {
-        method: 'POST',
-        body: { credential },
-      });
-      setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-light-surface flex flex-col justify-center px-4 py-10">
       <div className="max-w-md w-full mx-auto flex flex-col gap-6">
@@ -125,20 +100,6 @@ export function LoginPage() {
         </div>
 
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-5">
-          {/* Login with Google */}
-          <GoogleSignInButton
-            clientId={googleClientId}
-            text="signin_with"
-            onCredential={handleGoogleCredential}
-            onError={setError}
-          />
-
-          <div className="flex items-center gap-3 text-label-sm text-light-outline">
-            <div className="flex-1 h-px bg-light-outline-variant" />
-            <span>OR SIGN IN WITH EMAIL</span>
-            <div className="flex-1 h-px bg-light-outline-variant" />
-          </div>
-
           <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-container">
             <button
               type="button"

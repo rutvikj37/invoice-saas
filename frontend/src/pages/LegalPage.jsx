@@ -55,7 +55,7 @@ export function LegalPage({ type = 'privacy' }) {
             <>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">1. Information We Collect</h2>
               <p>
-                We collect business and billing details you provide during checkout, account creation (Google Sign-In or Email), onboarding, and invoice/purchase entry — including name, work email, phone number, business legal name, GSTIN, and uploaded vendor bills.
+                We collect business and billing details you provide during checkout, account creation (Email &amp; Password), onboarding, and invoice/purchase entry — including name, work email, phone number, business legal name, GSTIN, and uploaded vendor bills.
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">2. How We Use &amp; Isolate Your Data</h2>
               <p>

@@ -3,7 +3,6 @@ import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { loadGoverningSubscription, requireAuth, resolveCompany, signToken } from '../middleware/auth.js';
-import { verifyGoogleCredential } from './billing.routes.js';
 import { getMailStatus, sendOtpEmail } from '../services/mailService.js';
 
 const router = Router();
@@ -223,37 +222,6 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await query(`UPDATE users SET password_hash = ? WHERE id = ?`, [passwordHash, req.user.id]);
     res.json({ success: true, message: 'Password updated successfully.' });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/google', async (req, res, next) => {
-  try {
-    const { credential } = req.body;
-    const g = await verifyGoogleCredential(credential);
-
-    const users = await query(`SELECT id, is_active FROM users WHERE email = ? LIMIT 1`, [g.email]);
-    if (!users.length) {
-      return res.status(404).json({
-        error: 'No paid subscription found for this Google account. Purchase the ₹999/year plan first, then create your account with Google.',
-        code: 'NO_SUBSCRIPTION',
-      });
-    }
-    if (!users[0].is_active) {
-      return res.status(403).json({ error: 'Account is disabled.' });
-    }
-
-    const userId = users[0].id;
-    await query(
-      `UPDATE users SET last_login_at = NOW(), google_id = COALESCE(google_id, ?), full_name = COALESCE(NULLIF(?, ''), full_name) WHERE id = ?`,
-      [g.googleId, g.fullName, userId]
-    );
-    await recordSession(userId, req);
-
-    const ctx = await loadUserContext(userId);
-    const token = signToken(ctx.user);
-    res.json({ token, ...ctx });
   } catch (err) {
     next(err);
   }

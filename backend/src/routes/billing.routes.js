@@ -111,25 +111,6 @@ async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
   return rzpData;
 }
 
-export async function verifyGoogleCredential(credential) {
-  if (!credential) {
-    throw new Error('Google credential token is required.');
-  }
-  const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
-  const data = await resp.json();
-  if (!resp.ok || !data.email) {
-    throw new Error('Invalid or expired Google sign-in token.');
-  }
-  if (env.googleClientId && data.aud !== env.googleClientId) {
-    throw new Error('Google token audience mismatch.');
-  }
-  return {
-    email: String(data.email).trim().toLowerCase(),
-    fullName: data.name || data.given_name || 'Business Owner',
-    googleId: data.sub,
-  };
-}
-
 export async function getActivePlan() {
   const rows = await query(
     `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages FROM platform_config WHERE id = 1 LIMIT 1`
@@ -165,7 +146,6 @@ router.get('/plans', async (_req, res, next) => {
     res.json({
       plans: [plan],
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
-      googleClientId: env.googleClientId || null,
     });
   } catch (err) {
     next(err);
@@ -188,7 +168,6 @@ router.get('/public-config', async (_req, res, next) => {
         public_url: 'https://app.techxsolutions.io',
         support_email: 'billing@techxsolutions.io',
       },
-      googleClientId: env.googleClientId || null,
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
@@ -381,33 +360,25 @@ router.get('/activation/:token', async (req, res, next) => {
   }
 });
 
-// Step 3 of Purchase Flow: Create Account (via Email+Password or Google) linked to paid Razorpay order
+// Step 3 of Purchase Flow: Create Account (via Email+Password) linked to paid Razorpay order
 router.post('/activate-account', async (req, res, next) => {
   try {
-    const { activationToken, provider = 'EMAIL', credential, email, fullName, phone, password } = req.body;
+    const { activationToken, email, fullName, phone, password } = req.body;
     if (!activationToken) {
       return res.status(400).json({ error: 'Payment activation token is required.' });
     }
 
-    let resolvedEmail = String(email || '').trim().toLowerCase();
-    let resolvedName = String(fullName || '').trim();
-    let googleId = null;
+    const resolvedEmail = String(email || '').trim().toLowerCase();
+    const resolvedName = String(fullName || '').trim();
 
-    if (provider === 'GOOGLE') {
-      const g = await verifyGoogleCredential(credential);
-      resolvedEmail = g.email;
-      resolvedName = resolvedName || g.fullName;
-      googleId = g.googleId;
-    } else {
-      if (!resolvedEmail || !resolvedEmail.includes('@')) {
-        return res.status(400).json({ error: 'Please enter a valid work email address.' });
-      }
-      if (!password || String(password).length < 6) {
-        return res.status(400).json({ error: 'Please set a password of at least 6 characters.' });
-      }
+    if (!resolvedEmail || !resolvedEmail.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid work email address.' });
+    }
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Please set a password of at least 6 characters.' });
     }
 
-    const passwordHash = password ? await bcrypt.hash(String(password), 10) : null;
+    const passwordHash = await bcrypt.hash(String(password), 10);
 
     const result = await withTransaction(async (conn) => {
       const [orders] = await conn.execute(
@@ -434,19 +405,18 @@ router.post('/activate-account', async (req, res, next) => {
           `UPDATE users SET
             full_name = COALESCE(NULLIF(?, ''), full_name),
             phone = COALESCE(NULLIF(?, ''), phone),
-            google_id = COALESCE(?, google_id),
             password_hash = COALESCE(?, password_hash),
             last_login_at = NOW()
            WHERE id = ?`,
-          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', googleId, passwordHash, user.id]
+          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', passwordHash, user.id]
         );
         const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [user.id]);
         user = uRows[0];
       } else {
         const [uRes] = await conn.execute(
-          `INSERT INTO users (email, full_name, phone, google_id, role, password_hash, is_active, last_login_at)
-           VALUES (?, ?, ?, ?, 'OWNER', ?, 1, NOW())`,
-          [resolvedEmail, resolvedName || order.buyer_name || 'Business Owner', phone || order.buyer_phone || '', googleId, passwordHash]
+          `INSERT INTO users (email, full_name, phone, role, password_hash, is_active, last_login_at)
+           VALUES (?, ?, ?, 'OWNER', ?, 1, NOW())`,
+          [resolvedEmail, resolvedName || order.buyer_name || 'Business Owner', phone || order.buyer_phone || '', passwordHash]
         );
         const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [uRes.insertId]);
         user = uRows[0];

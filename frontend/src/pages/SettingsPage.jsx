@@ -1206,7 +1206,7 @@ export function SettingsPage() {
                 <div>
                   <div className="font-headline text-[14px] font-semibold text-light-on-surface">Change Password</div>
                   <div className="text-[12px] text-light-outline mt-0.5">
-                    Update your workspace sign-in password anytime (leave Current Password blank if you initially signed up with Google).
+                    Update your workspace sign-in password anytime (leave Current Password blank if none was set yet).
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
