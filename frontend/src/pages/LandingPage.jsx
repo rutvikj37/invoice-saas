@@ -43,9 +43,8 @@ function Reveal({ children, className = '', delay = 0 }) {
     <div
       ref={ref}
       style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-500 ease-out ${
-        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
-      } ${className}`}
+      className={`transition-all duration-500 ease-out ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+        } ${className}`}
     >
       {children}
     </div>
@@ -86,7 +85,7 @@ export function LandingPage() {
       .then((d) => {
         if (d.config) setPubConfig(d.config);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -117,10 +116,44 @@ export function LandingPage() {
   const totalWithGst = basePrice * (1 + gstPct / 100);
   const monthlyEq = Math.round(basePrice / 12);
 
+  const spotlightFeatures = [
+    {
+      badge: 'AI POWERED · 1 IMAGE = 1 CREDIT',
+      title: 'AI Purchase Bill Scanner',
+      subtitle: `${pubConfig.default_ai_pages || 100} yearly credits included`,
+      desc: 'Snap or drop supplier PDFs & bill photos — Gemini AI extracts vendor GSTIN, HSN/SAC, item lines, and CGST/SGST/IGST automatically with duplicate & math checks.',
+      points: ['Zero manual purchase entry', 'Instant stock & ITC ledger update', 'Top-up packs available anytime'],
+      accent: '#6D28D9',
+      bg: 'linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 100%)',
+      border: '#DDD6FE',
+    },
+    {
+      badge: 'CA & GST PORTAL READY',
+      title: 'Tally Prime XML, IRN & Bulk ZIP',
+      subtitle: '1-click exports for your CA',
+      desc: 'Export balanced Tally Prime XML vouchers, NIC e-Invoice (IRN) JSON, E-Way Bill JSON (>₹50k), GSTR-1 JSON, and download all finalized invoice PDFs in one ZIP.',
+      points: ['GSTR-2B ITC reconciliation', 'Tally XML with GST & TDS ledgers', 'One-click Bulk Invoice PDF ZIP'],
+      accent: '#1D4ED8',
+      bg: 'linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%)',
+      border: '#BFDBFE',
+    },
+    {
+      badge: 'GET PAID FASTER',
+      title: 'UPI QR, TDS/TCS & Recurring Bills',
+      subtitle: 'Built for Indian B2B & retail',
+      desc: 'Print dynamic UPI Scan-to-Pay QR codes & collect customer e-signatures on shared links. Supports 194C/194J TDS deductions, TCS, and automated recurring billing.',
+      points: ['Instant UPI Pay QR on invoices', 'TDS (194C/194J/194H) & TCS math', 'Auto-generated monthly invoices'],
+      accent: '#15803D',
+      bg: 'linear-gradient(135deg, #F0FDF4 0%, #DCFCE7 100%)',
+      border: '#BBF7D0',
+    },
+  ];
+
   const features = [
     {
+      badge: 'Core',
       title: 'GST & non-GST invoices',
-      desc: 'Professional tax invoices with your logo, GSTIN and HSN codes.',
+      desc: 'Tax invoices, retail bills, export invoices, bills of supply, credit/debit notes & e-signatures.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -131,8 +164,56 @@ export function LandingPage() {
       ),
     },
     {
-      title: 'Purchase management',
-      desc: 'Record vendor bills and track input tax credit (ITC) in one place.',
+      badge: 'Highlight',
+      title: 'AI bill scanning',
+      desc: `${pubConfig.default_ai_pages || 100} yearly credits included (1 image = 1 credit). Auto-fills vendor, HSN & GST.`,
+      bg: '#F3EEFF',
+      fg: '#6D28D9',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />
+        </svg>
+      ),
+    },
+    {
+      badge: 'CA Ready',
+      title: 'Tally XML, e-Invoice & GSTR-1',
+      desc: 'Export Tally Prime vouchers, NIC IRN JSON, E-Way Bill JSON, GSTR-2B match & bulk PDF ZIP.',
+      bg: '#E8EFFF',
+      fg: '#1D4ED8',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+        </svg>
+      ),
+    },
+    {
+      badge: 'Highlight',
+      title: 'UPI QR & WhatsApp share',
+      desc: 'Dynamic Scan-to-Pay UPI QR code on invoices plus 1-tap WhatsApp payment reminders & PDF links.',
+      bg: '#DCFCE7',
+      fg: '#15803D',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.2A8.5 8.5 0 1 1 21 11.5z" />
+        </svg>
+      ),
+    },
+    {
+      title: 'Quotations, POs & Challans',
+      desc: 'Send estimates, proformas, delivery challans & purchase orders — convert to bills in 1 click.',
+      bg: '#E8EFFF',
+      fg: '#1D4ED8',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M9 11l3 3L22 4" />
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+        </svg>
+      ),
+    },
+    {
+      title: 'Purchase & TDS/TCS tracking',
+      desc: 'Record vendor bills, ITC eligibility, 194C/194J/194H TDS deductions & TCS with Excel import.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -144,19 +225,8 @@ export function LandingPage() {
       ),
     },
     {
-      title: 'AI bill scanning',
-      desc: 'Snap a purchase bill — AI fills vendor, invoice no. and amount.',
-      bg: '#F3EEFF',
-      fg: '#6D28D9',
-      icon: (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />
-        </svg>
-      ),
-    },
-    {
-      title: 'Inventory & stock',
-      desc: 'Stock updates automatically with every sale and purchase.',
+      title: 'Inventory & stock alerts',
+      desc: 'Real-time stock adjustments across sales, purchases & credit notes with low-stock warnings.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
@@ -166,8 +236,8 @@ export function LandingPage() {
       ),
     },
     {
-      title: 'Payments & expenses',
-      desc: 'See who owes you, record receipts and track daily expenses.',
+      title: 'Recurring bills & expenses',
+      desc: 'Automate monthly retainers, rent and recurring vendor expenses with zero manual follow-up.',
       bg: '#DCFCE7',
       fg: '#15803D',
       icon: (
@@ -178,30 +248,44 @@ export function LandingPage() {
       ),
     },
     {
-      title: 'Reports – PDF, Excel, Tally',
-      desc: 'Sales, purchase and GSTR-1 reports your CA can use directly.',
+      title: 'Multi-company & team roles',
+      desc: 'Manage multiple GSTIN firms under one account and invite staff or your CA with granular RBAC permissions.',
+      bg: '#E0F2FE',
+      fg: '#0369A1',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      ),
+    },
+    {
+      title: 'AI Business Assistant',
+      desc: 'Ask questions in plain English like "unpaid invoices this month" or draft invoices from chat.',
+      bg: '#F3EEFF',
+      fg: '#6D28D9',
+      icon: (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z" />
+        </svg>
+      ),
+    },
+    {
+      title: '6 custom PDF templates',
+      desc: 'Customize colors, fonts, logos, signatures, paper sizes (A4/A5) and download GST tax invoice PDFs.',
       bg: '#E8EFFF',
       fg: '#1D4ED8',
       icon: (
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+          <path d="M12 19l7-7 3 3-7 7-3-3z" />
+          <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
         </svg>
       ),
     },
     {
-      title: 'Share on WhatsApp',
-      desc: 'Send invoices to customers as PDF or public link in one tap.',
-      bg: '#DCFCE7',
-      fg: '#15803D',
-      icon: (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.2A8.5 8.5 0 1 1 21 11.5z" />
-        </svg>
-      ),
-    },
-    {
-      title: 'Email & OTP login',
-      desc: 'No passwords to remember. Secure sign-in in seconds.',
+      title: 'Email OTP & audit logs',
+      desc: 'Password or OTP login, complete party ledgers, attachments and immutable audit trail.',
       bg: '#E0F2FE',
       fg: '#0369A1',
       icon: (
@@ -354,7 +438,11 @@ export function LandingPage() {
                 </li>
                 <li className="flex gap-2.5 items-center">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                  AI scans purchase bills — zero typing
+                  {pubConfig.default_ai_pages || 100} AI bill scan credits/yr (1 image = 1 credit) — zero typing
+                </li>
+                <li className="flex gap-2.5 items-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
+                  Tally Prime XML, e-Invoice IRN, E-Way Bill &amp; Bulk PDF ZIP
                 </li>
               </ul>
 
@@ -394,9 +482,8 @@ export function LandingPage() {
                     key={t.id}
                     type="button"
                     onClick={() => setPhoneTab(t.id)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
-                      phoneTab === t.id ? 'bg-[#FACC15] text-[#0B1B3F] shadow' : 'text-white hover:bg-white/10'
-                    }`}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${phoneTab === t.id ? 'bg-[#FACC15] text-[#0B1B3F] shadow' : 'text-white hover:bg-white/10'
+                      }`}
                   >
                     {t.label}
                   </button>
@@ -589,31 +676,82 @@ export function LandingPage() {
         <section id="features" aria-labelledby="feat-h" className="px-4 sm:px-5 py-12 sm:py-[72px]">
           <div className="max-w-[1160px] mx-auto">
             <Reveal>
-              <p className="text-center text-[#1D4ED8] font-bold text-sm tracking-[0.06em] m-0">FEATURES</p>
+              <p className="text-center text-[#1D4ED8] font-bold text-sm tracking-[0.06em] m-0">MAIN HIGHLIGHTS</p>
               <h2
                 id="feat-h"
                 className="text-[27px] sm:text-[40px] leading-[1.15] font-extrabold text-center mt-2.5 mb-3"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
-                Everything your business needs in one billing software
+                Built to save hours of billing &amp; CA work every week
               </h2>
-              <p className="text-center text-base sm:text-lg text-[#4B5875] mx-auto mb-9 max-w-[640px]">
-                From GST invoicing to inventory and accounting reports — simple enough for a shop counter, powerful enough for a growing business.
+              <p className="text-center text-base sm:text-lg text-[#4B5875] mx-auto mb-9 max-w-[680px]">
+                From AI purchase scanning and dynamic UPI QR invoices to Tally Prime XML, e-Invoice IRN, TDS/TCS, and one-click bulk PDF ZIP exports.
               </p>
             </Reveal>
 
+            {/* 3 Flagship Main Feature Spotlights */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-10">
+              {spotlightFeatures.map((sf, idx) => (
+                <Reveal key={sf.title} delay={idx * 60}>
+                  <article
+                    className="h-full rounded-[22px] p-6 flex flex-col justify-between gap-4 border transition-all duration-200 hover:-translate-y-1 hover:shadow-lg"
+                    style={{ background: sf.bg, borderColor: sf.border }}
+                  >
+                    <div>
+                      <span
+                        className="inline-block text-[11px] font-extrabold tracking-[0.06em] px-2.5 py-1 rounded-full bg-white/90"
+                        style={{ color: sf.accent }}
+                      >
+                        {sf.badge}
+                      </span>
+                      <h3
+                        className="text-xl font-extrabold text-[#0B1B3F] mt-3 mb-0.5"
+                        style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+                      >
+                        {sf.title}
+                      </h3>
+                      <div className="text-xs font-bold mb-2.5" style={{ color: sf.accent }}>
+                        {sf.subtitle}
+                      </div>
+                      <p className="text-[14.5px] leading-relaxed text-[#334155] m-0">{sf.desc}</p>
+                    </div>
+                    <ul className="list-none p-0 m-0 flex flex-col gap-1.5 pt-3 border-t border-black/10 text-[13.5px] font-semibold text-[#0B1B3F]">
+                      {sf.points.map((pt) => (
+                        <li key={pt} className="flex items-center gap-2">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={sf.accent} strokeWidth="3" aria-hidden="true" className="shrink-0">
+                            <path d="M5 12l5 5 9-10" />
+                          </svg>
+                          <span>{pt}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {features.map((f, i) => (
-                <Reveal key={f.title} delay={i * 45}>
-                  <article className="h-full border border-[#E1E8F5] rounded-[18px] p-5 bg-white transition-all duration-200 hover:-translate-y-1 hover:shadow-lg hover:border-[#C9D6F2]">
-                    <span
-                      className="w-[46px] h-[46px] rounded-xl flex items-center justify-center"
-                      style={{ background: f.bg, color: f.fg }}
-                    >
-                      {f.icon}
-                    </span>
+                <Reveal key={f.title} delay={i * 35}>
+                  <article className={`h-full border rounded-[18px] p-5 bg-white transition-all duration-200 hover:-translate-y-1 hover:shadow-lg ${f.badge === 'Highlight' || f.badge === 'CA Ready' ? 'border-[#BFD3FA] shadow-sm' : 'border-[#E1E8F5] hover:border-[#C9D6F2]'}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="w-[46px] h-[46px] rounded-xl flex items-center justify-center"
+                        style={{ background: f.bg, color: f.fg }}
+                      >
+                        {f.icon}
+                      </span>
+                      {f.badge && (
+                        <span
+                          className="text-[10.5px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full"
+                          style={{ background: f.bg, color: f.fg }}
+                        >
+                          {f.badge}
+                        </span>
+                      )}
+                    </div>
                     <h3 className="text-lg font-bold mt-3.5 mb-1.5">{f.title}</h3>
-                    <p className="m-0 text-[#4B5875] text-[15px] leading-relaxed">{f.desc}</p>
+                    <p className="m-0 text-[#4B5875] text-[14.5px] leading-relaxed">{f.desc}</p>
                   </article>
                 </Reveal>
               ))}
@@ -719,18 +857,16 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => setSupplyMode('INTRA')}
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${
-                      supplyMode === 'INTRA' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
-                    }`}
+                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${supplyMode === 'INTRA' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
+                      }`}
                   >
                     Same State (CGST+SGST)
                   </button>
                   <button
                     type="button"
                     onClick={() => setSupplyMode('INTER')}
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${
-                      supplyMode === 'INTER' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
-                    }`}
+                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors ${supplyMode === 'INTER' ? 'bg-[#0B1B3F] text-white border-[#0B1B3F]' : 'bg-[#F5F8FF] text-[#0B1B3F] border-[#E1E8F5]'
+                      }`}
                   >
                     Other State (IGST)
                   </button>
@@ -756,11 +892,10 @@ export function LandingPage() {
                         type="button"
                         onClick={() => setRate(r)}
                         aria-pressed={active}
-                        className={`min-h-[44px] py-2.5 rounded-[10px] font-bold text-sm sm:text-base border-2 transition-all ${
-                          active
-                            ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white scale-[1.02]'
-                            : 'border-[#C9D6F2] bg-white text-[#0B1B3F] hover:border-[#1D4ED8]'
-                        }`}
+                        className={`min-h-[44px] py-2.5 rounded-[10px] font-bold text-sm sm:text-base border-2 transition-all ${active
+                          ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white scale-[1.02]'
+                          : 'border-[#C9D6F2] bg-white text-[#0B1B3F] hover:border-[#1D4ED8]'
+                          }`}
                       >
                         {r}%
                       </button>
@@ -827,7 +962,7 @@ export function LandingPage() {
                     ['Purchase bills', 'Type every line', 'Snap photo, AI fills it'],
                     ['Access', 'One computer / one book', 'Cloud, any device'],
                     ['Backup', 'Lost if file / book is lost', 'Automatic'],
-                    ['Data for your CA', 'Days of sorting', 'PDF / Excel / Tally'],
+                    ['Data for your CA', 'Days of sorting', 'Tally XML, e-Invoice IRN, GSTR-1 & ZIP'],
                   ].map(([task, oldWay, techxWay]) => (
                     <tr key={task}>
                       <th scope="row" className="text-left px-4 py-3.5 border-b border-[#EEF2F9] font-semibold">{task}</th>
@@ -954,17 +1089,17 @@ export function LandingPage() {
                 <ul className="list-none p-0 m-0 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[15px] sm:text-base">
                   {[
                     'Unlimited GST & non-GST invoices',
-                    'Purchase management',
-                    'Payments & expenses',
-                    'Inventory management',
-                    'Reports – PDF, Excel, Tally',
-                    `AI bill scanning (${pubConfig.default_ai_pages || 100} credits/yr · 1 image = 1 credit)`,
-                    'Cloud access on all devices',
-                    'Automatic backup & updates',
-                  ].map((item) => (
-                    <li key={item} className="flex gap-2.5 items-center">
+                    'AI bill scanning (100 credits/yr · 1 image = 1 credit)',
+                    'Tally Prime XML, e-Invoice IRN & E-Way Bill JSON',
+                    'Bulk finalized invoice PDFs (ZIP download)',
+                    'Dynamic UPI Scan-to-Pay QR & WhatsApp share',
+                    'TDS (194C/194J/194H) & TCS support',
+                    'GSTR-1 JSON & 1-click GSTR-2B reconciliation',
+                    'Recurring billing, inventory & multi-user roles',
+                  ].map((item, idx) => (
+                    <li key={idx} className="flex gap-2.5 items-center">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                      <span>{item}</span>
+                      <span>{idx === 1 ? `AI bill scanning (${pubConfig.default_ai_pages || 100} credits/yr · 1 image = 1 credit)` : item}</span>
                     </li>
                   ))}
                 </ul>
