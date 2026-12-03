@@ -1132,7 +1132,7 @@ export function LandingPage() {
         style={{ boxShadow: '0 -6px 20px rgba(0,0,0,0.1)' }}
       >
         <div className="text-[13px] leading-tight">
-          <b className="text-lg">₹{basePrice}/yr</b>
+          <b className="text-lg">₹{basePriceLabel}/yr</b>
           <br />
           <span className="text-[#4B5875]">+GST · ₹{monthlyEq}/month</span>
         </div>
@@ -1148,10 +1148,10 @@ export function LandingPage() {
 
       {/* Floating WhatsApp Support Button */}
       <a
-        href="https://wa.me/919823045120"
+        href="https://wa.me/919227048595"
         target="_blank"
         rel="noreferrer"
-        aria-label="Chat with us on WhatsApp"
+        aria-label="Chat with us on WhatsApp (+91 92270 48595)"
         className="fixed right-4 bottom-20 sm:bottom-5 z-30 w-[56px] h-[56px] rounded-full bg-[#16A34A] flex items-center justify-center transition-transform hover:scale-105"
         style={{ boxShadow: '0 10px 24px rgba(22,163,74,0.4)' }}
       >
