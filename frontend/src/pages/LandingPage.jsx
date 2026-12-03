@@ -68,15 +68,19 @@ export function LandingPage() {
   const dismissPromoPopup = () => {
     setShowPromoPopup(false);
     if (activePromo?.code) {
+      const until = String(Date.now() + 24 * 60 * 60 * 1000);
       try {
         sessionStorage.setItem(`tx_promo_dismissed_${activePromo.code}`, '1');
+        localStorage.setItem(`tx_promo_dismissed_until_${activePromo.code}`, until);
       } catch {
         // ignore storage restrictions
       }
     }
   };
 
-  const handleApplyPromo = async (codeOverride, closePopupOnSuccess = false) => {
+  const handleApplyPromo = async (codeOverride, options = {}) => {
+    const { closePopupOnSuccess = false, buyAfterApply = false, scrollToPricing = false } =
+      typeof options === 'boolean' ? { closePopupOnSuccess: options } : options;
     const code = String(codeOverride ?? promoInput).trim().toUpperCase();
     if (!code) {
       setPromoError('Please enter a promo code.');
@@ -99,6 +103,16 @@ export function LandingPage() {
       setPromoInput(res.promo.code);
       if (closePopupOnSuccess) {
         setShowPromoPopup(false);
+      }
+      if (buyAfterApply) {
+        launchDirectRazorpay({
+          navigate,
+          setBusy: setRzpBusy,
+          setError: setRzpError,
+          promoCode: res.promo.code,
+        });
+      } else if (scrollToPricing) {
+        document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     } catch (err) {
       setAppliedPromo(null);
@@ -137,29 +151,60 @@ export function LandingPage() {
   });
 
   useEffect(() => {
-    let popupTimer = null;
     loadRazorpayScript();
     apiRequest('/billing/public-config')
       .then((d) => {
         if (d.config) setPubConfig(d.config);
-        if (d.activePromo) {
-          setActivePromo(d.activePromo);
-          let dismissed = false;
-          try {
-            dismissed = sessionStorage.getItem(`tx_promo_dismissed_${d.activePromo.code}`) === '1';
-          } catch {
-            dismissed = false;
-          }
-          if (!dismissed) {
-            popupTimer = setTimeout(() => setShowPromoPopup(true), 1200);
-          }
-        }
+        if (d.activePromo) setActivePromo(d.activePromo);
       })
       .catch(() => { });
-    return () => {
-      if (popupTimer) clearTimeout(popupTimer);
-    };
   }, []);
+
+  // High-converting CRO popup triggers: 6s engaged time OR ~38% scroll OR exit-intent (with 24h cooldown)
+  useEffect(() => {
+    if (!activePromo || appliedPromo || rzpBusy) return undefined;
+    let dismissed = false;
+    try {
+      const sess = sessionStorage.getItem(`tx_promo_dismissed_${activePromo.code}`) === '1';
+      const until = Number(localStorage.getItem(`tx_promo_dismissed_until_${activePromo.code}`) || 0);
+      dismissed = sess || (Number.isFinite(until) && until > Date.now());
+    } catch {
+      dismissed = false;
+    }
+    if (dismissed) return undefined;
+
+    let fired = false;
+    const triggerPopup = () => {
+      if (fired) return;
+      fired = true;
+      setShowPromoPopup(true);
+    };
+
+    const timer = setTimeout(triggerPopup, 6000);
+    const onScroll = () => {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      if (window.scrollY / maxScroll >= 0.38) triggerPopup();
+    };
+    const onMouseLeave = (e) => {
+      if (e.clientY <= 8) triggerPopup();
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('mouseleave', onMouseLeave);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('mouseleave', onMouseLeave);
+    };
+  }, [activePromo, appliedPromo, rzpBusy]);
+
+  useEffect(() => {
+    if (!showPromoPopup) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') dismissPromoPopup();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPromoPopup, activePromo]);
 
   useEffect(() => {
     const tick = () => {
@@ -1359,25 +1404,36 @@ export function LandingPage() {
 
               <button
                 type="button"
-                disabled={promoBusy}
-                onClick={() => handleApplyPromo(activePromo.code, true)}
-                className="cta-pulse w-full bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-base sm:text-lg py-3.5 px-5 rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
+                disabled={promoBusy || rzpBusy}
+                onClick={() => handleApplyPromo(activePromo.code, { closePopupOnSuccess: true, buyAfterApply: true })}
+                className="cta-pulse w-full bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] text-[#0B1B3F] font-extrabold text-base sm:text-lg py-3.5 px-5 rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 <span>
-                  {promoBusy
-                    ? 'Applying Offer...'
-                    : `Apply ${activePromo.code} – Get ₹${activePromo.discountInr} Off`}
+                  {promoBusy || rzpBusy
+                    ? 'Applying & Opening Checkout...'
+                    : `Claim ₹${activePromo.discountInr} Off & Buy Now – ₹${Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/yr`}
                 </span>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
               </button>
 
-              <button
-                type="button"
-                onClick={dismissPromoPopup}
-                className="mt-3 text-xs font-semibold text-[#64748B] hover:text-[#0B1B3F] underline cursor-pointer"
-              >
-                No thanks, continue without discount
-              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => handleApplyPromo(activePromo.code, { closePopupOnSuccess: true, scrollToPricing: true })}
+                  className="text-xs font-bold text-[#1D4ED8] hover:underline cursor-pointer"
+                >
+                  Apply code &amp; view plans first
+                </button>
+                <span className="text-[#CBD5E1]">·</span>
+                <button
+                  type="button"
+                  onClick={dismissPromoPopup}
+                  className="text-xs font-semibold text-[#64748B] hover:text-[#0B1B3F] underline cursor-pointer"
+                >
+                  No thanks
+                </button>
+              </div>
             </div>
           </div>
         </div>
