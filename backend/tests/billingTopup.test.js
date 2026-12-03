@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { env } from '../src/config/env.js';
-import { TOPUP_PACKS, normalizeTopupPacks, verifyRazorpaySignature } from '../src/routes/billing.routes.js';
+import { TOPUP_PACKS, normalizeTopupPacks, verifyRazorpaySignature, verifyRazorpayWebhookSignature } from '../src/routes/billing.routes.js';
 import { formatTopupInvoiceNumber, renderTopupInvoicePdf } from '../src/services/pdfService.js';
 
 test('TOPUP_PACKS expose valid credit packs and pricing', () => {
@@ -72,4 +72,18 @@ test('renderTopupInvoicePdf builds a valid PDF tax invoice for AI credit top-up 
   assert.ok(Buffer.isBuffer(buf));
   assert.ok(buf.length > 1000);
   assert.equal(buf.subarray(0, 5).toString('utf8'), '%PDF-');
+});
+
+test('verifyRazorpayWebhookSignature verifies exact raw JSON payload', () => {
+  const prevSecret = env.razorpayWebhookSecret;
+  try {
+    env.razorpayWebhookSecret = 'whsec_test_123';
+    const raw = '{\n  "event": "payment.captured"\n}';
+    const sig = crypto.createHmac('sha256', env.razorpayWebhookSecret).update(raw).digest('hex');
+    assert.equal(verifyRazorpayWebhookSignature(raw, sig), true);
+    assert.equal(verifyRazorpayWebhookSignature(raw, ''), false);
+    assert.equal(verifyRazorpayWebhookSignature('{"event":"payment.captured"}', sig), false);
+  } finally {
+    env.razorpayWebhookSecret = prevSecret;
+  }
 });

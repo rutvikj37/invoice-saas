@@ -98,6 +98,16 @@ export function verifyRazorpaySignature(orderId, paymentId, signature) {
   return expected === signature;
 }
 
+export function verifyRazorpayWebhookSignature(rawBody, signature) {
+  if (!env.razorpayWebhookSecret) return true;
+  if (!signature || !rawBody) return false;
+  const expected = crypto
+    .createHmac('sha256', env.razorpayWebhookSecret)
+    .update(rawBody)
+    .digest('hex');
+  return expected === signature;
+}
+
 async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
   const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
   const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -467,12 +477,9 @@ router.post('/activate-account', async (req, res, next) => {
 router.post('/razorpay/webhook', async (req, res, next) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
-    if (env.razorpayWebhookSecret && signature) {
-      const expected = crypto
-        .createHmac('sha256', env.razorpayWebhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-      if (expected !== signature) {
+    if (env.razorpayWebhookSecret) {
+      const payload = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body);
+      if (!verifyRazorpayWebhookSignature(payload, signature)) {
         return res.status(400).json({ error: 'Invalid webhook signature' });
       }
     }
