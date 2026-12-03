@@ -465,12 +465,12 @@ export function CreateInvoicePage() {
                 </Field>
               )}
               {f.poNumber && (
-                <Field label="PO #">
-                  <input type="text" value={header.poNumber} onChange={(e) => setHeader({ ...header, poNumber: e.target.value })} className={inputCls} />
+                <Field label="Customer PO #">
+                  <input type="text" value={header.poNumber} onChange={(e) => setHeader({ ...header, poNumber: e.target.value })} placeholder="Customer's order ref" className={inputCls} />
                 </Field>
               )}
               {f.poDate && (
-                <Field label="P.O. Date">
+                <Field label="Customer P.O. Date">
                   <input type="date" value={header.poDate} onChange={(e) => setHeader({ ...header, poDate: e.target.value })} className={inputCls} />
                 </Field>
               )}

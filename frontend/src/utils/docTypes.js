@@ -98,8 +98,8 @@ export function resolveFieldSettings(raw) {
 export const FIELD_LABELS = {
   dueDate: 'Due Date',
   subTitle: 'Sub Title',
-  poNumber: 'PO #',
-  poDate: 'P.O. Date',
+  poNumber: 'Customer PO #',
+  poDate: 'Customer P.O. Date',
   shippingMethod: 'Shipping Method',
   salesperson: 'Salesperson',
   recipientName: 'Recipient Name',
