@@ -1089,8 +1089,7 @@ export function LandingPage() {
           <Link to="/login" className="text-[#A9B5CF] hover:text-white">Client Login</Link> ·{' '}
           <Link to="/privacy" className="text-[#A9B5CF] hover:text-white">Privacy Policy</Link> ·{' '}
           <Link to="/terms" className="text-[#A9B5CF] hover:text-white">Terms of Service</Link> ·{' '}
-          <Link to="/refund" className="text-[#A9B5CF] hover:text-white">Refund Policy</Link> ·{' '}
-          <Link to="/admin/login" className="text-[#A9B5CF] hover:text-white">Operator Portal</Link>
+          <Link to="/refund" className="text-[#A9B5CF] hover:text-white">Refund Policy</Link>
         </p>
       </footer>
 

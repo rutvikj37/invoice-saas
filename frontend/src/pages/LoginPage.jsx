@@ -321,16 +321,22 @@ export function LoginPage() {
           )}
         </div>
 
-        <p className="text-center text-body-sm text-light-on-surface-variant">
-          New customer?{' '}
-          <Link to="/pricing" className="text-light-primary font-medium hover:underline">
-            Purchase TechX Annual Plan (₹999/year)
+        <div className="rounded-xl border border-light-primary/35 bg-light-primary-container/70 p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left shadow-sm">
+          <div>
+            <div className="font-title text-title-sm text-light-on-primary-container">
+              New customer? Purchase a plan first
+            </div>
+            <p className="text-body-sm text-light-on-primary-container/85 mt-0.5">
+              Complete checkout to activate your workspace before signing in.
+            </p>
+          </div>
+          <Link
+            to="/pricing"
+            className="shrink-0 h-9 px-4 rounded-lg bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md inline-flex items-center justify-center shadow-sm transition-colors"
+          >
+            Purchase Plan →
           </Link>
-          {' · '}
-          <Link to="/admin/login" className="text-light-on-surface-variant hover:text-light-on-surface underline">
-            Operator Admin Portal
-          </Link>
-        </p>
+        </div>
       </div>
     </div>
   );
