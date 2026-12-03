@@ -129,7 +129,7 @@ export async function getActivePlan() {
   const cfg = rows[0] || {};
   const priceInr = Number(cfg.annual_base_price ?? 999);
   const gstPct = Number(cfg.gst_rate ?? 18);
-  const aiCredits = Number(cfg.default_ai_pages ?? 50);
+  const aiCredits = Number(cfg.default_ai_pages ?? 100);
   const days = Number(cfg.subscription_days ?? 365);
   return {
     code: 'STARTER_ANNUAL',
@@ -144,7 +144,7 @@ export async function getActivePlan() {
       'Unlimited GST & Non-GST Invoices',
       'Quotations, Credit & Debit Notes',
       'Purchase Management & Inventory Tracking',
-      `${aiCredits} AI Purchase Bill Scan Credits / year`,
+      `${aiCredits} AI Bill Scan Credits / year (1 image = 1 credit)`,
       'GSTR-1 Preparation, PDF & Excel/CSV Reports',
       'Cloud Access on Mobile & Desktop + Auto Backup',
     ],
@@ -174,7 +174,7 @@ router.get('/public-config', async (_req, res, next) => {
         annual_base_price: 999,
         gst_rate: 18,
         subscription_days: 365,
-        default_ai_pages: 50,
+        default_ai_pages: 100,
         primary_domain: 'app.techxsolutions.io',
         public_url: 'https://app.techxsolutions.io',
         support_email: 'billing@techxsolutions.io',
@@ -627,6 +627,8 @@ export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId })
   const out = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
     if (existing.length) return { alreadyProcessed: true, subscription: existing[0], plan };
+    // Yearly AI credits expire when the annual term ends/renews; fresh annual credits start at 0 used.
+    await conn.execute(`UPDATE subscriptions SET status = 'EXPIRED' WHERE user_id = ? AND status = 'ACTIVE'`, [userId]);
     const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
     const [ins] = await conn.execute(
       `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)

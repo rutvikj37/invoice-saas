@@ -14,11 +14,11 @@ export function PricingCheckoutPage() {
     name: 'TechX Annual Plan',
     priceInr: 999,
     gstPct: 18,
-    aiCredits: 50,
+    aiCredits: 100,
     features: [
       'Unlimited GST & Non-GST Invoices',
       'Purchase Management & Inventory Tracking',
-      '50 AI Purchase Bill Scan Credits / year',
+      '100 AI Bill Scan Credits / year (1 image = 1 credit)',
       'GSTR-1 Preparation, PDF & Excel/CSV Reports',
     ],
   });

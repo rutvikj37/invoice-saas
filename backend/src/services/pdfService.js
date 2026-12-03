@@ -641,7 +641,7 @@ export function renderSubscriptionInvoicePdf({ subscription, buyer = {}, platfor
     paymentId: subscription.razorpay_payment_id,
     orderId: subscription.razorpay_order_id,
     itemTitle: subscription.plan_name || 'TechX Annual SaaS Plan',
-    itemSubtitle: `Valid ${issueDate} to ${endStr} · ${Number(subscription.ai_credits_total || 50)} AI Scan Credits`,
+    itemSubtitle: `Valid ${issueDate} to ${endStr} · ${Number(subscription.ai_credits_total || 100)} AI Scan Credits`,
     qtyLabel: '1 Year',
     qtyHeader: 'Term',
     baseAmt,

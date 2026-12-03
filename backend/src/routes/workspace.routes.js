@@ -336,7 +336,7 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
         Number(b.gst_rate ?? 18),
         Number(b.subscription_days ?? 365),
         Number(b.annual_invoice_limit ?? 10000),
-        Number(b.default_ai_pages ?? 50),
+        Number(b.default_ai_pages ?? 100),
         Number(b.grace_period_days ?? 15),
         b.primary_domain || 'app.techxsolutions.io',
         b.public_url || 'https://app.techxsolutions.io',

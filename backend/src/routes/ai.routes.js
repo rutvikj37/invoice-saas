@@ -9,21 +9,23 @@ router.use(requireAuth, requireCompany);
 
 router.get('/usage', async (req, res, next) => {
   try {
-    const sub = req.subscription || {
-      plan_name: 'Growth Annual Plan',
-      ai_credits_total: 250,
-      ai_credits_used: 0,
-    };
+    const sub = req.subscription;
+    const isExpired = !sub || sub.status !== 'ACTIVE' || (sub.expires_at && new Date(sub.expires_at) < new Date());
+    const creditsTotal = sub ? Number(sub.ai_credits_total || 0) : 0;
+    const creditsUsed = sub ? Number(sub.ai_credits_used || 0) : 0;
     const recentScans = await query(
       `SELECT id, file_name, page_count, credits_used, status, created_at
        FROM ai_bill_scans WHERE company_id = ? ORDER BY id DESC LIMIT 15`,
       [req.company.id]
     );
     res.json({
-      planName: sub.plan_name,
-      creditsTotal: sub.ai_credits_total,
-      creditsUsed: sub.ai_credits_used,
-      creditsRemaining: Math.max(0, sub.ai_credits_total - sub.ai_credits_used),
+      planName: sub?.plan_name || 'No Active Plan',
+      status: isExpired ? 'EXPIRED' : sub.status,
+      isExpired,
+      expiresAt: sub?.expires_at || null,
+      creditsTotal,
+      creditsUsed,
+      creditsRemaining: isExpired ? 0 : Math.max(0, creditsTotal - creditsUsed),
       recentScans,
     });
   } catch (err) {

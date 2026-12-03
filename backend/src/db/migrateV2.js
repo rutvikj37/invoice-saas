@@ -286,4 +286,16 @@ export async function ensureV2Schema() {
     ['tcs_rate', 'ADD COLUMN tcs_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00'],
     ['tcs_amount', 'ADD COLUMN tcs_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00'],
   ]);
+
+  // ---------- Default annual AI credits: 100/year ----------
+  const platCols = await query(
+    `SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'platform_config' AND COLUMN_NAME = 'default_ai_pages'`,
+    [env.db.database]
+  );
+  if (platCols.length && String(platCols[0].COLUMN_DEFAULT) === '50') {
+    await query(`ALTER TABLE platform_config MODIFY COLUMN default_ai_pages INT NOT NULL DEFAULT 100`);
+    await query(`UPDATE platform_config SET default_ai_pages = 100 WHERE id = 1 AND default_ai_pages = 50`);
+    await query(`ALTER TABLE subscriptions MODIFY COLUMN ai_credits_total INT NOT NULL DEFAULT 100`).catch(() => {});
+    await query(`ALTER TABLE paid_orders MODIFY COLUMN ai_credits_total INT NOT NULL DEFAULT 100`).catch(() => {});
+  }
 }

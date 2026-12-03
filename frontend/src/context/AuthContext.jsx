@@ -58,6 +58,14 @@ export function AuthProvider({ children }) {
     refreshMe();
   }, [refreshMe]);
 
+  useEffect(() => {
+    const onCreditsRefresh = () => {
+      refreshMe();
+    };
+    window.addEventListener('techx:credits-refresh', onCreditsRefresh);
+    return () => window.removeEventListener('techx:credits-refresh', onCreditsRefresh);
+  }, [refreshMe]);
+
   const setSession = useCallback((payload) => {
     if (payload.token) setToken(payload.token);
     applyContext(payload);

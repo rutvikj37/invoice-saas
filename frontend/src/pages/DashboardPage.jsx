@@ -33,7 +33,8 @@ export function DashboardPage() {
   }
 
   const kpis = data?.kpis || {};
-  const creditsLeft = subscription
+  const isSubExpired = !subscription || subscription.status !== 'ACTIVE' || (subscription.expires_at && new Date(subscription.expires_at) < new Date());
+  const creditsLeft = !isSubExpired && subscription
     ? Math.max(0, (subscription.ai_credits_total || 0) - (subscription.ai_credits_used || 0))
     : 0;
 

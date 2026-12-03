@@ -643,8 +643,8 @@ export function AdminConsolePage() {
                 <input type="number" value={config.subscription_days || 365} onChange={(e) => setConfig({ ...config, subscription_days: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md">Default AI Page Allowance</span>
-                <input type="number" value={config.default_ai_pages || 50} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <span className="font-label text-label-md">Default Annual AI Credits</span>
+                <input type="number" value={config.default_ai_pages || 100} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Annual Invoice Limit</span>

@@ -78,7 +78,7 @@ export function LandingPage() {
   const [pubConfig, setPubConfig] = useState({
     annual_base_price: 999,
     gst_rate: 18,
-    default_ai_pages: 50,
+    default_ai_pages: 100,
   });
 
   useEffect(() => {
@@ -958,7 +958,7 @@ export function LandingPage() {
                     'Payments & expenses',
                     'Inventory management',
                     'Reports – PDF, Excel, Tally',
-                    `AI bill scanning (${pubConfig.default_ai_pages || 50} pages/yr)`,
+                    `AI bill scanning (${pubConfig.default_ai_pages || 100} credits/yr · 1 image = 1 credit)`,
                     'Cloud access on all devices',
                     'Automatic backup & updates',
                   ].map((item) => (

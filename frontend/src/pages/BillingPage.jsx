@@ -152,7 +152,8 @@ export function BillingPage() {
 
   const cur = data.current;
   const plan = data.plans?.[0];
-  const remaining = cur ? Math.max(0, Number(cur.ai_credits_total || 0) - Number(cur.ai_credits_used || 0)) : 0;
+  const isExpired = !cur || cur.status !== 'ACTIVE' || (cur.expires_at && new Date(cur.expires_at) < new Date());
+  const remaining = isExpired ? 0 : Math.max(0, Number(cur.ai_credits_total || 0) - Number(cur.ai_credits_used || 0));
 
   return (
     <div className="flex flex-col gap-6">
@@ -190,7 +191,8 @@ export function BillingPage() {
               <Badge dot variant={statusVariant(cur.status)}>{cur.status}</Badge>
             </div>
             <div className="text-body-sm text-light-on-surface-variant">
-              Valid until {formatDate(cur.expires_at)} · AI Credits: <strong>{remaining} remaining</strong> ({cur.ai_credits_used} / {cur.ai_credits_total} used)
+              Valid until {formatDate(cur.expires_at)} · AI Credits:{' '}
+              <strong>{isExpired ? '0 remaining (Expired)' : `${remaining} remaining`}</strong> ({cur.ai_credits_used} / {cur.ai_credits_total} used · 1 image = 1 credit; resets to {plan?.aiCredits || 100} on annual renewal)
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -222,7 +224,7 @@ export function BillingPage() {
               <Sparkles className="w-5 h-5 text-light-primary" /> Buy Extra AI Credits (Top-Up)
             </h2>
             <p className="text-body-sm text-light-on-surface-variant">
-              Need more invoice scans? Top-up credits stack onto your existing subscription immediately (1 credit = 1 scanned image).
+              Need more invoice scans? Top-up credits stack onto your active annual plan immediately (1 image = 1 credit; all plan credits expire at year-end).
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

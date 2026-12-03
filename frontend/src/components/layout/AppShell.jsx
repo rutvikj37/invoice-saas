@@ -53,8 +53,10 @@ export function AppShell({ children }) {
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const creditsLeft = subscription
-    ? Math.max(0, (subscription.ai_credits_total || 0) - (subscription.ai_credits_used || 0))
+  const creditsTotal = Number(subscription?.ai_credits_total || 0);
+  const isSubExpired = !subscription || subscription.status !== 'ACTIVE' || (subscription.expires_at && new Date(subscription.expires_at) < new Date());
+  const creditsLeft = !isSubExpired && subscription
+    ? Math.max(0, creditsTotal - Number(subscription.ai_credits_used || 0))
     : 0;
 
   useEffect(() => {
@@ -496,6 +498,29 @@ export function AppShell({ children }) {
 
           {/* Right Quick Actions */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {subscription && (
+              <Link
+                to={can('billing.manage') ? '/billing' : '/purchases/scanner'}
+                title={
+                  isSubExpired
+                    ? 'Annual plan expired — credits reset on annual renewal (1 image = 1 credit). Click to renew.'
+                    : `AI Credits: ${creditsLeft} left of ${creditsTotal} (${creditsLeft} remaining for this plan year · 1 image = 1 credit)`
+                }
+                className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-md border font-label text-label-md whitespace-nowrap transition-colors ${
+                  isSubExpired || creditsLeft <= 0
+                    ? 'border-light-error/40 bg-light-error-container/50 text-light-error hover:bg-light-error-container'
+                    : creditsLeft <= 10
+                    ? 'border-amber-400/50 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 hover:opacity-90'
+                    : 'border-light-primary/30 bg-light-primary-container/60 text-light-primary hover:bg-light-primary-container'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="tabular-nums font-semibold">{creditsLeft}</span>
+                <span className="hidden md:inline text-label-sm opacity-90">/ {creditsTotal} AI Credits</span>
+                <span className="md:hidden text-label-sm">AI cr</span>
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}

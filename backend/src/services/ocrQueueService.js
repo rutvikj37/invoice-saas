@@ -197,7 +197,8 @@ export async function processScanJob(scanId) {
       if (creditDelta !== 0) {
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = ? WHERE id = ?`, [actualPages, scan.id]);
         await conn.execute(
-          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used + ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used + ?)
+           WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1`,
           [creditDelta, governingUserId]
         );
       }
@@ -238,7 +239,8 @@ export async function processScanJob(scanId) {
       );
       if (Number(scan.credits_used || 0) > 0) {
         await conn.execute(
-          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
+          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?)
+           WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1`,
           [scan.credits_used, governingUserId]
         );
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = 0 WHERE id = ?`, [scan.id]);

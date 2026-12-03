@@ -26,6 +26,12 @@ const upload = multer({
   limits: { fileSize: env.maxUploadSizeBytes, files: 50 },
 });
 
+export function activeCreditsRemaining(sub, now = new Date()) {
+  if (!sub || sub.status !== 'ACTIVE') return 0;
+  if (sub.expires_at && new Date(sub.expires_at) < now) return 0;
+  return Math.max(0, Number(sub.ai_credits_total || 0) - Number(sub.ai_credits_used || 0));
+}
+
 const router = Router();
 
 // Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
@@ -460,7 +466,7 @@ router.post(
 
       const allowDuplicate = String(req.body.allowDuplicate || '').toLowerCase() === 'true';
       const sub = req.subscription;
-      let creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+      let creditsRemaining = activeCreditsRemaining(sub);
 
       const uploadedScans = [];
       const duplicates = [];
@@ -682,7 +688,7 @@ router.post('/scans/:id/retry', async (req, res, next) => {
     const isImage = String(scan.file_mime || '').startsWith('image/');
     const pages = isImage ? 1 : Math.max(1, Number(scan.page_count || 1));
     const sub = req.subscription;
-    const creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+    const creditsRemaining = activeCreditsRemaining(sub);
     if (creditsRemaining < pages) {
       return res.status(402).json({ error: 'Insufficient AI scan credits to retry.', code: 'NO_AI_CREDITS' });
     }
@@ -723,7 +729,7 @@ router.post('/scans/retry-failed', async (req, res, next) => {
     }));
     const neededCredits = withCosts.reduce((sum, x) => sum + x.pages, 0);
     const sub = req.subscription;
-    const creditsRemaining = sub ? Math.max(0, sub.ai_credits_total - sub.ai_credits_used) : 50;
+    const creditsRemaining = activeCreditsRemaining(sub);
     if (creditsRemaining < neededCredits) {
       return res.status(402).json({
         error: `Need ${neededCredits} AI credits to retry ${targets.length} scan(s), but only ${creditsRemaining} remain.`,

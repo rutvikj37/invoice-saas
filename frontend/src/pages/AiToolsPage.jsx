@@ -153,13 +153,15 @@ export function AiToolsPage() {
             <div className="text-body-sm text-light-on-surface-variant">{usage?.planName || 'Annual Plan'}</div>
             <div className="flex items-baseline justify-between">
               <span className="font-headline text-headline-lg tabular-nums">{usage?.creditsRemaining ?? 0}</span>
-              <span className="text-body-sm text-light-outline">of {usage?.creditsTotal ?? 0} remaining</span>
+              <span className="text-body-sm text-light-outline">
+                {usage?.isExpired ? 'Expired · renew to unlock +100 yearly credits' : `of ${usage?.creditsTotal ?? 0} remaining`}
+              </span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
               <div className="h-full bg-light-primary rounded-full" style={{ width: `${pct}%` }} />
             </div>
             <div className="text-body-sm text-light-on-surface-variant">
-              1 credit = 1 scanned vendor bill page. Manual purchase entry and GST invoicing always use 0 credits.
+              <strong>1 image = 1 credit.</strong> Credits are granted yearly with your annual plan (unused credits expire at year-end). Manual entry & GST invoicing always use 0 credits.
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">
