@@ -51,6 +51,7 @@ test('buildEinvoiceIrnJson generates valid NIC v1.1 schema for B2B and Credit No
   assert.equal(payload.DocDtls.Typ, 'INV');
   assert.equal(payload.DocDtls.Dt, '03/12/2026');
   assert.equal(payload.SellerDtls.Gstin, '27AABCT1234F1Z5');
+  assert.equal(payload.SellerDtls.Addr2, '');
   assert.equal(payload.BuyerDtls.Gstin, '29AABCA1111B1Z2');
   assert.equal(payload.BuyerDtls.Pos, '29');
   assert.equal(payload.ItemList[0].IsServc, 'Y');

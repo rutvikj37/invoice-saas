@@ -38,7 +38,28 @@ export function OnboardingPage() {
     invoiceTemplate: company?.invoice_template || 'MODERN',
   });
 
+  const requireLegalName = () => {
+    if (!String(form.legalName || '').trim()) {
+      setError('Business Legal Name is required.');
+      return false;
+    }
+    setError('');
+    return true;
+  };
+
+  const goToStep = (num) => {
+    if (num > 1 && !requireLegalName()) {
+      setStep(1);
+      return;
+    }
+    setStep(num);
+  };
+
   const handleFinish = async () => {
+    if (!requireLegalName()) {
+      setStep(1);
+      return;
+    }
     setError('');
     setSaving(true);
     try {
@@ -91,7 +112,7 @@ export function OnboardingPage() {
               <button
                 key={label}
                 type="button"
-                onClick={() => setStep(num)}
+                onClick={() => goToStep(num)}
                 className={`py-2 px-2 rounded-md border text-label-sm text-center transition-colors ${
                   active
                     ? 'bg-light-primary text-light-on-primary border-light-primary'
@@ -117,8 +138,12 @@ export function OnboardingPage() {
                   <span className="font-label text-label-md">Business Legal Name *</span>
                   <input
                     type="text"
+                    required
                     value={form.legalName}
-                    onChange={(e) => setForm({ ...form, legalName: e.target.value })}
+                    onChange={(e) => {
+                      setForm({ ...form, legalName: e.target.value });
+                      if (error) setError('');
+                    }}
                     placeholder="Kaveri Precision Engineering Pvt Ltd"
                     className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
                   />
@@ -156,7 +181,7 @@ export function OnboardingPage() {
                 </label>
               </div>
               <div className="flex justify-end">
-                <button type="button" onClick={() => setStep(2)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
+                <button type="button" onClick={() => goToStep(2)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
                   Continue to Tax Details
                 </button>
               </div>

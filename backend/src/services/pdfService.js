@@ -285,7 +285,8 @@ export function renderInvoicePdf({ invoice, items }) {
       { key: 'rate', label: 'Rate', w: 54, align: 'right' },
       cols.discount !== false ? { key: 'disc', label: 'Disc', w: 35, align: 'right' } : null,
       { key: 'taxable', label: 'Taxable', w: 58, align: 'right' },
-      cols.tax !== false ? { key: 'gst', label: isIntra ? 'CGST+SGST' : 'IGST', w: 62, align: 'right' } : null,
+      cols.tax !== false ? { key: 'gstRate', label: '%', w: 28, align: 'center' } : null,
+      cols.tax !== false ? { key: 'gstAmt', label: isIntra ? 'CGST+SGST' : 'IGST', w: 48, align: 'right' } : null,
       { key: 'total', label: 'Amount', w: 62, align: 'right' },
     ].filter(Boolean);
     let fixed = columns.reduce((sum, c) => sum + c.w, 0);
@@ -329,7 +330,8 @@ export function renderInvoicePdf({ invoice, items }) {
         rate: money(it.rate, invoice),
         disc: Number(it.discount_pct) ? `${Number(it.discount_pct)}%` : '-',
         taxable: money(it.taxable_amount, invoice),
-        gst: `${money(gstAmt, invoice)}\n@${Number(it.gst_rate)}%`,
+        gstRate: `${Number(it.gst_rate)}%`,
+        gstAmt: money(gstAmt, invoice),
         total: money(it.line_total, invoice),
       });
     });
@@ -353,12 +355,12 @@ export function renderInvoicePdf({ invoice, items }) {
         Number(invoice.deposit_amount) > 0 ? ['Deposit Received', -Number(invoice.deposit_amount)] : null,
         Number(invoice.paid_amount) > 0 ? ['Balance Due', invoice.balance_due, true] : null,
       ].filter(Boolean);
-      const tw = 240;
+      const tw = 200;
       ensureSpace(totals.length * (size + 8) + 12);
       let ty = y + pad;
       totals.forEach(([label, val, bold]) => {
-        const lEnd = text(label, L + W - tw, ty, { bold, width: tw - 95 });
-        const vEnd = text(money(val, invoice), L + W - 92, ty, { bold, width: 88, align: 'right' });
+        const lEnd = text(label, L + W - tw, ty, { bold, width: tw - 72 });
+        const vEnd = text(money(val, invoice), L + W - 70, ty, { bold, width: 66, align: 'right' });
         ty = Math.max(ty + size + 6, lEnd + 2, vEnd + 2);
       });
       let ay = y + pad;

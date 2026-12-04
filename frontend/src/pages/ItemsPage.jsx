@@ -92,6 +92,10 @@ export function ItemsPage({ mode = 'GOODS' }) {
   const save = async (e) => {
     e?.preventDefault();
     setError('');
+    if (!String(form.name || '').trim()) {
+      setError(`${isService ? 'Service' : 'Product'} name is required.`);
+      return;
+    }
     try {
       if (editing === 'new') await apiRequest('/items', { method: 'POST', body: form });
       else await apiRequest(`/items/${editing.id}`, { method: 'PUT', body: form });

@@ -96,6 +96,8 @@ export function CreateInvoicePage() {
   const [lines, setLines] = useState([blankLine('PRODUCT', defaultGst)]);
   const dragFrom = useRef(null);
   const [dragOver, setDragOver] = useState(null);
+  const draftReady = useRef(false);
+  const draftKey = !isEditing && company?.id ? `sales-local-draft:${company.id}:${docType}` : null;
 
   const fs = useMemo(() => resolveFieldSettings(company?.invoice_field_settings_json), [company]);
   const [draftFs, setDraftFs] = useState(fs);
@@ -103,7 +105,12 @@ export function CreateInvoicePage() {
   const zeroTax = docType === 'BILL_OF_SUPPLY' || docType === 'EXPORT';
   const isReceipt = docType === 'SALES_RECEIPT';
 
+  const clearLocalDraft = () => {
+    if (draftKey) localStorage.removeItem(draftKey);
+  };
+
   useEffect(() => {
+    draftReady.current = false;
     const reqs = [
       apiRequest('/parties?type=CUSTOMER'),
       apiRequest('/items'),
@@ -171,21 +178,102 @@ export function CreateInvoicePage() {
         }
 
         const nRes = docOrNumRes;
-        setInvoiceNumber(nRes.invoiceNumber);
-        if (nRes.dueDays !== undefined) {
-          setDueDate(new Date(Date.now() + Number(nRes.dueDays) * 86400000).toISOString().slice(0, 10));
+        let restored = null;
+        if (draftKey) {
+          try {
+            restored = JSON.parse(localStorage.getItem(draftKey) || 'null');
+          } catch {
+            restored = null;
+          }
         }
-        if (nRes.defaultTerms !== undefined) setTerms(nRes.defaultTerms || '');
-        if (pRes.parties?.length && !partyId) {
-          const first = pRes.parties[0];
-          setPartyId(String(first.id));
-          setPlaceOfSupplyCode(first.state_code || company?.state_code || '27');
-          setHeader((h) => ({ ...h, shippingAddress: first.shipping_address || '' }));
+
+        if (restored && restored.docType === docType) {
+          setInvoiceNumber(restored.invoiceNumber || nRes.invoiceNumber);
+          if (restored.invoiceDate) setInvoiceDate(restored.invoiceDate);
+          if (restored.dueDate) setDueDate(restored.dueDate);
+          if (restored.partyId) setPartyId(String(restored.partyId));
+          if (restored.placeOfSupplyCode) setPlaceOfSupplyCode(restored.placeOfSupplyCode);
+          if (restored.priceMode) setPriceMode(restored.priceMode);
+          if (restored.notes !== undefined) setNotes(restored.notes || '');
+          if (restored.terms !== undefined) setTerms(restored.terms || '');
+          if (restored.internalNotes !== undefined) setInternalNotes(restored.internalNotes || '');
+          if (restored.header) setHeader((h) => ({ ...h, ...restored.header }));
+          if (restored.adjust) setAdjust((a) => ({ ...a, ...restored.adjust }));
+          if (restored.currencyCode) setCurrencyCode(restored.currencyCode);
+          if (restored.exchangeRate !== undefined) setExchangeRate(Number(restored.exchangeRate) || 1);
+          if (restored.receiptPaymentMode) setReceiptPaymentMode(restored.receiptPaymentMode);
+          if (Array.isArray(restored.lines) && restored.lines.length) {
+            setLines(restored.lines.map((it) => ({ ...blankLine(it.lineType || 'PRODUCT', defaultGst), ...it, key: uid() })));
+          }
+        } else {
+          setInvoiceNumber(nRes.invoiceNumber);
+          if (nRes.dueDays !== undefined) {
+            setDueDate(new Date(Date.now() + Number(nRes.dueDays) * 86400000).toISOString().slice(0, 10));
+          }
+          if (nRes.defaultTerms !== undefined) setTerms(nRes.defaultTerms || '');
+          if (pRes.parties?.length) {
+            const first = pRes.parties[0];
+            setPartyId(String(first.id));
+            setPlaceOfSupplyCode(first.state_code || company?.state_code || '27');
+            setHeader((h) => ({ ...h, shippingAddress: first.shipping_address || '' }));
+          }
         }
+        draftReady.current = true;
       })
       .catch((err) => setError(err.message || 'Unable to load document.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docType, editId]);
+  }, [docType, editId, draftKey]);
+
+  useEffect(() => {
+    if (isEditing || !draftKey || !draftReady.current) return undefined;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            docType,
+            invoiceNumber,
+            invoiceDate,
+            dueDate,
+            partyId,
+            placeOfSupplyCode,
+            priceMode,
+            notes,
+            terms,
+            internalNotes,
+            header,
+            adjust,
+            currencyCode,
+            exchangeRate,
+            receiptPaymentMode,
+            lines,
+          })
+        );
+      } catch {
+        /* ignore quota / private mode */
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [
+    isEditing,
+    draftKey,
+    docType,
+    invoiceNumber,
+    invoiceDate,
+    dueDate,
+    partyId,
+    placeOfSupplyCode,
+    priceMode,
+    notes,
+    terms,
+    internalNotes,
+    header,
+    adjust,
+    currencyCode,
+    exchangeRate,
+    receiptPaymentMode,
+    lines,
+  ]);
 
   const selectedParty = parties.find((p) => String(p.id) === String(partyId));
 
@@ -298,6 +386,7 @@ export function CreateInvoicePage() {
       if (pendingFiles.length) {
         await uploadPendingAttachments('SALES_INVOICE', res.invoice.id, pendingFiles).catch((e) => alert(`Saved, but attachments failed: ${e.message}`));
       }
+      clearLocalDraft();
       navigate(`/sales/${res.invoice.id}`);
     } catch (err) {
       setError(err.message);

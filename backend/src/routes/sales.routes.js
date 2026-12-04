@@ -220,8 +220,14 @@ router.get('/recurring', async (req, res, next) => {
 router.post('/recurring', requirePermission('recurring.manage'), async (req, res, next) => {
   try {
     const { partyId, title, frequency = 'MONTHLY', nextRunDate, endDate = null, amountEstimate = 0, autoSend = true } = req.body;
-    if (!partyId || !title || !nextRunDate) {
-      return res.status(400).json({ error: 'Customer, schedule title and first invoice date are required.' });
+    const missing = [];
+    if (!partyId) missing.push('Customer');
+    if (!String(title || '').trim()) missing.push('Schedule name');
+    if (!nextRunDate) missing.push('Next invoice date');
+    if (missing.length) {
+      return res.status(400).json({
+        error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required.`,
+      });
     }
     if (!FREQUENCIES.includes(frequency)) return res.status(400).json({ error: 'Invalid frequency.' });
     const party = await query(`SELECT id FROM parties WHERE id = ? AND company_id = ?`, [partyId, req.company.id]);
@@ -250,13 +256,22 @@ router.put('/recurring/:id', requirePermission('recurring.manage'), async (req, 
     const cur = rows[0];
     const b = req.body;
     if (b.frequency && !FREQUENCIES.includes(b.frequency)) return res.status(400).json({ error: 'Invalid frequency.' });
+    const missing = [];
+    if (b.partyId !== undefined && !b.partyId) missing.push('Customer');
+    if (b.title !== undefined && !String(b.title || '').trim()) missing.push('Schedule name');
+    if (b.nextRunDate !== undefined && !b.nextRunDate) missing.push('Next invoice date');
+    if (missing.length) {
+      return res.status(400).json({
+        error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required.`,
+      });
+    }
     const payload = b.items || b.sourceInvoiceId ? normalizeSchedulePayload(b) : null;
     await query(
       `UPDATE recurring_schedules SET title = ?, frequency = ?, next_run_date = ?, anchor_day = COALESCE(?, anchor_day), end_date = ?, amount_estimate = ?, auto_send = ?,
          template_payload_json = COALESCE(?, template_payload_json), party_id = ?
        WHERE id = ?`,
       [
-        b.title ?? cur.title,
+        b.title !== undefined ? String(b.title).trim() : cur.title,
         b.frequency ?? cur.frequency,
         b.nextRunDate ? String(b.nextRunDate).slice(0, 10) : cur.next_run_date,
         b.nextRunDate ? Number(String(b.nextRunDate).slice(8, 10)) : null,

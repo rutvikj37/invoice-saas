@@ -79,9 +79,17 @@ export function RecurringInvoicesPage() {
 
   const save = async () => {
     setError('');
+    const missing = [];
+    if (!form.partyId) missing.push('Customer');
+    if (!String(form.title || '').trim()) missing.push('Schedule name');
+    if (!form.nextRunDate) missing.push('Next invoice date');
+    if (missing.length) {
+      setError(`${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required.`);
+      return;
+    }
     const body = {
       partyId: Number(form.partyId),
-      title: form.title,
+      title: form.title.trim(),
       frequency: form.frequency,
       nextRunDate: form.nextRunDate,
       endDate: form.endDate || null,
@@ -331,8 +339,11 @@ export function RecurringInvoicesPage() {
             </select>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-label text-label-md">{editing === 'new' ? 'First invoice date' : 'Next invoice date'}</span>
-            <input type="date" value={form.nextRunDate} onChange={(e) => setForm({ ...form, nextRunDate: e.target.value })} className={inputCls} />
+            <span className="font-label text-label-md">Next invoice date *</span>
+            <input type="date" required value={form.nextRunDate} onChange={(e) => setForm({ ...form, nextRunDate: e.target.value })} className={inputCls} />
+            {editing === 'new' && (
+              <span className="text-label-sm text-light-on-surface-variant">First invoice will be generated on this date.</span>
+            )}
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">End date (optional)</span>
@@ -358,11 +369,19 @@ export function RecurringInvoicesPage() {
               </select>
             ) : (
               <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-12 gap-2 text-label-sm text-light-on-surface-variant px-0.5">
+                  <span className="col-span-4">Item</span>
+                  <span className="col-span-2">HSN/SAC</span>
+                  <span className="col-span-2">Qty</span>
+                  <span className="col-span-2">Rate</span>
+                  <span className="col-span-1">GST %</span>
+                  <span className="col-span-1 sr-only">Remove</span>
+                </div>
                 {form.items.map((it, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-end">
-                    <input aria-label="Item" placeholder="Item / service" value={it.itemName} onChange={(e) => updateItem(idx, { itemName: e.target.value })} className={`${inputCls} col-span-5`} />
+                    <input aria-label="Item" placeholder="Item / service" value={it.itemName} onChange={(e) => updateItem(idx, { itemName: e.target.value })} className={`${inputCls} col-span-4`} />
                     <input aria-label="HSN/SAC" placeholder="SAC" value={it.hsnSac} onChange={(e) => updateItem(idx, { hsnSac: e.target.value })} className={`${inputCls} col-span-2`} />
-                    <input aria-label="Qty" type="number" min="0" value={it.qty} onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })} className={`${inputCls} col-span-1`} />
+                    <input aria-label="Qty" type="number" min="0" value={it.qty} onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
                     <input aria-label="Rate" type="number" min="0" value={it.rate} onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
                     <select aria-label="GST %" value={it.gstRate} onChange={(e) => updateItem(idx, { gstRate: Number(e.target.value) })} className={`${inputCls} col-span-1 px-1`}>
                       {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}

@@ -145,7 +145,7 @@ export function buildEinvoiceIrnJson({ company = {}, invoice = {}, items = [] })
       LglNm: sellerName,
       TrdNm: sellerName,
       Addr1: String(company.address || company.address_line1 || 'Address').slice(0, 100) || 'Address',
-      Addr2: company.address_line2 ? String(company.address_line2).slice(0, 100) : null,
+      Addr2: company.address_line2 ? String(company.address_line2).slice(0, 100) : '',
       Loc: String(company.city || company.state_name || 'India').slice(0, 50),
       Pin: Number(String(company.pincode || '').replace(/\D/g, '').slice(0, 6)) || 400001,
       Stcd: sellerStcd,

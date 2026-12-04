@@ -88,7 +88,8 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
       invoiceTemplate = 'MODERN',
     } = req.body;
 
-    if (!legalName) {
+    const cleanLegalName = String(legalName || '').trim();
+    if (!cleanLegalName) {
       return res.status(400).json({ error: 'Business legal name is required.' });
     }
     if (gstRegistered && gstin) {
@@ -110,7 +111,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             bank_ifsc=?, upi_id=?, invoice_template=?, onboarding_completed=1
            WHERE id = ?`,
           [
-            legalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone,
             financialYear, invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms,
             Number(defaultGstRate || 18), priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo,
@@ -129,7 +130,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             invoice_template, onboarding_completed
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
           [
-            req.user.id, legalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            req.user.id, cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone, financialYear,
             invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms, Number(defaultGstRate || 18),
             priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo, bankIfsc.toUpperCase(), upiId,

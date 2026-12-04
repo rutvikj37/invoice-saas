@@ -53,14 +53,15 @@ router.post('/', async (req, res, next) => {
       category = null,
       defaultQty = 1,
     } = req.body;
-    if (!name) return res.status(400).json({ error: 'Item name is required.' });
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return res.status(400).json({ error: 'Item name is required.' });
     const type = itemType === 'SERVICE' ? 'SERVICE' : 'GOODS';
 
     const ins = await query(
       `INSERT INTO items (company_id, item_type, name, sku, hsn_sac, unit, sale_price, purchase_price, gst_rate, stock_qty, low_stock_alert, description, mrp, category, default_qty)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        req.company.id, type, name, sku, hsnSac, unit || (type === 'SERVICE' ? 'Hrs' : 'Nos'),
+        req.company.id, type, cleanName, sku, hsnSac, unit || (type === 'SERVICE' ? 'Hrs' : 'Nos'),
         Number(salePrice), Number(purchasePrice), Number(gstRate),
         type === 'SERVICE' ? 0 : Number(stockQty), type === 'SERVICE' ? 0 : Number(lowStockAlert), description,
         mrp === '' || mrp === null || mrp === undefined ? null : Number(mrp), category || null, Number(defaultQty || 1),
@@ -76,6 +77,10 @@ router.post('/', async (req, res, next) => {
 router.put('/:id', async (req, res, next) => {
   try {
     const b = req.body;
+    const cleanName = b.name !== undefined ? String(b.name || '').trim() : null;
+    if (b.name !== undefined && !cleanName) {
+      return res.status(400).json({ error: 'Item name is required.' });
+    }
     await query(
       `UPDATE items SET
         item_type = COALESCE(?, item_type),
@@ -95,7 +100,7 @@ router.put('/:id', async (req, res, next) => {
        WHERE id = ? AND company_id = ?`,
       [
         b.itemType ?? null,
-        b.name ?? null,
+        cleanName,
         b.sku ?? null,
         b.hsnSac ?? null,
         b.unit ?? null,
