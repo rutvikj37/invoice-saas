@@ -243,4 +243,22 @@ html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
     margin: 0 !important;
     width: 100% !important;
   }
+  body:has(.print-voucher-root) * {
+    visibility: hidden;
+  }
+  body:has(.print-voucher-root) .print-voucher-root,
+  body:has(.print-voucher-root) .print-voucher-root * {
+    visibility: visible;
+  }
+  body:has(.print-voucher-root) .print-voucher-root {
+    position: absolute;
+    inset: 0;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    padding: 24px !important;
+  }
 }

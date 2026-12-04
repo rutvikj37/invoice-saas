@@ -56,8 +56,11 @@ function buildExpense(body) {
     recurringEndDate = null,
   } = body;
   const taxable = round2(taxableAmount);
-  if (!vendorName || !taxable || taxable <= 0) {
-    return { error: 'Vendor name and positive taxable amount are required.' };
+  const missing = [];
+  if (!String(vendorName || '').trim()) missing.push('Vendor');
+  if (!taxable || taxable <= 0) missing.push('Taxable amount');
+  if (missing.length) {
+    return { error: `${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} required.` };
   }
   const rate = Number(gstRate || 0);
   const totalTax = round2((taxable * rate) / 100);
@@ -71,10 +74,14 @@ function buildExpense(body) {
   const netPayable = round2(Math.max(0, totalAmount - tdsAmount));
   const date = String(expenseDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
   const freq = RECURRING_FREQS.includes(recurringFrequency) ? recurringFrequency : 'NONE';
+  const endDate = freq === 'NONE' || !recurringEndDate ? null : String(recurringEndDate).slice(0, 10);
+  if (endDate && endDate < date) {
+    return { error: 'Stop after date cannot be earlier than the expense date.' };
+  }
   return {
     values: {
       category,
-      vendor_name: vendorName,
+      vendor_name: String(vendorName).trim(),
       vendor_gstin: String(vendorGstin || '').toUpperCase(),
       expense_date: date,
       taxable_amount: taxable,
@@ -94,7 +101,7 @@ function buildExpense(body) {
       recurring_frequency: freq,
       recurring_active: freq === 'NONE' ? 0 : 1,
       next_recurring_date: freq === 'NONE' ? null : addPeriod(date, freq, Number(date.slice(8, 10))),
-      recurring_end_date: freq === 'NONE' || !recurringEndDate ? null : String(recurringEndDate).slice(0, 10),
+      recurring_end_date: endDate,
       recurring_anchor_day: freq === 'NONE' ? null : Number(date.slice(8, 10)),
     },
   };

@@ -132,6 +132,21 @@ export function AppShell({ children }) {
         : 'text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface'
     }`;
 
+  const salesDocActive = (listPath, docTypes = []) => {
+    if (location.pathname.startsWith(listPath)) return true;
+    const docType = new URLSearchParams(location.search).get('docType');
+    if (location.pathname === '/sales/new') {
+      if (!docType) return listPath === '/sales/invoices';
+      return docTypes.includes(docType);
+    }
+    if (/^\/sales\/[^/]+(\/edit)?$/.test(location.pathname) && !['/sales/recurring', '/sales/new'].includes(location.pathname)) {
+      if (docType) return docTypes.includes(docType);
+      // Detail/edit URLs omit docType — keep Invoices highlighted as the default sales parent.
+      return listPath === '/sales/invoices';
+    }
+    return false;
+  };
+
   const SidebarContent = () => (
     <div className="flex flex-col h-full">
       <div className="h-14 px-4 border-b border-light-outline-variant flex items-center justify-between gap-2 shrink-0">
@@ -176,12 +191,12 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && salesOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
-              <NavLink to="/sales/invoices" className={subLinkClass}>Invoices</NavLink>
-              <NavLink to="/sales/receipts" className={subLinkClass}>Sales Receipts</NavLink>
-              <NavLink to="/sales/quotations" className={subLinkClass}>Estimates</NavLink>
-              <NavLink to="/sales/proforma" className={subLinkClass}>Proforma Invoices</NavLink>
-              <NavLink to="/sales/challans" className={subLinkClass}>Delivery Challans</NavLink>
-              <NavLink to="/sales/credit-notes" className={subLinkClass}>Credit & Debit Notes</NavLink>
+              <NavLink to="/sales/invoices" className={() => subLinkClass({ isActive: salesDocActive('/sales/invoices', ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY']) })}>Invoices</NavLink>
+              <NavLink to="/sales/receipts" className={() => subLinkClass({ isActive: salesDocActive('/sales/receipts', ['SALES_RECEIPT']) })}>Sales Receipts</NavLink>
+              <NavLink to="/sales/quotations" className={() => subLinkClass({ isActive: salesDocActive('/sales/quotations', ['QUOTATION']) })}>Estimates</NavLink>
+              <NavLink to="/sales/proforma" className={() => subLinkClass({ isActive: salesDocActive('/sales/proforma', ['PROFORMA']) })}>Proforma Invoices</NavLink>
+              <NavLink to="/sales/challans" className={() => subLinkClass({ isActive: salesDocActive('/sales/challans', ['DELIVERY_CHALLAN']) })}>Delivery Challans</NavLink>
+              <NavLink to="/sales/credit-notes" className={() => subLinkClass({ isActive: salesDocActive('/sales/credit-notes', ['CREDIT_NOTE', 'DEBIT_NOTE']) })}>Credit & Debit Notes</NavLink>
               <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Invoices</NavLink>
             </div>
           )}

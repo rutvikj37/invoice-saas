@@ -100,6 +100,17 @@ export function ExpensesPage() {
 
   const save = async () => {
     setError('');
+    const missing = [];
+    if (!String(form.vendorName || '').trim()) missing.push('Vendor');
+    if (!(Number(form.taxableAmount) > 0)) missing.push('Taxable amount');
+    if (form.recurringFrequency !== 'NONE' && form.recurringEndDate && form.recurringEndDate < form.expenseDate) {
+      setError('Stop after date cannot be earlier than the expense date.');
+      return;
+    }
+    if (missing.length) {
+      setError(`${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} required.`);
+      return;
+    }
     try {
       const body = { ...form, recurringEndDate: form.recurringEndDate || null };
       if (editing === 'new') {
@@ -133,9 +144,12 @@ export function ExpensesPage() {
       if (categoryFilter !== 'ALL' && ex.category !== categoryFilter) return false;
       if (itcFilter === 'ITC' && !ex.itc_eligible) return false;
       if (itcFilter === 'NON_ITC' && ex.itc_eligible) return false;
-      const d = String(ex.expense_date || '').slice(0, 10);
-      if (fromDate && d < fromDate) return false;
-      if (toDate && d > toDate) return false;
+      const start = String(ex.expense_date || '').slice(0, 10);
+      const end = ex.recurring_frequency && ex.recurring_frequency !== 'NONE' && ex.recurring_end_date
+        ? String(ex.recurring_end_date).slice(0, 10)
+        : start;
+      if (fromDate && end < fromDate) return false;
+      if (toDate && start > toDate) return false;
       if (q && ![ex.vendor_name, ex.category, ex.notes].some((v) => String(v || '').toLowerCase().includes(q))) return false;
       return true;
     });
@@ -267,9 +281,14 @@ export function ExpensesPage() {
                 <td className="px-4 py-3"><Badge variant={ex.itc_eligible ? 'success' : 'neutral'}>{ex.itc_eligible ? 'ITC' : 'Non-ITC'}</Badge></td>
                 <td className="px-4 py-3 text-body-sm">
                   {ex.recurring_frequency && ex.recurring_frequency !== 'NONE' ? (
-                    <span className={`inline-flex items-center gap-1 ${ex.recurring_active ? 'text-light-primary' : 'text-light-outline'}`}>
-                      <Repeat className="w-3.5 h-3.5" /> {FREQUENCIES.find(([v]) => v === ex.recurring_frequency)?.[1]}
-                      {ex.recurring_active ? ` · next ${formatDate(ex.next_recurring_date)}` : ' · stopped'}
+                    <span className={`inline-flex flex-col gap-0.5 ${ex.recurring_active ? 'text-light-primary' : 'text-light-outline'}`}>
+                      <span className="inline-flex items-center gap-1">
+                        <Repeat className="w-3.5 h-3.5" /> {FREQUENCIES.find(([v]) => v === ex.recurring_frequency)?.[1]}
+                        {ex.recurring_active ? ` · next ${formatDate(ex.next_recurring_date)}` : ' · stopped'}
+                      </span>
+                      {ex.recurring_end_date && (
+                        <span className="text-label-sm text-light-on-surface-variant">Stop after {formatDate(ex.recurring_end_date)}</span>
+                      )}
                     </span>
                   ) : ex.source_expense_id ? <span className="text-light-outline">Auto</span> : '—'}
                 </td>
@@ -320,10 +339,10 @@ export function ExpensesPage() {
             <span className="font-label text-label-md">Date</span>
             <input type="date" value={form.expenseDate} onChange={(e) => setForm({ ...form, expenseDate: e.target.value })} className={inputCls} />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-label text-label-md">Taxable amount *</span>
-            <input type="number" min="0" step="0.01" value={form.taxableAmount} onChange={(e) => setForm({ ...form, taxableAmount: e.target.value })} className={inputCls} />
-          </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md">Taxable amount *</span>
+              <input type="number" required min="0.01" step="0.01" value={form.taxableAmount} onChange={(e) => setForm({ ...form, taxableAmount: e.target.value })} className={inputCls} />
+            </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">GST rate</span>
             <select value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })} className={inputCls}>
@@ -391,7 +410,7 @@ export function ExpensesPage() {
               <>
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-md">Stop after (optional)</span>
-                  <input type="date" value={form.recurringEndDate} onChange={(e) => setForm({ ...form, recurringEndDate: e.target.value })} className={inputCls} />
+                  <input type="date" min={form.expenseDate} value={form.recurringEndDate} onChange={(e) => setForm({ ...form, recurringEndDate: e.target.value })} className={inputCls} />
                 </label>
                 {editing !== 'new' && (
                   <div className="sm:pt-5">

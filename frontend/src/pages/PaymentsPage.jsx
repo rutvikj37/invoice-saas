@@ -63,6 +63,16 @@ export function PaymentsPage() {
   const handleSavePayment = async (e) => {
     e.preventDefault();
     setError('');
+    const payAmt = Number(amount);
+    const balance = Number(modalDoc?.balance || 0);
+    if (!(payAmt > 0)) {
+      setError('Enter a valid payment amount.');
+      return;
+    }
+    if (balance > 0 && payAmt - balance > 0.009) {
+      setError(`Amount cannot exceed the open balance of ${formatINR(balance)}.`);
+      return;
+    }
     try {
       await apiRequest('/payments', {
         method: 'POST',
@@ -72,13 +82,13 @@ export function PaymentsPage() {
           salesInvoiceId: modalDoc.direction === 'INCOMING' ? modalDoc.docId : null,
           purchaseBillId: modalDoc.direction === 'OUTGOING' ? modalDoc.docId : null,
           paymentDate: payDate,
-          amount: Number(amount),
+          amount: payAmt,
           paymentMode: mode,
           referenceNo: refNo,
         },
       });
       setModalDoc(null);
-      setNotice({ type: 'success', text: `Recorded payment of ${formatINR(amount)} for ${modalDoc.docNumber}.` });
+      setNotice({ type: 'success', text: `Recorded payment of ${formatINR(payAmt)} for ${modalDoc.docNumber}.` });
       load();
       window.dispatchEvent(new Event('techx:notifications-refresh'));
     } catch (err) {
@@ -275,7 +285,24 @@ export function PaymentsPage() {
           </div>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Amount (₹)</span>
-            <input type="number" step="0.01" min="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={modalDoc.balance > 0 ? modalDoc.balance : undefined}
+              required
+              value={amount}
+              onChange={(e) => {
+                const next = e.target.value;
+                const bal = Number(modalDoc.balance || 0);
+                if (bal > 0 && Number(next) > bal) setAmount(String(bal));
+                else setAmount(next);
+              }}
+              className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums"
+            />
+            {Number(modalDoc.balance) > 0 && (
+              <span className="text-label-sm text-light-on-surface-variant">Max {formatINR(modalDoc.balance)} (open balance)</span>
+            )}
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Date</span>
@@ -522,8 +549,8 @@ export function PaymentsPage() {
 
       {/* Printable Payment Voucher / Receipt Modal */}
       {receiptPay && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-4 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4 no-print-backdrop">
+          <div className="print-voucher-root w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-4 shadow-xl">
             <div className="flex items-start justify-between border-b border-light-outline-variant pb-3 no-print">
               <div>
                 <h2 className="font-title text-title-lg">

@@ -119,6 +119,12 @@ router.post('/', async (req, res, next) => {
         if (invRows.length) {
           const inv = invRows[0];
           const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0)));
+          const openBal = Math.max(0, round2(netTarget - Number(inv.paid_amount || 0)));
+          if (payAmount - openBal > 0.009) {
+            const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
+            err.status = 400;
+            throw err;
+          }
           const newPaid = round2(Number(inv.paid_amount) + payAmount);
           const newBal = Math.max(0, round2(netTarget - newPaid));
           const pStatus = newBal <= 0.01 ? 'PAID' : 'PARTIAL';
@@ -134,6 +140,12 @@ router.post('/', async (req, res, next) => {
         if (billRows.length) {
           const bill = billRows[0];
           const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
+          const openBal = Math.max(0, round2(netTarget - Number(bill.paid_amount || 0)));
+          if (payAmount - openBal > 0.009) {
+            const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
+            err.status = 400;
+            throw err;
+          }
           const newPaid = round2(Number(bill.paid_amount) + payAmount);
           const newBal = Math.max(0, round2(netTarget - newPaid));
           const pStatus = newBal <= 0.01 ? 'PAID' : 'PARTIAL';

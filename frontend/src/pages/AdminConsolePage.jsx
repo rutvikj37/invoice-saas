@@ -335,7 +335,16 @@ export function AdminConsolePage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={loadAll}
+              onClick={async () => {
+                setSelectedClient(null);
+                await loadAll();
+                setConfig((prev) => {
+                  if (!prev) return prev;
+                  const packs = Array.isArray(prev.topup_packs) ? prev.topup_packs.map((p) => ({ ...p, featured: false })) : prev.topup_packs;
+                  const promos = Array.isArray(prev.promo_codes) ? prev.promo_codes.map((p) => ({ ...p, showOnLanding: false })) : prev.promo_codes;
+                  return { ...prev, topup_packs: packs, promo_codes: promos };
+                });
+              }}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-sm"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -944,17 +953,17 @@ export function AdminConsolePage() {
                               className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
                             />
                           </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="flex flex-col gap-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 min-w-0">
                               <span className="font-label text-label-sm text-light-on-surface-variant">Expires On</span>
                               <input
                                 type="date"
                                 value={promo.expiresAt ? String(promo.expiresAt).slice(0, 10) : ''}
                                 onChange={(e) => updatePromo(idx, { expiresAt: e.target.value || null })}
-                                className="h-8 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[12px]"
+                                className="h-9 w-full min-w-[10.5rem] px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
                               />
                             </label>
-                            <label className="flex flex-col gap-1">
+                            <label className="flex flex-col gap-1 min-w-0">
                               <span className="font-label text-label-sm text-light-on-surface-variant">Max Uses</span>
                               <input
                                 type="number"
@@ -962,7 +971,7 @@ export function AdminConsolePage() {
                                 placeholder="Unlimited"
                                 value={promo.maxUses ?? ''}
                                 onChange={(e) => updatePromo(idx, { maxUses: e.target.value === '' ? null : Number(e.target.value) })}
-                                className="h-8 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[12px]"
+                                className="h-9 w-full px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
                               />
                             </label>
                           </div>

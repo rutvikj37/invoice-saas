@@ -104,10 +104,20 @@ export function InvoiceDetailPage() {
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
+    const bal = Number(data?.invoice?.balance_due || 0);
+    const amt = Number(payAmount);
+    if (!(amt > 0)) {
+      setFeedback('Enter a valid payment amount.');
+      return;
+    }
+    if (bal > 0 && amt - bal > 0.009) {
+      setFeedback(`Amount cannot exceed the open balance.`);
+      return;
+    }
     await run(
       () => apiRequest('/payments', {
         method: 'POST',
-        body: { direction: 'INCOMING', partyId: data.invoice.party_id, salesInvoiceId: data.invoice.id, amount: Number(payAmount), paymentMode: payMode, referenceNo: payRef },
+        body: { direction: 'INCOMING', partyId: data.invoice.party_id, salesInvoiceId: data.invoice.id, amount: amt, paymentMode: payMode, referenceNo: payRef },
       }),
       'Payment recorded.'
     );
@@ -325,7 +335,22 @@ export function InvoiceDetailPage() {
         <form onSubmit={handleRecordPayment} className="bg-light-surface-container-lowest border border-light-primary rounded-lg p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end no-print">
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Amount</span>
-            <input type="number" step="0.01" required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={Number(invoice.balance_due) > 0 ? Number(invoice.balance_due) : undefined}
+              required
+              value={payAmount}
+              onChange={(e) => {
+                const next = e.target.value;
+                const bal = Number(invoice.balance_due || 0);
+                if (bal > 0 && Number(next) > bal) setPayAmount(String(bal));
+                else setPayAmount(next);
+              }}
+              className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums"
+            />
+            <span className="text-label-sm text-light-on-surface-variant">Open balance: {formatMoney(invoice.balance_due, invoice.currency_code)}</span>
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Payment mode</span>

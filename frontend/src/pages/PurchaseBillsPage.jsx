@@ -744,13 +744,23 @@ export function ManualPurchasePage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const cleanInvoiceNo = String(vendorInvoiceNo || '').trim();
+    if (cleanInvoiceNo.length < 2 || cleanInvoiceNo.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9/\-. #]*$/.test(cleanInvoiceNo)) {
+      setError('Vendor invoice number must be 2–50 characters and use letters, numbers, spaces, or / - . # only.');
+      return;
+    }
+    const blankLine = items.findIndex((it) => !String(it.itemName || '').trim());
+    if (blankLine >= 0) {
+      setError(`Line ${blankLine + 1}: Item / product name is required.`);
+      return;
+    }
     setSubmitting(true);
     try {
       await apiRequest('/purchases/bills', {
         method: 'POST',
         body: {
           vendorId: Number(vendorId),
-          vendorInvoiceNo,
+          vendorInvoiceNo: cleanInvoiceNo,
           billDate,
           dueDate: dueDate || undefined,
           placeOfSupplyCode: stateCode,
@@ -761,7 +771,7 @@ export function ManualPurchasePage() {
           tcsRate: Number(tcsRate || 0),
           items: items.map((it) => ({
             itemId: it.itemId || undefined,
-            itemName: it.itemName,
+            itemName: String(it.itemName).trim(),
             hsnSac: it.hsnSac,
             qty: Number(it.qty || 1),
             unit: it.unit || 'Nos',
@@ -804,7 +814,7 @@ export function ManualPurchasePage() {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Vendor Invoice Number *</span>
-            <input type="text" required value={vendorInvoiceNo} onChange={(e) => setVendorInvoiceNo(e.target.value)} placeholder="BST/25-26/910" className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm" />
+            <input type="text" required minLength={2} maxLength={50} pattern="[A-Za-z0-9][A-Za-z0-9/\-. #]*" title="2–50 characters: letters, numbers, spaces, or / - . #" value={vendorInvoiceNo} onChange={(e) => setVendorInvoiceNo(e.target.value)} placeholder="BST/25-26/910" className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm" />
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Supplier State</span>

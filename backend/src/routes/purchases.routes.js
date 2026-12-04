@@ -234,7 +234,13 @@ async function resolveCatalogItems(companyId, rawItems, { autoCreateItems = fals
   for (const it of rawItems || []) {
     const rawId = Number(it.itemId || it.item_id || 0);
     let matched = rawId && byId.get(rawId) ? byId.get(rawId) : null;
-    const rawName = String(it.itemName || it.item_name || 'Scanned Line Item').trim();
+    const providedName = String(it.itemName || it.item_name || '').trim();
+    if (!providedName) {
+      const err = new Error('Item / product name is required for every line.');
+      err.status = 400;
+      throw err;
+    }
+    const rawName = providedName;
     const key = rawName.toLowerCase();
     if (!matched && key) {
       matched = byKey.get(key) || byKey.get(key.replace(/s$/, '')) || null;
@@ -358,16 +364,22 @@ router.post('/bills', async (req, res, next) => {
       items = [],
     } = req.body;
 
-    if (!vendorId || !vendorInvoiceNo || !items.length) {
+    const cleanVendorInvoiceNo = String(vendorInvoiceNo || '').trim();
+    if (!vendorId || !cleanVendorInvoiceNo || !items.length) {
       return res.status(400).json({ error: 'Vendor, vendor invoice number, and at least one item are required.' });
+    }
+    if (cleanVendorInvoiceNo.length < 2 || cleanVendorInvoiceNo.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9/\-. #]*$/.test(cleanVendorInvoiceNo)) {
+      return res.status(400).json({
+        error: 'Vendor invoice number must be 2–50 characters and use letters, numbers, spaces, or / - . # only.',
+      });
     }
 
     const dup = await query(
       `SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND vendor_invoice_no = ? LIMIT 1`,
-      [req.company.id, vendorId, vendorInvoiceNo]
+      [req.company.id, vendorId, cleanVendorInvoiceNo]
     );
     if (dup.length) {
-      return res.status(409).json({ error: `Duplicate vendor bill ${vendorInvoiceNo} already exists.` });
+      return res.status(409).json({ error: `Duplicate vendor bill ${cleanVendorInvoiceNo} already exists.` });
     }
 
     const vendors = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [vendorId, req.company.id]);
@@ -377,7 +389,7 @@ router.post('/bills', async (req, res, next) => {
       company: req.company,
       user: req.user,
       vendor: vendors[0],
-      vendorInvoiceNo,
+      vendorInvoiceNo: cleanVendorInvoiceNo,
       billDate,
       dueDate,
       placeOfSupplyCode,

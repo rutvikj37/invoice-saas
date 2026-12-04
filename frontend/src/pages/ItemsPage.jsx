@@ -189,7 +189,7 @@ export function ItemsPage({ mode = 'GOODS' }) {
             <option value="IN_STOCK">In Stock (&gt; 0)</option>
           </select>
         )}
-        <button type="button" onClick={load} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Search</button>
+        <button type="button" onClick={load} className="h-9 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container active:bg-light-surface-container-high font-label text-label-md transition-colors">Search</button>
       </div>
 
       <BulkActionBar
@@ -259,7 +259,7 @@ export function ItemsPage({ mode = 'GOODS' }) {
                   <td className="px-4 py-3 text-right tabular-nums">{Number(it.gst_rate)}%</td>
                   <td className="px-4 py-3 text-right">
                     {isService ? (
-                      <span className="tabular-nums text-body-sm">{Number(it.default_qty || 1)} {it.unit}</span>
+                      <span className="tabular-nums text-body-sm">{Number(it.default_qty || 1)}</span>
                     ) : (
                       <Badge variant={Number(it.stock_qty) <= Number(it.low_stock_alert) ? 'warning' : 'success'}>
                         {Number(it.stock_qty)} {it.unit}

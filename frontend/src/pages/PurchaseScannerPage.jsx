@@ -141,14 +141,14 @@ export function PurchaseScannerPage() {
         Array.isArray(ex.items) && ex.items.length > 0
           ? ex.items.map((it) => ({
             itemId: it.itemId || matchCatalogItemId(it.itemName, itemListOverride),
-            itemName: it.itemName || 'Scanned Line Item',
+            itemName: it.itemName || '',
             hsnSac: it.hsnSac || '',
             qty: Number(it.qty || 1),
             unit: it.unit || 'Nos',
             rate: Number(it.rate || 0),
             gstRate: Number(it.gstRate ?? 18),
           }))
-          : [{ itemId: null, itemName: 'Extracted Line Item', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
+          : [{ itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
     };
   }, [vendors, matchCatalogItemId]);
 
@@ -296,6 +296,16 @@ export function PurchaseScannerPage() {
       setError('Please select a vendor or click "Create Extracted Vendor" first.');
       return;
     }
+    const cleanInvoiceNo = String(editForm.vendorInvoiceNo || '').trim();
+    if (cleanInvoiceNo.length < 2 || cleanInvoiceNo.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9/\-. #]*$/.test(cleanInvoiceNo)) {
+      setError('Vendor invoice number must be 2–50 characters and use letters, numbers, spaces, or / - . # only.');
+      return;
+    }
+    const blankLine = (editForm.items || []).findIndex((it) => !String(it.itemName || '').trim());
+    if (blankLine >= 0) {
+      setError(`Line ${blankLine + 1}: Item / product name is required.`);
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
@@ -303,7 +313,7 @@ export function PurchaseScannerPage() {
         method: 'POST',
         body: {
           vendorId: Number(editForm.vendorId),
-          vendorInvoiceNo: editForm.vendorInvoiceNo,
+          vendorInvoiceNo: cleanInvoiceNo,
           billDate: editForm.billDate,
           dueDate: editForm.dueDate,
           placeOfSupplyCode: editForm.stateCode,
@@ -312,7 +322,7 @@ export function PurchaseScannerPage() {
           discountTotal: Math.abs(Number(editForm.discountTotal || 0)),
           autoCreateItems,
           notes: editForm.notes,
-          items: editForm.items,
+          items: editForm.items.map((it) => ({ ...it, itemName: String(it.itemName || '').trim() })),
         },
       });
       if (!stayInQueue) {
@@ -1292,6 +1302,11 @@ export function PurchaseScannerPage() {
                   <span className="font-label text-label-md">Vendor Invoice # *</span>
                   <input
                     type="text"
+                    required
+                    minLength={2}
+                    maxLength={50}
+                    pattern="[A-Za-z0-9][A-Za-z0-9/\-. #]*"
+                    title="2–50 characters: letters, numbers, spaces, or / - . #"
                     value={editForm.vendorInvoiceNo}
                     onChange={(e) => setEditForm({ ...editForm, vendorInvoiceNo: e.target.value })}
                     className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm"
