@@ -1,51 +1,164 @@
-import crypto from 'crypto';
 import { Router } from 'express';
+import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
-import { calculateInvoiceTotals, getStateName, validateGstin } from '../services/gstEngine.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import { sendInvoiceEmail } from '../services/mailService.js';
+import { renderInvoicePdf } from '../services/pdfService.js';
+import { buildEwayBillJson } from '../services/ewayBillService.js';
+import { buildEinvoiceIrnJson } from '../services/einvoiceService.js';
+import {
+  ALL_DOC_TYPES,
+  CONVERTIBLE_DOC_TYPES,
+  DOC_SERIES,
+  DOC_TITLES,
+  SALES_DOC_TYPES,
+  nextNumberFor,
+} from '../services/docTypes.js';
+import {
+  applyStock,
+  insertSalesDocument,
+  loadRenderableInvoice,
+  payloadFromStored,
+  prepareSalesDocument,
+  updateSalesDocument,
+} from '../services/salesDocumentService.js';
+import { FREQUENCIES, generateFromSchedule, runDueSchedules } from '../services/recurringService.js';
 
 const router = Router();
 
-function formatDocNumber(prefix, seq, financialYear, digits = 3) {
-  const fyToken = String(financialYear || '2026-27').replace(/^FY\s*/i, '').trim();
-  const resolved = String(prefix || 'INV-').replace(/\{FY\}/gi, fyToken);
-  return `${resolved}${String(seq).padStart(Math.min(6, Math.max(1, Number(digits || 3))), '0')}`;
+const LIST_GROUPS = {
+  SALES: ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY'],
+  NOTES: ['CREDIT_NOTE', 'DEBIT_NOTE'],
+  REVENUE: SALES_DOC_TYPES,
+};
+
+const SIGNABLE_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN', 'TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY'];
+
+function publicView(invoice) {
+  const { internal_notes, created_by, ...rest } = invoice;
+  return rest;
 }
 
-// Public customer invoice preview by share token
+function pdfFileName(invoice) {
+  return `${String(invoice.invoice_number || 'document').replace(/[^\w.-]+/g, '_')}.pdf`;
+}
+
+// ---------------------------------------------------------------------------
+// Public (customer-facing) endpoints — authenticated by the share token only
+// ---------------------------------------------------------------------------
 router.get('/public/:token', async (req, res, next) => {
   try {
-    const rows = await query(
-      `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address,
-              p.state_code AS party_state_code, p.state_name AS party_state_name,
-              p.email AS party_email, p.phone AS party_phone,
-              c.legal_name AS company_name, c.gstin AS company_gstin, c.address AS company_address,
-              c.pincode AS company_pincode, c.state_code AS company_state_code, c.state_name AS company_state_name,
-              c.bank_name, c.bank_branch, c.bank_account_no, c.bank_ifsc, c.bank_account_type, c.upi_id,
-              c.logo_url, c.tagline, c.default_payment_terms, c.invoice_terms, c.quotation_terms,
-              c.phone AS company_phone, c.email AS company_email
-       FROM sales_invoices si
-       JOIN parties p ON p.id = si.party_id
-       JOIN companies c ON c.id = si.company_id
-       WHERE si.public_token = ? LIMIT 1`,
-      [req.params.token]
-    );
-    if (!rows.length) return res.status(404).json({ error: 'Invoice link not found or expired.' });
-    const items = await query(
-      `SELECT sii.*, it.sku AS item_sku
-       FROM sales_invoice_items sii
-       LEFT JOIN items it ON it.id = sii.item_id
-       WHERE sii.invoice_id = ? ORDER BY sii.id ASC`,
-      [rows[0].id]
-    );
-    res.json({ invoice: rows[0], items });
+    const doc = await loadRenderableInvoice({ token: req.params.token });
+    if (!doc) return res.status(404).json({ error: 'Invoice link not found or expired.' });
+    res.json({ invoice: publicView(doc.invoice), items: doc.items, signable: SIGNABLE_DOC_TYPES.includes(doc.invoice.doc_type) });
   } catch (err) {
     next(err);
   }
 });
 
+router.get('/public/:token/pdf', async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ token: req.params.token });
+    if (!doc) return res.status(404).json({ error: 'Invoice link not found or expired.' });
+    const pdf = await renderInvoicePdf(doc);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${pdfFileName(doc.invoice)}"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Customer e-signature / acceptance on the shared link.
+router.post('/public/:token/sign', async (req, res, next) => {
+  try {
+    const name = String(req.body.name || '').trim().slice(0, 160);
+    const signature = String(req.body.signature || '');
+    if (name.length < 2) return res.status(400).json({ error: 'Please type your full name.' });
+    if (!/^data:image\/png;base64,/.test(signature) || signature.length > 400000) {
+      return res.status(400).json({ error: 'Please draw your signature in the box.' });
+    }
+    const rows = await query(`SELECT id, company_id, doc_type, status, invoice_number, customer_signed_at FROM sales_invoices WHERE public_token = ? LIMIT 1`, [req.params.token]);
+    if (!rows.length) return res.status(404).json({ error: 'Document link not found.' });
+    const inv = rows[0];
+    if (!SIGNABLE_DOC_TYPES.includes(inv.doc_type)) return res.status(400).json({ error: 'This document cannot be signed online.' });
+    if (inv.status === 'CANCELLED') return res.status(409).json({ error: 'This document has been cancelled.' });
+    if (inv.customer_signed_at) return res.status(409).json({ error: 'This document has already been signed.' });
+
+    await query(
+      `UPDATE sales_invoices SET customer_signature = ?, customer_signed_name = ?, customer_signed_at = NOW() WHERE id = ?`,
+      [signature, name, inv.id]
+    );
+    await logAudit({
+      companyId: inv.company_id,
+      userId: null,
+      actorName: `${name} (customer)`,
+      entityType: 'SALES_INVOICE',
+      entityId: String(inv.id),
+      action: 'CUSTOMER_E_SIGNED',
+      details: { ip: req.ip },
+    });
+    await createNotification({
+      companyId: inv.company_id,
+      userId: null,
+      category: 'SYSTEM',
+      title: `${DOC_TITLES[inv.doc_type]} ${inv.invoice_number} signed by customer`,
+      message: `${name} accepted and e-signed the document.`,
+      linkPath: `/sales/${inv.id}`,
+    });
+    res.json({ success: true, signedName: name });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/public/:token/payment-claim', async (req, res, next) => {
+  try {
+    const utr = String(req.body?.utr || '').trim().slice(0, 120);
+    const paymentMode = String(req.body?.paymentMode || 'UPI').trim().slice(0, 40);
+    const payerName = String(req.body?.payerName || '').trim().slice(0, 120);
+    const notes = String(req.body?.notes || '').trim().slice(0, 500);
+    if (utr.length < 3) {
+      return res.status(400).json({ error: 'Please enter a valid UTR / transaction reference number.' });
+    }
+    const rows = await query(
+      `SELECT id, company_id, doc_type, status, invoice_number, balance_due
+       FROM sales_invoices WHERE public_token = ? LIMIT 1`,
+      [req.params.token]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Document link not found.' });
+    const inv = rows[0];
+    if (inv.status === 'CANCELLED') return res.status(409).json({ error: 'This document has been cancelled.' });
+    if (Number(inv.balance_due || 0) <= 0) return res.status(409).json({ error: 'Invoice is already marked paid.' });
+
+    const amount = Number(req.body?.amount || inv.balance_due || 0);
+    await logAudit({
+      companyId: inv.company_id,
+      userId: null,
+      actorName: payerName ? `${payerName} (customer)` : 'Customer',
+      entityType: 'SALES_INVOICE',
+      entityId: String(inv.id),
+      action: 'CUSTOMER_PAYMENT_REPORTED',
+      details: { invoiceNumber: inv.invoice_number, utr, paymentMode, amount, notes },
+    });
+    await createNotification({
+      companyId: inv.company_id,
+      userId: null,
+      category: 'PAYMENT',
+      title: `Payment reported for ${inv.invoice_number}`,
+      message: `${payerName || 'Customer'} submitted ${paymentMode} Ref/UTR "${utr}" for ₹${amount.toLocaleString('en-IN')}. Review & record receipt.`,
+      linkPath: `/sales/${inv.id}`,
+    });
+    res.json({ success: true, utr, invoiceNumber: inv.invoice_number });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated workspace endpoints
+// ---------------------------------------------------------------------------
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -56,63 +169,79 @@ router.use((req, res, next) => {
 
 router.get('/next-number', async (req, res, next) => {
   try {
-    const docType = req.query.docType || 'TAX_INVOICE';
+    const docType = ALL_DOC_TYPES.includes(req.query.docType) ? req.query.docType : 'TAX_INVOICE';
     const c = req.company;
-    const digits = c.number_digits ?? 3;
-    let prefix = c.invoice_prefix || 'TX/{FY}/';
-    let seq = c.next_invoice_seq || 1;
-    let dueDays = c.invoice_due_days ?? 15;
-    let defaultTerms = c.invoice_terms || '';
-    if (docType === 'QUOTATION') {
-      prefix = c.quotation_prefix || 'TX/QT/{FY}/';
-      seq = c.next_quotation_seq || 1;
-      dueDays = c.quotation_valid_days ?? 15;
-      defaultTerms = c.quotation_terms || '';
-    } else if (docType === 'CREDIT_NOTE') {
-      prefix = 'CN/{FY}/';
-      seq = 1;
-    } else if (docType === 'DEBIT_NOTE') {
-      prefix = 'DN/{FY}/';
-      seq = 1;
-    }
+    const isQuote = docType === 'QUOTATION' || docType === 'PROFORMA';
     res.json({
-      invoiceNumber: formatDocNumber(prefix, seq, c.financial_year, digits),
+      invoiceNumber: nextNumberFor(c, docType),
       financialYear: c.financial_year,
-      dueDays,
-      defaultTerms,
+      dueDays: isQuote ? c.quotation_valid_days ?? 15 : c.invoice_due_days ?? 15,
+      defaultTerms: isQuote ? c.quotation_terms || '' : c.invoice_terms || '',
     });
   } catch (err) {
     next(err);
   }
 });
 
+// ----------------------------- Recurring ----------------------------------
+function normalizeSchedulePayload(body) {
+  const payload = {};
+  if (body.sourceInvoiceId) payload.sourceInvoiceId = Number(body.sourceInvoiceId);
+  if (Array.isArray(body.items) && body.items.length) payload.items = body.items;
+  for (const k of ['placeOfSupplyCode', 'priceMode', 'notes', 'terms', 'subTitle', 'poNumber', 'salesperson', 'shippingMethod', 'invoiceDiscountType', 'invoiceDiscountValue', 'discountBeforeTax', 'shippingCost', 'shippingTaxRate', 'docType']) {
+    if (body[k] !== undefined && body[k] !== '') payload[k] = body[k];
+  }
+  return payload;
+}
+
 router.get('/recurring', async (req, res, next) => {
   try {
     const schedules = await query(
-      `SELECT rs.*, p.name AS party_name, p.gstin AS party_gstin
+      `SELECT rs.*, p.name AS party_name, p.gstin AS party_gstin, p.email AS party_email, li.invoice_number AS last_invoice_number
        FROM recurring_schedules rs
        JOIN parties p ON p.id = rs.party_id
+       LEFT JOIN sales_invoices li ON li.id = rs.last_invoice_id
        WHERE rs.company_id = ?
-       ORDER BY rs.next_run_date ASC`,
+       ORDER BY rs.is_active DESC, rs.next_run_date ASC`,
       [req.company.id]
     );
-    res.json({ schedules });
+    const history = await query(
+      `SELECT si.id, si.invoice_number, si.invoice_date, si.grand_total, si.payment_status, si.recurring_schedule_id
+       FROM sales_invoices si WHERE si.company_id = ? AND si.recurring_schedule_id IS NOT NULL
+       ORDER BY si.id DESC LIMIT 50`,
+      [req.company.id]
+    );
+    res.json({ schedules, history });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/recurring', async (req, res, next) => {
+router.post('/recurring', requirePermission('recurring.manage'), async (req, res, next) => {
   try {
-    const { partyId, title, frequency = 'MONTHLY', nextRunDate, amountEstimate = 0, items = [], autoSend = true } = req.body;
-    if (!partyId || !title || !nextRunDate) {
-      return res.status(400).json({ error: 'Party, schedule title, and next run date are required.' });
+    const { partyId, title, frequency = 'MONTHLY', nextRunDate, endDate = null, amountEstimate = 0, autoSend = true } = req.body;
+    const missing = [];
+    if (!partyId) missing.push('Customer');
+    if (!String(title || '').trim()) missing.push('Schedule name');
+    if (!nextRunDate) missing.push('Next invoice date');
+    if (missing.length) {
+      return res.status(400).json({
+        error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required.`,
+      });
+    }
+    if (!FREQUENCIES.includes(frequency)) return res.status(400).json({ error: 'Invalid frequency.' });
+    const party = await query(`SELECT id FROM parties WHERE id = ? AND company_id = ?`, [partyId, req.company.id]);
+    if (!party.length) return res.status(404).json({ error: 'Customer not found.' });
+    const payload = normalizeSchedulePayload(req.body);
+    if (!payload.sourceInvoiceId && !payload.items?.length && !(Number(amountEstimate) > 0)) {
+      return res.status(400).json({ error: 'Add line items, pick a source invoice, or enter an amount.' });
     }
     const ins = await query(
-      `INSERT INTO recurring_schedules (company_id, party_id, title, frequency, next_run_date, amount_estimate, template_payload_json, auto_send, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      [req.company.id, partyId, title, frequency, nextRunDate, Number(amountEstimate || 0), JSON.stringify({ items }), autoSend ? 1 : 0]
+      `INSERT INTO recurring_schedules (company_id, party_id, title, frequency, next_run_date, anchor_day, end_date, amount_estimate, template_payload_json, auto_send, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [req.company.id, partyId, String(title).slice(0, 180), frequency, String(nextRunDate).slice(0, 10), Number(String(nextRunDate).slice(8, 10)), endDate ? String(endDate).slice(0, 10) : null, Number(amountEstimate || 0), JSON.stringify(payload), autoSend ? 1 : 0, req.user.id]
     );
+    await logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'RECURRING', entityId: ins.insertId, action: 'RECURRING_SCHEDULE_CREATED', details: { title, frequency } });
     const rows = await query(`SELECT rs.*, p.name AS party_name FROM recurring_schedules rs JOIN parties p ON p.id = rs.party_id WHERE rs.id = ?`, [ins.insertId]);
     res.status(201).json({ schedule: rows[0] });
   } catch (err) {
@@ -120,7 +249,56 @@ router.post('/recurring', async (req, res, next) => {
   }
 });
 
-router.post('/recurring/:id/toggle', async (req, res, next) => {
+router.put('/recurring/:id', requirePermission('recurring.manage'), async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT * FROM recurring_schedules WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Schedule not found.' });
+    const cur = rows[0];
+    const b = req.body;
+    if (b.frequency && !FREQUENCIES.includes(b.frequency)) return res.status(400).json({ error: 'Invalid frequency.' });
+    const missing = [];
+    if (b.partyId !== undefined && !b.partyId) missing.push('Customer');
+    if (b.title !== undefined && !String(b.title || '').trim()) missing.push('Schedule name');
+    if (b.nextRunDate !== undefined && !b.nextRunDate) missing.push('Next invoice date');
+    if (missing.length) {
+      return res.status(400).json({
+        error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required.`,
+      });
+    }
+    const payload = b.items || b.sourceInvoiceId ? normalizeSchedulePayload(b) : null;
+    await query(
+      `UPDATE recurring_schedules SET title = ?, frequency = ?, next_run_date = ?, anchor_day = COALESCE(?, anchor_day), end_date = ?, amount_estimate = ?, auto_send = ?,
+         template_payload_json = COALESCE(?, template_payload_json), party_id = ?
+       WHERE id = ?`,
+      [
+        b.title !== undefined ? String(b.title).trim() : cur.title,
+        b.frequency ?? cur.frequency,
+        b.nextRunDate ? String(b.nextRunDate).slice(0, 10) : cur.next_run_date,
+        b.nextRunDate ? Number(String(b.nextRunDate).slice(8, 10)) : null,
+        b.endDate !== undefined ? (b.endDate ? String(b.endDate).slice(0, 10) : null) : cur.end_date,
+        b.amountEstimate !== undefined ? Number(b.amountEstimate || 0) : cur.amount_estimate,
+        b.autoSend !== undefined ? (b.autoSend ? 1 : 0) : cur.auto_send,
+        payload ? JSON.stringify(payload) : null,
+        b.partyId ?? cur.party_id,
+        cur.id,
+      ]
+    );
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/recurring/:id', requirePermission('recurring.manage'), async (req, res, next) => {
+  try {
+    await query(`DELETE FROM recurring_schedules WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/recurring/:id/toggle', requirePermission('recurring.manage'), async (req, res, next) => {
   try {
     await query(`UPDATE recurring_schedules SET is_active = NOT is_active WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     res.json({ success: true });
@@ -129,96 +307,33 @@ router.post('/recurring/:id/toggle', async (req, res, next) => {
   }
 });
 
-router.post('/recurring/:id/run', async (req, res, next) => {
+router.post('/recurring/:id/run', requirePermission('recurring.manage'), async (req, res, next) => {
   try {
-    const rows = await query(
-      `SELECT rs.*, p.state_code AS party_state_code, p.name AS party_name
-       FROM recurring_schedules rs JOIN parties p ON p.id = rs.party_id
-       WHERE rs.id = ? AND rs.company_id = ? LIMIT 1`,
-      [req.params.id, req.company.id]
-    );
+    const rows = await query(`SELECT * FROM recurring_schedules WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
     if (!rows.length) return res.status(404).json({ error: 'Schedule not found.' });
-    const sched = rows[0];
-    const payload = typeof sched.template_payload_json === 'string'
-      ? JSON.parse(sched.template_payload_json)
-      : sched.template_payload_json || {};
-    const rawItems = payload.items?.length
-      ? payload.items
-      : [{ itemName: sched.title, hsnSac: '9987', qty: 1, unit: 'Nos', rate: Number(sched.amount_estimate || 1000), gstRate: 18 }];
+    const result = await generateFromSchedule({ company: req.company, schedule: rows[0], userId: req.user.id, invoiceDate: new Date().toISOString().slice(0, 10) });
+    res.status(201).json(result);
+  } catch (err) {
+    if (/required|not found|exist/i.test(err.message)) return res.status(400).json({ error: err.message });
+    next(err);
+  }
+});
 
-    const posCode = String(sched.party_state_code || req.company.state_code || '27').padStart(2, '0');
-    const posName = getStateName(posCode);
-    const calc = calculateInvoiceTotals({
-      companyStateCode: req.company.state_code || '27',
-      placeOfSupplyCode: posCode,
-      priceMode: req.company.price_mode || 'EXCLUSIVE',
-      autoRoundOff: Boolean(req.company.auto_round_off),
-      items: rawItems,
-    });
-
-    const newNumber = formatDocNumber(
-      req.company.invoice_prefix || 'TX/{FY}/',
-      req.company.next_invoice_seq || 1,
-      req.company.financial_year,
-      req.company.number_digits ?? 3
-    );
-    const today = new Date().toISOString().slice(0, 10);
-    const dueDays = Number(req.company.invoice_due_days ?? 15);
-    const due = new Date(Date.now() + dueDays * 86400000).toISOString().slice(0, 10);
-
-    const newId = await withTransaction(async (conn) => {
-      const token = crypto.randomBytes(12).toString('hex');
-      const [ins] = await conn.execute(
-        `INSERT INTO sales_invoices (
-          company_id, party_id, doc_type, invoice_number, financial_year, invoice_date, due_date,
-          place_of_supply_code, place_of_supply_name, supply_type, price_mode,
-          subtotal, discount_total, taxable_total, cgst_total, sgst_total, igst_total,
-          round_off, grand_total, paid_amount, balance_due, status, payment_status,
-          notes, template_style, public_token, created_by, finalized_at
-        ) VALUES (?, ?, 'TAX_INVOICE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'FINALIZED', 'UNPAID', ?, ?, ?, ?, NOW())`,
-        [
-          req.company.id, sched.party_id, newNumber, req.company.financial_year, today, due,
-          posCode, posName, calc.supplyType, req.company.price_mode || 'EXCLUSIVE',
-          calc.subtotal, calc.discountTotal, calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal,
-          calc.roundOff, calc.grandTotal, calc.grandTotal,
-          `Generated from recurring schedule: ${sched.title}`,
-          req.company.invoice_template || 'MODERN', token, req.user.id,
-        ]
-      );
-      for (const l of calc.items) {
-        await conn.execute(
-          `INSERT INTO sales_invoice_items (invoice_id, item_id, item_name, hsn_sac, qty, unit, rate, discount_pct, gst_rate, taxable_amount, cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount, line_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.discountPct, l.gstRate, l.taxableAmount, l.cgstRate, l.cgstAmount, l.sgstRate, l.sgstAmount, l.igstRate, l.igstAmount, l.lineTotal]
-        );
-      }
-      await conn.execute(`UPDATE companies SET next_invoice_seq = next_invoice_seq + 1 WHERE id = ?`, [req.company.id]);
-      const intervalUnit = sched.frequency === 'YEARLY' ? 'YEAR' : sched.frequency === 'QUARTERLY' ? 'QUARTER' : 'MONTH';
-      await conn.execute(`UPDATE recurring_schedules SET last_run_at = NOW(), next_run_date = DATE_ADD(next_run_date, INTERVAL 1 ${intervalUnit}) WHERE id = ?`, [sched.id]);
-      return ins.insertId;
-    });
-
-    await logAudit({
-      companyId: req.company.id,
-      userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'SALES_INVOICE',
-      entityId: newId,
-      action: 'RECURRING_INVOICE_GENERATED',
-      details: { scheduleId: sched.id, invoiceNumber: newNumber },
-    });
-
-    res.status(201).json({ invoiceId: newId, invoiceNumber: newNumber });
+router.post('/recurring/run-due', requirePermission('recurring.manage'), async (req, res, next) => {
+  try {
+    const results = await runDueSchedules();
+    res.json({ results: results.filter((r) => true) });
   } catch (err) {
     next(err);
   }
 });
 
+// ----------------------------- Documents ----------------------------------
 router.get('/', async (req, res, next) => {
   try {
-    const { docType, status, paymentStatus, partyId, search } = req.query;
+    const { docType, status, paymentStatus, partyId, search, from, to } = req.query;
     let sql = `
-      SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.state_name AS party_state_name, p.phone AS party_phone
+      SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.state_name AS party_state_name, p.phone AS party_phone, p.email AS party_email
       FROM sales_invoices si
       JOIN parties p ON p.id = si.party_id
       WHERE si.company_id = ?
@@ -226,11 +341,10 @@ router.get('/', async (req, res, next) => {
     const params = [req.company.id];
 
     if (docType && docType !== 'ALL') {
-      if (docType === 'SALES') {
-        sql += ` AND si.doc_type IN ('TAX_INVOICE', 'B2C_RETAIL', 'EXPORT')`;
-      } else {
-        sql += ` AND si.doc_type = ?`;
-        params.push(docType);
+      const group = LIST_GROUPS[docType] || (ALL_DOC_TYPES.includes(docType) ? [docType] : null);
+      if (group) {
+        sql += ` AND si.doc_type IN (${group.map(() => '?').join(',')})`;
+        params.push(...group);
       }
     }
     if (status && status !== 'ALL') {
@@ -245,10 +359,18 @@ router.get('/', async (req, res, next) => {
       sql += ` AND si.party_id = ?`;
       params.push(partyId);
     }
+    if (from) {
+      sql += ` AND si.invoice_date >= ?`;
+      params.push(String(from).slice(0, 10));
+    }
+    if (to) {
+      sql += ` AND si.invoice_date <= ?`;
+      params.push(String(to).slice(0, 10));
+    }
     if (search) {
-      sql += ` AND (si.invoice_number LIKE ? OR p.name LIKE ? OR p.gstin LIKE ?)`;
+      sql += ` AND (si.invoice_number LIKE ? OR p.name LIKE ? OR p.gstin LIKE ? OR si.po_number LIKE ?)`;
       const term = `%${search}%`;
-      params.push(term, term, term);
+      params.push(term, term, term, term);
     }
 
     sql += ` ORDER BY si.invoice_date DESC, si.id DESC`;
@@ -261,201 +383,136 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const rows = await query(
-      `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address,
-              p.state_code AS party_state_code, p.state_name AS party_state_name, p.email AS party_email, p.phone AS party_phone
-       FROM sales_invoices si
-       JOIN parties p ON p.id = si.party_id
-       WHERE si.id = ? AND si.company_id = ? LIMIT 1`,
-      [req.params.id, req.company.id]
-    );
-    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
-
-    const items = await query(
-      `SELECT sii.*, it.sku AS item_sku
-       FROM sales_invoice_items sii
-       LEFT JOIN items it ON it.id = sii.item_id
-       WHERE sii.invoice_id = ? ORDER BY sii.id ASC`,
-      [rows[0].id]
-    );
-    const payments = await query(`SELECT * FROM payments WHERE sales_invoice_id = ? ORDER BY payment_date DESC, id DESC`, [rows[0].id]);
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const payments = await query(`SELECT * FROM payments WHERE sales_invoice_id = ? ORDER BY payment_date DESC, id DESC`, [doc.invoice.id]);
     const auditLogs = await query(
       `SELECT * FROM audit_logs WHERE company_id = ? AND entity_type = 'SALES_INVOICE' AND entity_id = ? ORDER BY id DESC`,
-      [req.company.id, String(rows[0].id)]
+      [req.company.id, String(doc.invoice.id)]
     );
-
-    res.json({ invoice: rows[0], items, payments, auditLogs });
+    const linked = await query(
+      `SELECT id, doc_type, invoice_number, status FROM sales_invoices WHERE company_id = ? AND (source_doc_id = ? OR id = ?)`,
+      [req.company.id, doc.invoice.id, doc.invoice.source_doc_id || 0]
+    );
+    res.json({ invoice: doc.invoice, items: doc.items, payments, auditLogs, linked });
   } catch (err) {
     next(err);
   }
 });
 
-async function prepareSalesDocumentPayload(company, body, excludeInvoiceId = null) {
-  const {
-    partyId,
-    docType = 'TAX_INVOICE',
-    invoiceNumber,
-    invoiceDate,
-    dueDate,
-    placeOfSupplyCode,
-    priceMode = company.price_mode || 'EXCLUSIVE',
-    status = 'FINALIZED',
-    notes = '',
-    terms = '',
-    templateStyle = company.invoice_template || 'MODERN',
-    items = [],
-  } = body;
-
-  if (!partyId) return { statusCode: 400, error: 'Customer / Party is required.' };
-  if (!invoiceNumber) return { statusCode: 400, error: 'Invoice number is required.' };
-  if (!items.length) return { statusCode: 400, error: 'At least one line item is required.' };
-
-  const parties = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [partyId, company.id]);
-  if (!parties.length) return { statusCode: 404, error: 'Selected customer not found.' };
-  const party = parties[0];
-
-  const validationErrors = [];
-  if (status === 'FINALIZED' && docType === 'TAX_INVOICE' && party.gstin) {
-    const g = validateGstin(party.gstin);
-    if (!g.valid) validationErrors.push(g.error);
-  }
-
-  let dupSql = `SELECT id FROM sales_invoices WHERE company_id = ? AND financial_year = ? AND invoice_number = ?`;
-  const dupParams = [company.id, company.financial_year, invoiceNumber];
-  if (excludeInvoiceId) {
-    dupSql += ` AND id != ?`;
-    dupParams.push(excludeInvoiceId);
-  }
-  dupSql += ` LIMIT 1`;
-  const dup = await query(dupSql, dupParams);
-  if (dup.length) {
-    validationErrors.push(`Invoice number ${invoiceNumber} already exists in ${company.financial_year}.`);
-  }
-  if (validationErrors.length) {
-    return { statusCode: 400, error: validationErrors[0], validationErrors };
-  }
-
-  const posCode = String(placeOfSupplyCode || party.state_code || company.state_code || '27').padStart(2, '0');
-  const posName = getStateName(posCode);
-  const calc = calculateInvoiceTotals({
-    companyStateCode: company.state_code || '27',
-    placeOfSupplyCode: posCode,
-    priceMode,
-    autoRoundOff: Boolean(company.auto_round_off),
-    isExport: docType === 'EXPORT',
-    items,
-  });
-
-  return {
-    ok: true,
-    party,
-    partyId,
-    docType,
-    invoiceNumber,
-    invoiceDate: invoiceDate || new Date().toISOString().slice(0, 10),
-    dueDate: dueDate || invoiceDate || new Date().toISOString().slice(0, 10),
-    posCode,
-    posName,
-    priceMode,
-    status: status === 'FINALIZED' ? 'FINALIZED' : 'DRAFT',
-    notes,
-    terms,
-    templateStyle,
-    calc,
-  };
-}
-
-router.post('/', async (req, res, next) => {
+router.get('/:id/pdf', async (req, res, next) => {
   try {
-    const prep = await prepareSalesDocumentPayload(req.company, req.body);
-    if (!prep.ok) {
-      return res.status(prep.statusCode).json({ error: prep.error, validationErrors: prep.validationErrors });
-    }
-    const {
-      party, partyId, docType, invoiceNumber, invoiceDate, dueDate,
-      posCode, posName, priceMode, status, notes, terms, templateStyle, calc,
-    } = prep;
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const pdf = await renderInvoicePdf(doc);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${pdfFileName(doc.invoice)}"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
 
-    const created = await withTransaction(async (conn) => {
-      const token = crypto.randomBytes(12).toString('hex');
-      const [invRes] = await conn.execute(
-        `INSERT INTO sales_invoices (
-          company_id, party_id, doc_type, invoice_number, financial_year, invoice_date, due_date,
-          place_of_supply_code, place_of_supply_name, supply_type, price_mode,
-          subtotal, discount_total, taxable_total, cgst_total, sgst_total, igst_total,
-          round_off, grand_total, paid_amount, balance_due, status, payment_status,
-          notes, terms, template_style, public_token, created_by, finalized_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?, ?, ?)`,
-        [
-          req.company.id, partyId, docType, invoiceNumber, req.company.financial_year,
-          invoiceDate, dueDate, posCode, posName, calc.supplyType, priceMode,
-          calc.subtotal, calc.discountTotal, calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal,
-          calc.roundOff, calc.grandTotal, calc.grandTotal, status,
-          notes, terms, templateStyle, token, req.user.id,
-          status === 'FINALIZED' ? new Date() : null,
-        ]
-      );
-      const invoiceId = invRes.insertId;
-
-      for (const l of calc.items) {
-        await conn.execute(
-          `INSERT INTO sales_invoice_items (
-            invoice_id, item_id, item_name, hsn_sac, qty, unit, rate, discount_pct, gst_rate,
-            taxable_amount, cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount, line_total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            invoiceId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.discountPct, l.gstRate,
-            l.taxableAmount, l.cgstRate, l.cgstAmount, l.sgstRate, l.sgstAmount, l.igstRate, l.igstAmount, l.lineTotal,
-          ]
-        );
-        if (status === 'FINALIZED' && l.itemId && (docType === 'TAX_INVOICE' || docType === 'B2C_RETAIL' || docType === 'EXPORT')) {
-          await conn.execute(`UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`, [l.qty, l.itemId, req.company.id]);
-        }
-      }
-
-      if (docType === 'QUOTATION') {
-        await conn.execute(`UPDATE companies SET next_quotation_seq = next_quotation_seq + 1 WHERE id = ?`, [req.company.id]);
-      } else if (['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT'].includes(docType)) {
-        await conn.execute(`UPDATE companies SET next_invoice_seq = next_invoice_seq + 1 WHERE id = ?`, [req.company.id]);
-      }
-
-      return invoiceId;
+router.get('/:id/eway-bill', async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const payload = buildEwayBillJson({
+      company: req.company,
+      invoice: doc.invoice,
+      items: doc.items,
     });
+    const safeNo = String(doc.invoice.invoice_number || doc.invoice.id).replace(/[^\w.-]+/g, '_');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="eway-bill-${safeNo}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
 
-    await logAudit({
+router.get('/:id/e-invoice', async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    const payload = buildEinvoiceIrnJson({
+      company: req.company,
+      invoice: doc.invoice,
+      items: doc.items,
+    });
+    const safeNo = String(doc.invoice.invoice_number || doc.invoice.id).replace(/[^\w.-]+/g, '_');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="e-invoice-${safeNo}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ALLOWED_TEMPLATES = ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'];
+
+router.patch('/:id/template', requirePermission('sales.write'), async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT id FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`, [
+      req.params.id,
+      req.company.id,
+    ]);
+    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
+    const pdfSettings = req.body?.pdfSettingsJson;
+    if (!pdfSettings || typeof pdfSettings !== 'object') {
+      return res.status(400).json({ error: 'Valid pdfSettingsJson object is required.' });
+    }
+    const rawTpl = String(pdfSettings.template || 'MODERN').toUpperCase().slice(0, 30);
+    const templateStyle = ALLOWED_TEMPLATES.includes(rawTpl) ? rawTpl : 'MODERN';
+    await query(
+      `UPDATE sales_invoices SET template_style = ?, pdf_settings_json = ? WHERE id = ? AND company_id = ?`,
+      [templateStyle, JSON.stringify({ ...pdfSettings, template: templateStyle }), req.params.id, req.company.id]
+    );
+    res.json({ success: true, templateStyle, pdfSettingsJson: { ...pdfSettings, template: templateStyle } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function afterSave(req, { invoiceId, invoiceNumber }, prep, action) {
+  await logAudit({
+    companyId: req.company.id,
+    userId: req.user.id,
+    actorName: req.user.full_name,
+    entityType: 'SALES_INVOICE',
+    entityId: String(invoiceId),
+    action,
+    details: { invoiceNumber, docType: prep.docType, grandTotal: prep.calc.grandTotal },
+  });
+  if (prep.status === 'FINALIZED') {
+    await createNotification({
       companyId: req.company.id,
       userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'SALES_INVOICE',
-      entityId: created,
-      action: status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_SAVED',
-      details: { invoiceNumber, docType, grandTotal: calc.grandTotal },
+      category: 'GST',
+      title: `${DOC_TITLES[prep.docType]} ${invoiceNumber} finalized`,
+      message: `Issued to ${prep.party.name} for ₹${prep.calc.grandTotal.toLocaleString('en-IN')}.`,
+      linkPath: `/sales/${invoiceId}`,
     });
+  }
+  const rows = await query(`SELECT si.*, p.name AS party_name FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.id = ?`, [invoiceId]);
+  return rows[0];
+}
 
-    if (status === 'FINALIZED') {
-      await createNotification({
-        companyId: req.company.id,
-        userId: req.user.id,
-        category: 'GST',
-        title: `${docType.replace('_', ' ')} ${invoiceNumber} finalized`,
-        message: `Issued to ${party.name} for ₹${calc.grandTotal.toLocaleString('en-IN')}.`,
-        linkPath: `/sales/${created}`,
-      });
-    }
-
-    const rows = await query(`SELECT si.*, p.name AS party_name FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.id = ?`, [created]);
-    res.status(201).json({ invoice: rows[0] });
+router.post('/', requirePermission('sales.write'), async (req, res, next) => {
+  try {
+    const prep = await prepareSalesDocument(req.company, req.body);
+    if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const created = await withTransaction((conn) => insertSalesDocument(conn, req.company, prep, req.user.id));
+    const invoice = await afterSave(req, created, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_SAVED');
+    res.status(201).json({ invoice });
   } catch (err) {
     next(err);
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('sales.write'), async (req, res, next) => {
   try {
-    const existingRows = await query(
-      `SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`,
-      [req.params.id, req.company.id]
-    );
+    const existingRows = await query(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
     if (!existingRows.length) return res.status(404).json({ error: 'Document not found.' });
     const existing = existingRows[0];
     if (existing.status !== 'DRAFT') {
@@ -463,129 +520,57 @@ router.put('/:id', async (req, res, next) => {
         error: `Only DRAFT documents can be edited (this document is ${existing.status}). Issue a Credit or Debit Note for finalized invoices.`,
       });
     }
-
-    const prep = await prepareSalesDocumentPayload(req.company, {
-      ...req.body,
-      docType: req.body.docType || existing.doc_type,
-    }, existing.id);
-    if (!prep.ok) {
-      return res.status(prep.statusCode).json({ error: prep.error, validationErrors: prep.validationErrors });
-    }
-    const {
-      party, partyId, docType, invoiceNumber, invoiceDate, dueDate,
-      posCode, posName, priceMode, status, notes, terms, templateStyle, calc,
-    } = prep;
-
-    await withTransaction(async (conn) => {
-      await conn.execute(
-        `UPDATE sales_invoices SET
-          party_id = ?, doc_type = ?, invoice_number = ?, invoice_date = ?, due_date = ?,
-          place_of_supply_code = ?, place_of_supply_name = ?, supply_type = ?, price_mode = ?,
-          subtotal = ?, discount_total = ?, taxable_total = ?, cgst_total = ?, sgst_total = ?, igst_total = ?,
-          round_off = ?, grand_total = ?, balance_due = GREATEST(0, ? - paid_amount), status = ?,
-          notes = ?, terms = ?, template_style = ?, finalized_at = CASE WHEN ? = 'FINALIZED' THEN NOW() ELSE NULL END
-         WHERE id = ? AND company_id = ?`,
-        [
-          partyId, docType, invoiceNumber, invoiceDate, dueDate,
-          posCode, posName, calc.supplyType, priceMode,
-          calc.subtotal, calc.discountTotal, calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal,
-          calc.roundOff, calc.grandTotal, calc.grandTotal, status,
-          notes, terms, templateStyle, status, existing.id, req.company.id,
-        ]
-      );
-
-      await conn.execute(`DELETE FROM sales_invoice_items WHERE invoice_id = ?`, [existing.id]);
-      for (const l of calc.items) {
-        await conn.execute(
-          `INSERT INTO sales_invoice_items (
-            invoice_id, item_id, item_name, hsn_sac, qty, unit, rate, discount_pct, gst_rate,
-            taxable_amount, cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount, line_total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            existing.id, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.discountPct, l.gstRate,
-            l.taxableAmount, l.cgstRate, l.cgstAmount, l.sgstRate, l.sgstAmount, l.igstRate, l.igstAmount, l.lineTotal,
-          ]
-        );
-        if (status === 'FINALIZED' && l.itemId && ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT'].includes(docType)) {
-          await conn.execute(
-            `UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
-            [l.qty, l.itemId, req.company.id]
-          );
-        }
-      }
-    });
-
-    await logAudit({
-      companyId: req.company.id,
-      userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'SALES_INVOICE',
-      entityId: String(existing.id),
-      action: status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_UPDATED',
-      details: { invoiceNumber, docType, grandTotal: calc.grandTotal },
-    });
-
-    if (status === 'FINALIZED') {
-      await createNotification({
-        companyId: req.company.id,
-        userId: req.user.id,
-        category: 'GST',
-        title: `${docType.replace('_', ' ')} ${invoiceNumber} finalized`,
-        message: `Issued to ${party.name} for ₹${calc.grandTotal.toLocaleString('en-IN')}.`,
-        linkPath: `/sales/${existing.id}`,
-      });
-    }
-
-    const rows = await query(`SELECT si.*, p.name AS party_name FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.id = ?`, [existing.id]);
-    res.json({ invoice: rows[0] });
+    const prep = await prepareSalesDocument(req.company, { ...req.body, docType: req.body.docType || existing.doc_type }, { excludeInvoiceId: existing.id });
+    if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const saved = await withTransaction((conn) => updateSalesDocument(conn, req.company, existing, prep, req.user.id));
+    const invoice = await afterSave(req, saved, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_UPDATED');
+    res.json({ invoice });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/:id/finalize', async (req, res, next) => {
+router.post('/:id/finalize', requirePermission('sales.write'), async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Invoice not found.' });
+    if (doc.invoice.status !== 'DRAFT') return res.json({ invoice: doc.invoice });
+    // Re-run the full save path so receipts get their payment and stock moves exactly once.
+    const prep = await prepareSalesDocument(
+      req.company,
+      payloadFromStored(doc.invoice, doc.items, { invoiceNumber: doc.invoice.invoice_number, invoiceDate: doc.invoice.invoice_date, dueDate: doc.invoice.due_date, depositAmount: doc.invoice.deposit_amount, receiptPaymentMode: doc.invoice.receipt_payment_mode, status: 'FINALIZED' }),
+      { excludeInvoiceId: doc.invoice.id }
+    );
+    if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const saved = await withTransaction((conn) => updateSalesDocument(conn, req.company, doc.invoice, prep, req.user.id));
+    const invoice = await afterSave(req, saved, prep, 'INVOICE_FINALIZED');
+    res.json({ invoice });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Invoice not found.' });
+    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
     const inv = rows[0];
-    if (inv.status === 'FINALIZED') return res.json({ invoice: inv });
-
+    if (inv.status === 'CANCELLED') return res.json({ success: true });
     await withTransaction(async (conn) => {
-      await conn.execute(`UPDATE sales_invoices SET status = 'FINALIZED', finalized_at = NOW() WHERE id = ?`, [inv.id]);
-      if (['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT'].includes(inv.doc_type)) {
-        const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ? AND item_id IS NOT NULL`, [inv.id]);
-        for (const l of lines) {
-          await conn.execute(`UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`, [l.qty, l.item_id, req.company.id]);
-        }
+      if (inv.status === 'FINALIZED') {
+        const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ?`, [inv.id]);
+        await applyStock(conn, req.company.id, inv.doc_type, lines, +1);
       }
+      await conn.execute(`UPDATE sales_invoices SET status = 'CANCELLED' WHERE id = ?`, [inv.id]);
     });
-
     await logAudit({
       companyId: req.company.id,
       userId: req.user.id,
       actorName: req.user.full_name,
       entityType: 'SALES_INVOICE',
-      entityId: inv.id,
-      action: 'INVOICE_FINALIZED',
-      details: { invoiceNumber: inv.invoice_number },
-    });
-    const updated = await query(`SELECT * FROM sales_invoices WHERE id = ?`, [inv.id]);
-    res.json({ invoice: updated[0] });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/:id/cancel', async (req, res, next) => {
-  try {
-    await query(`UPDATE sales_invoices SET status = 'CANCELLED' WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
-    await logAudit({
-      companyId: req.company.id,
-      userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'SALES_INVOICE',
-      entityId: req.params.id,
+      entityId: String(inv.id),
       action: 'INVOICE_CANCELLED',
+      details: { stockRestored: inv.status === 'FINALIZED' && SALES_DOC_TYPES.includes(inv.doc_type) },
     });
     res.json({ success: true });
   } catch (err) {
@@ -593,83 +578,72 @@ router.post('/:id/cancel', async (req, res, next) => {
   }
 });
 
-router.post('/:id/convert-to-invoice', async (req, res, next) => {
+router.delete('/:id', requirePermission('records.delete'), async (req, res, next) => {
   try {
-    const qRows = await query(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? AND doc_type = 'QUOTATION' LIMIT 1`, [req.params.id, req.company.id]);
-    if (!qRows.length) return res.status(404).json({ error: 'Quotation not found.' });
-    const q = qRows[0];
-    const items = await query(`SELECT * FROM sales_invoice_items WHERE invoice_id = ?`, [q.id]);
-
-    const newNumber = formatDocNumber(
-      req.company.invoice_prefix || 'TX/{FY}/',
-      req.company.next_invoice_seq || 1,
-      req.company.financial_year,
-      req.company.number_digits ?? 3
-    );
-    const today = new Date().toISOString().slice(0, 10);
-    const dueDays = Number(req.company.invoice_due_days ?? 15);
-    const due = new Date(Date.now() + dueDays * 86400000).toISOString().slice(0, 10);
-
-    const newId = await withTransaction(async (conn) => {
-      const token = crypto.randomBytes(12).toString('hex');
-      const [ins] = await conn.execute(
-        `INSERT INTO sales_invoices (
-          company_id, party_id, doc_type, invoice_number, financial_year, invoice_date, due_date,
-          place_of_supply_code, place_of_supply_name, supply_type, price_mode,
-          subtotal, discount_total, taxable_total, cgst_total, sgst_total, igst_total,
-          round_off, grand_total, paid_amount, balance_due, status, payment_status,
-          notes, terms, source_doc_id, template_style, public_token, created_by, finalized_at
-        ) VALUES (?, ?, 'TAX_INVOICE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'FINALIZED', 'UNPAID', ?, ?, ?, ?, ?, ?, NOW())`,
-        [
-          q.company_id, q.party_id, newNumber, q.financial_year, today, due,
-          q.place_of_supply_code, q.place_of_supply_name, q.supply_type, q.price_mode,
-          q.subtotal, q.discount_total, q.taxable_total, q.cgst_total, q.sgst_total, q.igst_total,
-          q.round_off, q.grand_total, q.grand_total, q.notes, q.terms, q.id, q.template_style, token, req.user.id,
-        ]
-      );
-      for (const it of items) {
-        await conn.execute(
-          `INSERT INTO sales_invoice_items (invoice_id, item_id, item_name, hsn_sac, qty, unit, rate, discount_pct, gst_rate, taxable_amount, cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount, line_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [ins.insertId, it.item_id, it.item_name, it.hsn_sac, it.qty, it.unit, it.rate, it.discount_pct, it.gst_rate, it.taxable_amount, it.cgst_rate, it.cgst_amount, it.sgst_rate, it.sgst_amount, it.igst_rate, it.igst_amount, it.line_total]
-        );
-      }
-      await conn.execute(`UPDATE sales_invoices SET status = 'CONVERTED' WHERE id = ?`, [q.id]);
-      await conn.execute(`UPDATE companies SET next_invoice_seq = next_invoice_seq + 1 WHERE id = ?`, [req.company.id]);
-      return ins.insertId;
-    });
-
-    await logAudit({
-      companyId: req.company.id,
-      userId: req.user.id,
-      actorName: req.user.full_name,
-      entityType: 'SALES_INVOICE',
-      entityId: newId,
-      action: 'QUOTATION_CONVERTED',
-      details: { quotation: q.invoice_number, invoiceNumber: newNumber },
-    });
-
-    res.status(201).json({ invoiceId: newId, invoiceNumber: newNumber });
+    const rows = await query(`SELECT status FROM sales_invoices WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
+    if (rows[0].status !== 'DRAFT') return res.status(409).json({ error: 'Only drafts can be deleted. Cancel finalized documents instead.' });
+    await query(`DELETE FROM sales_invoices WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    await query(`DELETE FROM document_attachments WHERE company_id = ? AND entity_type = 'SALES_INVOICE' AND entity_id = ?`, [req.company.id, req.params.id]);
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/:id/send-email', async (req, res, next) => {
+router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (req, res, next) => {
   try {
-    const rows = await query(
-      `SELECT si.*, p.email AS party_email, p.name AS party_name
-       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.id = ? AND si.company_id = ? LIMIT 1`,
-      [req.params.id, req.company.id]
+    const src = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!src || !CONVERTIBLE_DOC_TYPES.includes(src.invoice.doc_type)) {
+      return res.status(404).json({ error: 'Only quotations, proforma invoices and delivery challans can be converted.' });
+    }
+    if (src.invoice.status === 'CONVERTED') return res.status(409).json({ error: 'This document was already converted.' });
+    if (src.invoice.status === 'CANCELLED') return res.status(409).json({ error: 'Cancelled documents cannot be converted.' });
+
+    const target = ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY', 'SALES_RECEIPT'].includes(req.body?.targetDocType)
+      ? req.body.targetDocType
+      : 'TAX_INVOICE';
+    const today = new Date().toISOString().slice(0, 10);
+    const due = new Date(Date.now() + Number(req.company.invoice_due_days ?? 15) * 86400000).toISOString().slice(0, 10);
+    const prep = await prepareSalesDocument(
+      req.company,
+      payloadFromStored(src.invoice, src.items, {
+        docType: target,
+        invoiceNumber: null,
+        invoiceDate: today,
+        dueDate: due,
+        status: 'FINALIZED',
+        sourceDocId: src.invoice.id,
+        terms: req.company.invoice_terms || src.invoice.terms,
+      }),
+      { requireNumber: false }
     );
-    if (!rows.length) return res.status(404).json({ error: 'Invoice not found.' });
-    const invoice = rows[0];
+    if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+
+    const created = await withTransaction(async (conn) => {
+      const r = await insertSalesDocument(conn, req.company, prep, req.user.id);
+      await conn.execute(`UPDATE sales_invoices SET status = 'CONVERTED' WHERE id = ?`, [src.invoice.id]);
+      return r;
+    });
+    await afterSave(req, created, prep, `${src.invoice.doc_type}_CONVERTED`);
+    res.status(201).json({ invoiceId: created.invoiceId, invoiceNumber: created.invoiceNumber });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/send-email', requirePermission('sales.write'), async (req, res, next) => {
+  try {
+    const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
+    if (!doc) return res.status(404).json({ error: 'Invoice not found.' });
+    const invoice = doc.invoice;
 
     const to = String(req.body.to || invoice.party_email || '').trim();
     if (!to || !to.includes('@')) {
       return res.status(400).json({ error: 'Valid recipient email address is required.' });
     }
+    const attachPdf = req.body.attachPdf !== undefined ? Boolean(req.body.attachPdf) : req.company.email_attach_pdf !== 0;
+    const pdfBuffer = attachPdf ? await renderInvoicePdf(doc) : null;
     const shareUrl = `${env.clientUrl}/preview/${invoice.public_token}`;
     const result = await sendInvoiceEmail({
       to,
@@ -677,6 +651,8 @@ router.post('/:id/send-email', async (req, res, next) => {
       invoice,
       shareUrl,
       customMessage: req.body.message || '',
+      docLabel: DOC_TITLES[invoice.doc_type],
+      pdfBuffer,
     });
 
     await logAudit({
@@ -686,13 +662,14 @@ router.post('/:id/send-email', async (req, res, next) => {
       entityType: 'SALES_INVOICE',
       entityId: String(invoice.id),
       action: 'INVOICE_EMAILED',
-      details: { to, messageId: result.messageId },
+      details: { to, messageId: result.messageId, pdfAttached: Boolean(pdfBuffer) },
     });
 
-    res.json({ success: true, sentTo: to, messageId: result.messageId });
+    res.json({ success: true, sentTo: to, messageId: result.messageId, pdfAttached: Boolean(pdfBuffer) });
   } catch (err) {
     next(err);
   }
 });
 
+export { DOC_SERIES };
 export default router;

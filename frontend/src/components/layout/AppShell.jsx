@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   Plus,
   ReceiptIndianRupee,
+  ScanLine,
   Search,
   Settings,
   ShieldCheck,
@@ -35,7 +36,9 @@ import { apiRequest } from '../../api/client.js';
 import { formatINR } from '../../utils/format.js';
 
 export function AppShell({ children }) {
-  const { user, company, subscription, logout } = useAuth();
+  const { user, company, companies, subscription, logout, can, switchCompany, role } = useAuth();
+  const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
+  const [itemsOpen, setItemsOpen] = useState(true);
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -46,11 +49,14 @@ export function AppShell({ children }) {
   const [purchasesOpen, setPurchasesOpen] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
+  const searchInputRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const creditsLeft = subscription
-    ? Math.max(0, (subscription.ai_credits_total || 0) - (subscription.ai_credits_used || 0))
+  const creditsTotal = Number(subscription?.ai_credits_total || 0);
+  const isSubExpired = !subscription || subscription.status !== 'ACTIVE' || (subscription.expires_at && new Date(subscription.expires_at) < new Date());
+  const creditsLeft = !isSubExpired && subscription
+    ? Math.max(0, creditsTotal - Number(subscription.ai_credits_used || 0))
     : 0;
 
   useEffect(() => {
@@ -59,10 +65,21 @@ export function AppShell({ children }) {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!company) return;
-    apiRequest('/workspace/notifications')
-      .then((d) => setNotifications(d.notifications || []))
-      .catch(() => {});
+    if (!company) return undefined;
+    const fetchNotifications = () => {
+      apiRequest('/workspace/notifications')
+        .then((d) => setNotifications(d.notifications || []))
+        .catch(() => {});
+    };
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 12000);
+    window.addEventListener('focus', fetchNotifications);
+    window.addEventListener('techx:notifications-refresh', fetchNotifications);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', fetchNotifications);
+      window.removeEventListener('techx:notifications-refresh', fetchNotifications);
+    };
   }, [company, location.pathname]);
 
   useEffect(() => {
@@ -77,6 +94,22 @@ export function AppShell({ children }) {
     }, 220);
     return () => clearTimeout(t);
   }, [searchQuery, company]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSearchQuery('');
+        setSearchResults(null);
+        searchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -98,6 +131,21 @@ export function AppShell({ children }) {
         ? 'bg-light-primary-container/70 text-light-primary font-medium'
         : 'text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface'
     }`;
+
+  const salesDocActive = (listPath, docTypes = []) => {
+    if (location.pathname.startsWith(listPath)) return true;
+    const docType = new URLSearchParams(location.search).get('docType');
+    if (location.pathname === '/sales/new') {
+      if (!docType) return listPath === '/sales/invoices';
+      return docTypes.includes(docType);
+    }
+    if (/^\/sales\/[^/]+(\/edit)?$/.test(location.pathname) && !['/sales/recurring', '/sales/new'].includes(location.pathname)) {
+      if (docType) return docTypes.includes(docType);
+      // Detail/edit URLs omit docType — keep Invoices highlighted as the default sales parent.
+      return listPath === '/sales/invoices';
+    }
+    return false;
+  };
 
   const SidebarContent = () => (
     <div className="flex flex-col h-full">
@@ -143,10 +191,13 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && salesOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
-              <NavLink to="/sales/invoices" className={subLinkClass}>Sales Invoices</NavLink>
-              <NavLink to="/sales/quotations" className={subLinkClass}>Quotations</NavLink>
-              <NavLink to="/sales/credit-notes" className={subLinkClass}>Credit & Debit Notes</NavLink>
-              <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Schedules</NavLink>
+              <NavLink to="/sales/invoices" className={() => subLinkClass({ isActive: salesDocActive('/sales/invoices', ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY']) })}>Invoices</NavLink>
+              <NavLink to="/sales/receipts" className={() => subLinkClass({ isActive: salesDocActive('/sales/receipts', ['SALES_RECEIPT']) })}>Sales Receipts</NavLink>
+              <NavLink to="/sales/quotations" className={() => subLinkClass({ isActive: salesDocActive('/sales/quotations', ['QUOTATION']) })}>Estimates</NavLink>
+              <NavLink to="/sales/proforma" className={() => subLinkClass({ isActive: salesDocActive('/sales/proforma', ['PROFORMA']) })}>Proforma Invoices</NavLink>
+              <NavLink to="/sales/challans" className={() => subLinkClass({ isActive: salesDocActive('/sales/challans', ['DELIVERY_CHALLAN']) })}>Delivery Challans</NavLink>
+              <NavLink to="/sales/credit-notes" className={() => subLinkClass({ isActive: salesDocActive('/sales/credit-notes', ['CREDIT_NOTE', 'DEBIT_NOTE']) })}>Credit & Debit Notes</NavLink>
+              <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Invoices</NavLink>
             </div>
           )}
         </div>
@@ -166,9 +217,9 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && purchasesOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/purchases/orders" className={subLinkClass}>Purchase Orders</NavLink>
               <NavLink to="/purchases/bills" className={subLinkClass}>Purchase Bills</NavLink>
-              <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>
-              <NavLink to="/purchases/scanner" className={subLinkClass}>AI Bill Scanner</NavLink>
+              {can('purchases.write') && <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>}
             </div>
           )}
         </div>
@@ -178,10 +229,25 @@ export function AppShell({ children }) {
           {!collapsed && <span>Parties</span>}
         </NavLink>
 
-        <NavLink to="/items" className={navLinkClass}>
-          <Package className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>Items & Inventory</span>}
-        </NavLink>
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => setItemsOpen((o) => !o)}
+            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+          >
+            <span className="flex items-center gap-3">
+              <Package className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Items</span>}
+            </span>
+            {!collapsed && (itemsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+          </button>
+          {!collapsed && itemsOpen && (
+            <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+              <NavLink to="/items" className={subLinkClass}>Products & Stock</NavLink>
+              <NavLink to="/services" className={subLinkClass}>Services</NavLink>
+            </div>
+          )}
+        </div>
 
         <NavLink to="/payments" className={navLinkClass}>
           <IndianRupee className="w-4 h-4 shrink-0" />
@@ -193,27 +259,38 @@ export function AppShell({ children }) {
           {!collapsed && <span>Expenses</span>}
         </NavLink>
 
-        <NavLink to="/reports" className={navLinkClass}>
-          <BarChart3 className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>GST & Reports</span>}
-        </NavLink>
+        {can('reports.view') && (
+          <NavLink to="/reports" className={navLinkClass}>
+            <BarChart3 className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>GST & Reports</span>}
+          </NavLink>
+        )}
+
+        {can('purchases.write') && (
+          <NavLink to="/purchases/scanner" className={navLinkClass}>
+            <ScanLine className="w-4 h-4 shrink-0" />
+            {!collapsed && (
+              <span className="flex-1 flex items-center justify-between">
+                <span>AI Bill Scanner</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-light-primary-container text-light-primary font-label text-label-sm">
+                  {creditsLeft} cr
+                </span>
+              </span>
+            )}
+          </NavLink>
+        )}
 
         <NavLink to="/ai-tools" className={navLinkClass}>
           <Sparkles className="w-4 h-4 shrink-0" />
-          {!collapsed && (
-            <span className="flex-1 flex items-center justify-between">
-              <span>AI Tools</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">
-                {creditsLeft} left
-              </span>
-            </span>
-          )}
+          {!collapsed && <span>AI Tools</span>}
         </NavLink>
 
-        <NavLink to="/billing" className={navLinkClass}>
-          <CreditCard className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>Subscription</span>}
-        </NavLink>
+        {can('billing.manage') && (
+          <NavLink to="/billing" className={navLinkClass}>
+            <CreditCard className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>Subscription</span>}
+          </NavLink>
+        )}
 
         <NavLink to="/settings" className={navLinkClass}>
           <Settings className="w-4 h-4 shrink-0" />
@@ -290,15 +367,59 @@ export function AppShell({ children }) {
               <Menu className="w-4 h-4" />
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-md bg-light-surface border border-light-outline-variant">
-              <span className="w-2 h-2 rounded-full bg-success" />
-              <span className="font-label text-label-md text-light-on-surface truncate max-w-[200px]">
-                {company?.legal_name || 'Setup Workspace'}
-              </span>
-              {company?.gstin && (
-                <span className="hidden md:inline font-mono text-mono-sm text-light-outline">
-                  · {company.gstin}
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setCompanyMenuOpen((o) => !o)}
+                aria-haspopup="menu"
+                aria-expanded={companyMenuOpen}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-light-surface border border-light-outline-variant hover:bg-light-surface-container"
+              >
+                <span className="w-2 h-2 rounded-full bg-success" />
+                <span className="font-label text-label-md text-light-on-surface truncate max-w-[200px]">
+                  {company?.legal_name || 'Setup Workspace'}
                 </span>
+                {company?.gstin && (
+                  <span className="hidden md:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
+                )}
+                {role && role !== 'OWNER' && (
+                  <span className="hidden md:inline px-1.5 py-0.5 rounded bg-light-surface-container text-label-sm text-light-on-surface-variant">{role}</span>
+                )}
+                <ChevronDown className="w-3.5 h-3.5 text-light-outline" />
+              </button>
+              {companyMenuOpen && (
+                <div role="menu" className="absolute left-0 top-11 w-72 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-2 z-50">
+                  <div className="px-2 py-1 font-label text-label-sm text-light-outline uppercase">Your companies</div>
+                  {(companies || []).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setCompanyMenuOpen(false);
+                        if (c.id !== company?.id) {
+                          await switchCompany(c.id);
+                          navigate('/dashboard');
+                        }
+                      }}
+                      className={`w-full text-left px-2.5 py-2 rounded-md text-body-sm hover:bg-light-surface-container ${c.id === company?.id ? 'bg-light-primary-container/60' : ''}`}
+                    >
+                      <div className="font-medium truncate">{c.legal_name}</div>
+                      <div className="text-label-sm text-light-on-surface-variant">{c.role}{c.gstin ? ` · ${c.gstin}` : ''}</div>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCompanyMenuOpen(false);
+                      navigate('/onboarding?new=1');
+                    }}
+                    className="w-full mt-1 inline-flex items-center gap-2 px-2.5 py-2 rounded-md text-body-sm text-light-primary hover:bg-light-surface-container"
+                  >
+                    <Plus className="w-4 h-4" /> Add another company
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -307,12 +428,18 @@ export function AppShell({ children }) {
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search invoices, GSTIN, customers, HSN..."
-              className="w-full h-9 pl-9 pr-3 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+              className="w-full h-9 pl-9 pr-14 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             />
+            {!searchQuery && (
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                Ctrl K
+              </kbd>
+            )}
             {searchResults && (
               <div className="absolute left-0 right-0 top-11 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50 max-h-96 overflow-y-auto">
                 <div className="flex items-center justify-between mb-2">
@@ -365,6 +492,19 @@ export function AppShell({ children }) {
                         <span className="tabular-nums">{formatINR(b.grand_total)}</span>
                       </button>
                     ))}
+                    {searchResults.items.map((it) => (
+                      <button
+                        key={`it-${it.id}`}
+                        type="button"
+                        onClick={() => navigate('/items')}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md hover:bg-light-surface-container text-left"
+                      >
+                        <span>
+                          {it.name} {it.hsn_sac ? <span className="font-mono text-mono-sm text-light-outline">· {it.hsn_sac}</span> : ''}
+                        </span>
+                        <span className="tabular-nums">{formatINR(it.sale_price)}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -373,6 +513,29 @@ export function AppShell({ children }) {
 
           {/* Right Quick Actions */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {subscription && (
+              <Link
+                to={can('billing.manage') ? '/billing' : '/purchases/scanner'}
+                title={
+                  isSubExpired
+                    ? 'Annual plan expired — credits reset on annual renewal (1 image = 1 credit). Click to renew.'
+                    : `AI Credits: ${creditsLeft} left of ${creditsTotal} (${creditsLeft} remaining for this plan year · 1 image = 1 credit)`
+                }
+                className={`inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-md border font-label text-label-md whitespace-nowrap transition-colors ${
+                  isSubExpired || creditsLeft <= 0
+                    ? 'border-light-error/40 bg-light-error-container/50 text-light-error hover:bg-light-error-container'
+                    : creditsLeft <= 10
+                    ? 'border-amber-400/50 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 hover:opacity-90'
+                    : 'border-light-primary/30 bg-light-primary-container/60 text-light-primary hover:bg-light-primary-container'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="tabular-nums font-semibold">{creditsLeft}</span>
+                <span className="hidden md:inline text-label-sm opacity-90">/ {creditsTotal} AI Credits</span>
+                <span className="md:hidden text-label-sm">AI cr</span>
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -423,6 +586,10 @@ export function AppShell({ children }) {
                           key={n.id}
                           onClick={() => {
                             setNotifOpen(false);
+                            if (!n.is_read) {
+                              apiRequest(`/workspace/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {});
+                              setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: 1 } : x)));
+                            }
                             if (n.link_path) navigate(n.link_path);
                           }}
                           className={`py-2.5 cursor-pointer hover:bg-light-surface-container-low px-1.5 rounded ${

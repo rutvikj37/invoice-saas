@@ -1,45 +1,58 @@
 import { apiRequest } from '../api/client.js';
 
+let sdkLoadPromise = null;
+
 export function loadRazorpayScript() {
-  return new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
+  if (typeof window !== 'undefined' && window.Razorpay) {
+    return Promise.resolve(true);
+  }
+  if (sdkLoadPromise) return sdkLoadPromise;
+
+  sdkLoadPromise = new Promise((resolve) => {
     const existing = document.querySelector('script[data-rzp="1"]');
     if (existing) {
-      existing.addEventListener('load', () => resolve(true));
+      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true });
+      existing.addEventListener('error', () => { sdkLoadPromise = null; resolve(false); }, { once: true });
       return;
     }
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
     script.dataset.rzp = '1';
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => {
+      sdkLoadPromise = null;
+      resolve(false);
+    };
+    document.head.appendChild(script);
   });
+  return sdkLoadPromise;
 }
 
-export async function launchDirectRazorpay({ navigate, setBusy, setError, prefill = {} }) {
+export async function launchDirectRazorpay({ navigate, setBusy, setError, prefill = {}, promoCode = '' }) {
   setError?.('');
   setBusy?.(true);
   try {
-    const sdkLoaded = await loadRazorpayScript();
+    const cleanPromo = String(promoCode || '').trim().toUpperCase();
+    const [sdkLoaded, order] = await Promise.all([
+      loadRazorpayScript(),
+      apiRequest('/billing/checkout/create-order', {
+        method: 'POST',
+        body: { ...prefill, ...(cleanPromo ? { promoCode: cleanPromo } : {}) },
+      }),
+    ]);
     if (!sdkLoaded) {
       throw new Error('Could not load Razorpay Checkout SDK. Please check your internet connection.');
     }
-
-    const order = await apiRequest('/billing/checkout/create-order', {
-      method: 'POST',
-      body: prefill,
-    });
 
     const options = {
       key: order.keyId,
       amount: order.amountPaise,
       currency: order.currency,
       name: 'TechX Invoice AI',
-      description: `${order.plan.name} (1 Year + ${order.plan.gstPct}% GST)`,
+      description: order.promoCode
+        ? `${order.plan.name} (Promo ${order.promoCode} · 1 Year + ${order.plan.gstPct}% GST)`
+        : `${order.plan.name} (1 Year + ${order.plan.gstPct}% GST)`,
       order_id: order.orderId,
       prefill: {
         name: prefill.fullName || '',
@@ -68,10 +81,11 @@ export async function launchDirectRazorpay({ navigate, setBusy, setError, prefil
               phone: prefill.phone || '',
               companyName: prefill.companyName || '',
               gstin: prefill.gstin || '',
+              promoCode: order.promoCode || cleanPromo || '',
             },
           });
           setBusy?.(false);
-          navigate(`/activate?token=${encodeURIComponent(verified.activationToken)}`);
+          navigate(`/thank-you?token=${encodeURIComponent(verified.activationToken)}`);
         } catch (verifyErr) {
           setBusy?.(false);
           setError?.(verifyErr.message);

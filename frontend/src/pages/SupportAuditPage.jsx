@@ -71,7 +71,7 @@ export function SupportAuditPage() {
           </div>
         </div>
       ) : (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">

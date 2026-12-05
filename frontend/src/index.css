@@ -91,15 +91,6 @@ html.dark {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes ctaPulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65);
-  }
-  50% {
-    box-shadow: 0 0 0 12px rgba(250, 204, 21, 0);
-  }
-}
-
 @keyframes floatSlow {
   0%, 100% {
     transform: translateY(0px);
@@ -130,7 +121,57 @@ html.dark {
 }
 
 .cta-pulse {
-  animation: ctaPulse 2s infinite;
+  position: relative;
+  overflow: hidden;
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  box-shadow: 0 8px 20px -4px rgba(250, 204, 21, 0.45);
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    background-position 0.4s ease,
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.25s ease;
+}
+
+.cta-pulse::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -65%;
+  width: 42%;
+  height: 140%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0) 100%);
+  transform: skewX(-22deg);
+  pointer-events: none;
+  transition: left 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cta-pulse:hover:not(:disabled) {
+  transform: translateY(-3px) scale(1.02);
+  background-position: 100% 50%;
+  box-shadow: 0 14px 30px -6px rgba(250, 204, 21, 0.72), 0 0 0 4px rgba(250, 204, 21, 0.28);
+}
+
+.cta-pulse:hover:not(:disabled)::after {
+  left: 135%;
+}
+
+.cta-pulse:active:not(:disabled) {
+  transform: translateY(1px) scale(0.975);
+  transition-duration: 0.1s;
+}
+
+.cta-pulse:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.cta-arrow {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cta-pulse:hover:not(:disabled) .cta-arrow {
+  transform: translateX(5px);
 }
 
 .animate-float-slow {
@@ -147,6 +188,8 @@ html.dark {
 
 @media (prefers-reduced-motion: reduce) {
   .cta-pulse,
+  .cta-pulse::after,
+  .cta-arrow,
   .animate-float-slow,
   .animate-float-delayed,
   .animate-fade-up {
@@ -199,5 +242,23 @@ html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
     box-shadow: none !important;
     margin: 0 !important;
     width: 100% !important;
+  }
+  body:has(.print-voucher-root) * {
+    visibility: hidden;
+  }
+  body:has(.print-voucher-root) .print-voucher-root,
+  body:has(.print-voucher-root) .print-voucher-root * {
+    visibility: visible;
+  }
+  body:has(.print-voucher-root) .print-voucher-root {
+    position: absolute;
+    inset: 0;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    padding: 24px !important;
   }
 }

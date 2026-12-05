@@ -32,6 +32,7 @@ export function Badge({ variant = 'neutral', dot = false, children, className = 
 export function statusVariant(status) {
   const s = String(status || '').toUpperCase();
   if (['PAID', 'FINALIZED', 'APPROVED', 'ACTIVE', 'RESOLVED', 'CONVERTED'].includes(s)) return 'success';
+  if (['OPEN', 'SENT'].includes(s)) return 'primary';
   if (['PARTIAL', 'DRAFT', 'READY_FOR_REVIEW', 'IN_PROGRESS', 'PENDING', 'TRIAL'].includes(s)) return 'warning';
   if (['OVERDUE', 'CANCELLED', 'REJECTED', 'EXPIRED', 'FAILED'].includes(s)) return 'error';
   return 'neutral';

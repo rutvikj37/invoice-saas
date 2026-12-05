@@ -1,11 +1,14 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
-import { getStateName, validateGstin } from '../services/gstEngine.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { getStateName, round2, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(requireWritePermission('parties.write'));
+router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -18,7 +21,7 @@ router.get('/', async (req, res, next) => {
     const { type, search } = req.query;
     let sql = `
       SELECT p.*,
-        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')), 0) AS receivable_balance,
+        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})), 0) AS receivable_balance,
         COALESCE((SELECT SUM(pb.balance_due) FROM purchase_bills pb WHERE pb.vendor_id = p.id AND pb.status = 'APPROVED'), 0) AS payable_balance
       FROM parties p
       WHERE p.company_id = ?
@@ -103,6 +106,112 @@ router.put('/:id', async (req, res, next) => {
     const rows = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     if (!rows.length) return res.status(404).json({ error: 'Party not found.' });
     res.json({ party: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export function buildPartyLedgerEntries(party, salesRows = [], purchaseRows = [], paymentRows = []) {
+  const opening = round2(Number(party?.opening_balance || 0));
+  const raw = [];
+
+  for (const s of salesRows) {
+    raw.push({
+      date: String(s.invoice_date || '').slice(0, 10),
+      sortOrder: 1,
+      id: `sale-${s.id}`,
+      voucherNo: s.invoice_number,
+      type: 'SALES_INVOICE',
+      particulars: `Sales Invoice (${s.payment_status || 'UNPAID'})`,
+      debit: round2(Number(s.grand_total || 0)),
+      credit: 0,
+    });
+  }
+  for (const b of purchaseRows) {
+    raw.push({
+      date: String(b.bill_date || '').slice(0, 10),
+      sortOrder: 2,
+      id: `bill-${b.id}`,
+      voucherNo: b.bill_number,
+      type: 'PURCHASE_BILL',
+      particulars: `Purchase Bill ${b.vendor_invoice_no ? `(${b.vendor_invoice_no})` : ''}`.trim(),
+      debit: 0,
+      credit: round2(Number(b.grand_total || 0)),
+    });
+  }
+  for (const p of paymentRows) {
+    const amt = round2(Number(p.amount || 0));
+    const isIncoming = p.direction === 'INCOMING';
+    raw.push({
+      date: String(p.payment_date || '').slice(0, 10),
+      sortOrder: 3,
+      id: `pay-${p.id}`,
+      voucherNo: p.reference_no || `PAY-${p.id}`,
+      type: isIncoming ? 'RECEIPT' : 'PAYOUT',
+      particulars: `${isIncoming ? 'Receipt' : 'Payout'} via ${p.payment_mode}${p.notes ? ` · ${p.notes}` : ''}`,
+      debit: isIncoming ? 0 : amt,
+      credit: isIncoming ? amt : 0,
+    });
+  }
+
+  raw.sort((a, b) => (a.date === b.date ? a.sortOrder - b.sortOrder : a.date.localeCompare(b.date)));
+
+  let running = opening;
+  let totalDebit = 0;
+  let totalCredit = 0;
+  const entries = raw.map((e) => {
+    totalDebit = round2(totalDebit + e.debit);
+    totalCredit = round2(totalCredit + e.credit);
+    running = round2(running + e.debit - e.credit);
+    return { ...e, runningBalance: running };
+  });
+
+  return {
+    entries,
+    totals: {
+      openingBalance: opening,
+      totalDebit,
+      totalCredit,
+      closingBalance: running,
+    },
+  };
+}
+
+router.get('/:id/ledger', async (req, res, next) => {
+  try {
+    const parties = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [
+      req.params.id,
+      req.company.id,
+    ]);
+    if (!parties.length) return res.status(404).json({ error: 'Party not found.' });
+    const party = parties[0];
+
+    const [salesRows, purchaseRows, paymentRows] = await Promise.all([
+      query(
+        `SELECT id, invoice_number, invoice_date, grand_total, payment_status
+         FROM sales_invoices
+         WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})
+         ORDER BY invoice_date ASC, id ASC`,
+        [req.company.id, party.id]
+      ),
+      query(
+        `SELECT id, bill_number, vendor_invoice_no, bill_date, grand_total, payment_status
+         FROM purchase_bills
+         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED'
+         ORDER BY bill_date ASC, id ASC`,
+        [req.company.id, party.id]
+      ),
+      query(
+        `SELECT id, direction, payment_date, amount, payment_mode, reference_no, notes
+         FROM payments
+         WHERE company_id = ? AND party_id = ?
+         ORDER BY payment_date ASC, id ASC`,
+        [req.company.id, party.id]
+      ),
+    ]);
+
+    const { entries, totals } = buildPartyLedgerEntries(party, salesRows, purchaseRows, paymentRows);
+    res.json({ party, entries, totals });
   } catch (err) {
     next(err);
   }

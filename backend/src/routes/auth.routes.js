@@ -2,13 +2,12 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
-import { requireAuth, signToken } from '../middleware/auth.js';
-import { verifyGoogleCredential } from './billing.routes.js';
+import { loadGoverningSubscription, requireAuth, resolveCompany, signToken } from '../middleware/auth.js';
 import { getMailStatus, sendOtpEmail } from '../services/mailService.js';
 
 const router = Router();
 
-async function loadUserContext(userId) {
+export async function loadUserContext(userId, requestedCompanyId = null) {
   const users = await query(
     `SELECT id, email, full_name, phone, role, is_active, last_login_at, created_at FROM users WHERE id = ? LIMIT 1`,
     [userId]
@@ -16,19 +15,20 @@ async function loadUserContext(userId) {
   const user = users[0] || null;
   if (!user) return null;
 
-  const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [user.id]);
-  const companies = await query(
-    `SELECT c.*, cu.role AS company_role
-     FROM companies c
-     LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.user_id = ?
-     WHERE c.owner_user_id = ? OR cu.user_id = ?
-     ORDER BY c.id ASC LIMIT 1`,
-    [user.id, user.id, user.id]
-  );
+  const { company, companies } = await resolveCompany(user, requestedCompanyId);
+  const subscription = await loadGoverningSubscription(user, company);
   return {
     user,
-    subscription: subs[0] || null,
-    company: companies[0] || null,
+    subscription,
+    company,
+    companies: companies.map((c) => ({
+      id: c.id,
+      legal_name: c.legal_name,
+      gstin: c.gstin,
+      state_name: c.state_name,
+      logo_url: c.logo_url,
+      role: Number(c.owner_user_id) === Number(user.id) ? 'OWNER' : c.company_role || 'STAFF',
+    })),
   };
 }
 
@@ -227,37 +227,6 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/google', async (req, res, next) => {
-  try {
-    const { credential } = req.body;
-    const g = await verifyGoogleCredential(credential);
-
-    const users = await query(`SELECT id, is_active FROM users WHERE email = ? LIMIT 1`, [g.email]);
-    if (!users.length) {
-      return res.status(404).json({
-        error: 'No paid subscription found for this Google account. Purchase the ₹999/year plan first, then create your account with Google.',
-        code: 'NO_SUBSCRIPTION',
-      });
-    }
-    if (!users[0].is_active) {
-      return res.status(403).json({ error: 'Account is disabled.' });
-    }
-
-    const userId = users[0].id;
-    await query(
-      `UPDATE users SET last_login_at = NOW(), google_id = COALESCE(google_id, ?), full_name = COALESCE(NULLIF(?, ''), full_name) WHERE id = ?`,
-      [g.googleId, g.fullName, userId]
-    );
-    await recordSession(userId, req);
-
-    const ctx = await loadUserContext(userId);
-    const token = signToken(ctx.user);
-    res.json({ token, ...ctx });
-  } catch (err) {
-    next(err);
-  }
-});
-
 router.post('/admin-login', async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
@@ -358,7 +327,7 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const ctx = await loadUserContext(req.user.id);
+    const ctx = await loadUserContext(req.user.id, req.headers['x-company-id']);
     res.json(ctx);
   } catch (err) {
     next(err);

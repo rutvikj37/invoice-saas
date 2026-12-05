@@ -1,23 +1,23 @@
 import { Router } from 'express';
+import multer from 'multer';
+import { SALES_DOC_SQL, NON_GST_RETURN_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
+
+import { REPORT_CATALOG, reportsToCsv, runBusinessReport } from '../services/businessReports.js';
+import { parseGstr2bInput, reconcileGstr2bWithPurchases } from '../services/gstr2bService.js';
+import { sendReportEmail } from '../services/mailService.js';
+import { buildTallyPrimeXml } from '../services/tallyXmlService.js';
+import { buildBulkEinvoiceIrnJson } from '../services/einvoiceService.js';
+import { renderInvoicePdf } from '../services/pdfService.js';
+import { loadRenderableInvoice } from '../services/salesDocumentService.js';
+import { buildZipBuffer } from '../services/zipArchive.js';
+
+const uploadGstr2b = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const router = Router();
 router.use(requireAuth, requireCompany);
-
-function escapeXml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function fmtTallyDate(dateStr) {
-  const d = String(dateStr || '').slice(0, 10).replace(/-/g, '');
-  return /^\d{8}$/.test(d) ? d : new Date().toISOString().slice(0, 10).replace(/-/g, '');
-}
+router.use((req, res, next) => (req.path === '/dashboard' ? next() : requirePermission('reports.view')(req, res, next)));
 
 function fmtGstDate(dateStr) {
   const s = String(dateStr || '').slice(0, 10);
@@ -31,11 +31,11 @@ router.get('/dashboard', async (req, res, next) => {
 
     const [salesKpi] = await query(
       `SELECT
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
-         COUNT(CASE WHEN doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT') AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
+         COUNT(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
          COUNT(CASE WHEN status = 'DRAFT' THEN 1 END) AS draft_count
        FROM sales_invoices WHERE company_id = ?`,
       [cid]
@@ -110,13 +110,15 @@ router.get('/gstr1', async (req, res, next) => {
     const rows = await query(
       `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        ORDER BY si.invoice_date DESC`,
       [cid]
     );
 
-    const b2b = rows.filter((r) => r.doc_type === 'TAX_INVOICE' && r.party_gstin);
-    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (r.doc_type === 'TAX_INVOICE' && !r.party_gstin));
+    const isRegular = (r) => r.doc_type === 'TAX_INVOICE' || r.doc_type === 'SALES_RECEIPT';
+    const b2b = rows.filter((r) => isRegular(r) && r.party_gstin);
+    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (isRegular(r) && !r.party_gstin));
+    const exemptList = rows.filter((r) => r.doc_type === 'BILL_OF_SUPPLY');
     const cdnr = rows.filter((r) => r.doc_type === 'CREDIT_NOTE' || r.doc_type === 'DEBIT_NOTE');
     const exportsList = rows.filter((r) => r.doc_type === 'EXPORT');
 
@@ -149,6 +151,7 @@ router.get('/gstr1', async (req, res, next) => {
       { table: '6A — Export Invoices', ...expSum },
       { table: '7 — B2C Others (Consolidated)', ...b2cSum },
       { table: '9B — Credit / Debit Notes', ...netCdnr },
+      { table: '8 — Nil Rated / Exempt (Bills of Supply)', ...sumCols(exemptList, 1) },
     ];
 
     const summary = {
@@ -171,7 +174,7 @@ router.get('/gstr1', async (req, res, next) => {
               SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.line_total ELSE sii.line_total END) AS total_value
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        GROUP BY COALESCE(NULLIF(TRIM(sii.hsn_sac), ''), 'UNSPECIFIED'), sii.unit, sii.gst_rate
        ORDER BY taxable_value DESC`,
       [cid]
@@ -236,7 +239,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     const invoices = await query(
       `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
        ORDER BY si.invoice_date ASC`,
       [cid]
     );
@@ -244,7 +247,7 @@ router.get('/gstr1/json', async (req, res, next) => {
       `SELECT sii.*, si.invoice_number
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')`,
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})`,
       [cid]
     );
     const itemsByInv = new Map();
@@ -256,6 +259,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     const b2bMap = new Map();
     const b2csMap = new Map();
     const expList = [];
+    const nilMap = new Map();
     const cdnrMap = new Map();
     const hsnMap = new Map();
 
@@ -296,7 +300,13 @@ router.get('/gstr1/json', async (req, res, next) => {
         hsnMap.set(key, prev);
       }
 
-      if (inv.doc_type === 'EXPORT') {
+      if (inv.doc_type === 'BILL_OF_SUPPLY') {
+        const intra = inv.supply_type !== 'INTER_STATE';
+        const sply = `${intra ? 'INTRA' : 'INTR'}${inv.party_gstin ? 'B2B' : 'B2C'}`;
+        const prev = nilMap.get(sply) || { sply_ty: sply, expt_amt: 0, nil_amt: 0, ngsup_amt: 0 };
+        prev.expt_amt += Number(inv.grand_total || 0);
+        nilMap.set(sply, prev);
+      } else if (inv.doc_type === 'EXPORT') {
         expList.push({
           exp_typ: 'WOPAY',
           inv: [{ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload }],
@@ -359,6 +369,7 @@ router.get('/gstr1/json', async (req, res, next) => {
       b2cs: Array.from(b2csMap.values()),
       exp: expList,
       cdnr: Array.from(cdnrMap.entries()).map(([ctin, nt]) => ({ ctin, nt })),
+      ...(nilMap.size ? { nil: { inv: Array.from(nilMap.values()).map((n) => ({ ...n, expt_amt: Math.round(n.expt_amt * 100) / 100 })) } } : {}),
       hsn: {
         data: Array.from(hsnMap.values()).map((h, i) => ({ num: i + 1, ...h })),
       },
@@ -372,110 +383,177 @@ router.get('/gstr1/json', async (req, res, next) => {
   }
 });
 
+// ---------------- Business reports (Moon-style catalog) ----------------
+router.get('/business/catalog', (_req, res) => {
+  res.json({ catalog: REPORT_CATALOG });
+});
+
+router.get('/business/:key', async (req, res, next) => {
+  try {
+    const report = await runBusinessReport(req.params.key, req.company.id, req.query.from, req.query.to);
+    if (!report) return res.status(404).json({ error: 'Unknown report.' });
+    if (req.query.format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${req.params.key}-${report.from}-to-${report.to}.csv"`);
+      return res.send(reportsToCsv(report));
+    }
+    res.json({ report });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/business/:key/email', async (req, res, next) => {
+  try {
+    const to = String(req.body.to || req.company.email || req.user.email || '').trim();
+    if (!to.includes('@')) return res.status(400).json({ error: 'Enter a valid email address.' });
+    const report = await runBusinessReport(req.params.key, req.company.id, req.body.from, req.body.to_date || req.body.toDate);
+    if (!report) return res.status(404).json({ error: 'Unknown report.' });
+    const sent = await sendReportEmail({
+      to,
+      company: req.company,
+      title: report.title,
+      periodLabel: `${report.from} to ${report.to}`,
+      columns: report.columns,
+      rows: report.rows,
+      totals: report.totals,
+    });
+    res.json({ success: true, sentTo: to, messageId: sent.messageId });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/export/tally-xml', async (req, res, next) => {
   try {
     const cid = req.company.id;
-    const sales = await query(
-      `SELECT si.*, p.name AS party_name
+    const type = String(req.query.type || 'all').toLowerCase();
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+
+    const salesParams = [cid];
+    let salesSql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.state_name AS place_of_supply_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN ('QUOTATION', 'DELIVERY_CHALLAN')
-       ORDER BY si.invoice_date ASC`,
-      [cid]
-    );
-    const purchases = await query(
-      `SELECT pb.*, p.name AS vendor_name
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})`;
+    if (from) { salesSql += ` AND si.invoice_date >= ?`; salesParams.push(from); }
+    if (to) { salesSql += ` AND si.invoice_date <= ?`; salesParams.push(to); }
+    salesSql += ` ORDER BY si.invoice_date ASC, si.id ASC`;
+
+    const purParams = [cid];
+    let purSql = `SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
        FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-       WHERE pb.company_id = ? AND pb.status = 'APPROVED'
-       ORDER BY pb.bill_date ASC`,
-      [cid]
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED'`;
+    if (from) { purSql += ` AND pb.bill_date >= ?`; purParams.push(from); }
+    if (to) { purSql += ` AND pb.bill_date <= ?`; purParams.push(to); }
+    purSql += ` ORDER BY pb.bill_date ASC, pb.id ASC`;
+
+    const [sales, purchases] = await Promise.all([
+      type === 'purchases' ? Promise.resolve([]) : query(salesSql, salesParams),
+      type === 'sales' ? Promise.resolve([]) : query(purSql, purParams),
+    ]);
+
+    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases });
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="techx-tally-prime-${type}.xml"`);
+    res.send(xml);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export/einvoice', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+    const params = [cid];
+    let sql = `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin, p.billing_address AS party_address, p.state_name AS place_of_supply_name
+       FROM sales_invoices si
+       JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED'
+         AND si.doc_type IN ('TAX_INVOICE', 'EXPORT', 'CREDIT_NOTE', 'DEBIT_NOTE')`;
+    if (from) { sql += ` AND si.invoice_date >= ?`; params.push(from); }
+    if (to) { sql += ` AND si.invoice_date <= ?`; params.push(to); }
+    sql += ` ORDER BY si.invoice_date ASC, si.id ASC`;
+
+    const invoices = await query(sql, params);
+    const entries = await Promise.all(
+      invoices.map(async (inv) => ({
+        invoice: inv,
+        items: await query(`SELECT * FROM sales_invoice_items WHERE invoice_id = ? ORDER BY sort_order ASC, id ASC`, [inv.id]),
+      }))
     );
 
-    const vouchers = [];
-    for (const s of sales) {
-      const vType = s.doc_type === 'CREDIT_NOTE' ? 'Credit Note' : s.doc_type === 'DEBIT_NOTE' ? 'Debit Note' : 'Sales';
-      const total = Number(s.grand_total || 0).toFixed(2);
-      const taxable = Number(s.taxable_total || 0).toFixed(2);
-      const cgst = Number(s.cgst_total || 0).toFixed(2);
-      const sgst = Number(s.sgst_total || 0).toFixed(2);
-      const igst = Number(s.igst_total || 0).toFixed(2);
-      vouchers.push(`
-      <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="${vType}" ACTION="Create">
-          <DATE>${fmtTallyDate(s.invoice_date)}</DATE>
-          <VOUCHERTYPENAME>${vType}</VOUCHERTYPENAME>
-          <VOUCHERNUMBER>${escapeXml(s.invoice_number)}</VOUCHERNUMBER>
-          <PARTYLEDGERNAME>${escapeXml(s.party_name)}</PARTYLEDGERNAME>
-          <NARRATION>${escapeXml(s.notes || `${vType} ${s.invoice_number}`)}</NARRATION>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>${escapeXml(s.party_name)}</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-            <AMOUNT>-${total}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>Sales GST Account</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-            <AMOUNT>${taxable}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Output IGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-        </VOUCHER>
-      </TALLYMESSAGE>`);
+    const payload = buildBulkEinvoiceIrnJson({ company: req.company, entries });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="techx-einvoice-irn.json"');
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ZIP_ALLOWED_DOC_TYPES = new Set([
+  'TAX_INVOICE', 'RETAIL_INVOICE', 'BILL_OF_SUPPLY', 'EXPORT',
+  'SALES_RECEIPT', 'CREDIT_NOTE', 'DEBIT_NOTE',
+  'QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN',
+]);
+
+router.get('/export/invoices-zip', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const from = String(req.query.from || '').slice(0, 10);
+    const to = String(req.query.to || '').slice(0, 10);
+    const rawDocType = String(req.query.docType || '').toUpperCase().trim();
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
+
+    const params = [cid];
+    let docFilter = `si.doc_type IN (${SALES_DOC_SQL})`;
+    if (rawDocType && rawDocType !== 'ALL' && rawDocType !== 'SALES') {
+      if (!ZIP_ALLOWED_DOC_TYPES.has(rawDocType)) {
+        return res.status(400).json({ error: `Unsupported document type: ${rawDocType}` });
+      }
+      docFilter = `si.doc_type = ?`;
+      params.push(rawDocType);
     }
 
-    for (const p of purchases) {
-      const total = Number(p.grand_total || 0).toFixed(2);
-      const taxable = Number(p.taxable_total || 0).toFixed(2);
-      const cgst = Number(p.cgst_total || 0).toFixed(2);
-      const sgst = Number(p.sgst_total || 0).toFixed(2);
-      const igst = Number(p.igst_total || 0).toFixed(2);
-      vouchers.push(`
-      <TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <VOUCHER VCHTYPE="Purchase" ACTION="Create">
-          <DATE>${fmtTallyDate(p.bill_date)}</DATE>
-          <VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>
-          <VOUCHERNUMBER>${escapeXml(p.bill_number)}</VOUCHERNUMBER>
-          <REFERENCE>${escapeXml(p.vendor_invoice_no)}</REFERENCE>
-          <PARTYLEDGERNAME>${escapeXml(p.vendor_name)}</PARTYLEDGERNAME>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>${escapeXml(p.vendor_name)}</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
-            <AMOUNT>${total}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          <ALLLEDGERENTRIES.LIST>
-            <LEDGERNAME>Purchase GST Account</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
-            <AMOUNT>-${taxable}</AMOUNT>
-          </ALLLEDGERENTRIES.LIST>
-          ${Number(cgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input CGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${cgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(sgst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input SGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${sgst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-          ${Number(igst) > 0 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Input IGST</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-${igst}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
-        </VOUCHER>
-      </TALLYMESSAGE>`);
+    let sql = `SELECT si.id, si.invoice_number, si.invoice_date, p.name AS party_name
+       FROM sales_invoices si
+       JOIN parties p ON p.id = si.party_id
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND ${docFilter}`;
+    if (from) { sql += ` AND si.invoice_date >= ?`; params.push(from); }
+    if (to) { sql += ` AND si.invoice_date <= ?`; params.push(to); }
+    sql += ` ORDER BY si.invoice_date ASC, si.id ASC LIMIT ${limit}`;
+
+    const rows = await query(sql, params);
+    if (!rows.length) {
+      return res.status(404).json({ error: 'No finalized invoices found for the selected filter.' });
     }
 
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<ENVELOPE>
-  <HEADER>
-    <TALLYREQUEST>Import Data</TALLYREQUEST>
-  </HEADER>
-  <BODY>
-    <IMPORTDATA>
-      <REQUESTDESC>
-        <REPORTNAME>Vouchers</REPORTNAME>
-        <STATICVARIABLES>
-          <SVCURRENTCOMPANY>${escapeXml(req.company.legal_name)}</SVCURRENTCOMPANY>
-        </STATICVARIABLES>
-      </REQUESTDESC>
-      <REQUESTDATA>${vouchers.join('\n')}
-      </REQUESTDATA>
-    </IMPORTDATA>
-  </BODY>
-</ENVELOPE>`;
+    const entries = [];
+    for (const r of rows) {
+      const rendered = await loadRenderableInvoice({ id: r.id, companyId: cid });
+      if (!rendered) continue;
+      const pdf = await renderInvoicePdf(rendered);
+      const safeNum = String(r.invoice_number || `INV-${r.id}`).replace(/[^A-Za-z0-9._-]+/g, '-');
+      const safeParty = String(r.party_name || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-|-$/g, '').slice(0, 28);
+      const fileName = safeParty ? `${safeNum}_${safeParty}.pdf` : `${safeNum}.pdf`;
+      entries.push({
+        name: fileName,
+        data: pdf,
+        mtime: r.invoice_date ? new Date(r.invoice_date) : new Date(),
+      });
+    }
 
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="techx-tally-vouchers.xml"');
-    res.send(xml);
+    if (!entries.length) {
+      return res.status(404).json({ error: 'No renderable invoices found.' });
+    }
+
+    const zipBuf = buildZipBuffer(entries);
+    const suffix = [from || 'all', to || ''].filter(Boolean).join('_to_');
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="techx-invoices-${suffix}.zip"`);
+    res.send(zipBuf);
   } catch (err) {
     next(err);
   }
@@ -493,25 +571,75 @@ router.get('/export/csv', async (req, res, next) => {
          FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.company_id = ? ORDER BY pb.bill_date DESC`,
         [cid]
       );
-      csv = 'Bill Number,Vendor Invoice No,Date,Vendor Name,GSTIN,Taxable Value,CGST,SGST,IGST,Grand Total,Payment Status\n';
+      csv = 'Bill Number,Vendor Invoice No,Date,Vendor Name,GSTIN,Taxable Value,CGST,SGST,IGST,Grand Total,TDS Section,TDS,TCS,Net Payable,Payment Status\n';
       for (const r of rows) {
-        csv += `"${r.bill_number}","${r.vendor_invoice_no}","${String(r.bill_date).slice(0, 10)}","${r.vendor_name}","${r.gstin || ''}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.payment_status}"\n`;
+        const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const net = Number(r.grand_total || 0) + Number(r.tcs_amount || 0) - Number(r.tds_amount || 0);
+        csv += `${q(r.bill_number)},${q(r.vendor_invoice_no)},${q(String(r.bill_date).slice(0, 10))},${q(r.vendor_name)},${q(r.gstin || '')},${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},${q(r.tds_section || '')},${r.tds_amount || 0},${r.tcs_amount || 0},${net.toFixed(2)},${q(r.payment_status)}\n`;
       }
     } else {
       const rows = await query(
-        `SELECT si.invoice_number, si.doc_type, si.invoice_date, p.name AS customer_name, p.gstin, si.place_of_supply_name, si.taxable_total, si.cgst_total, si.sgst_total, si.igst_total, si.grand_total, si.status, si.payment_status
+        `SELECT si.invoice_number, si.doc_type, si.invoice_date, p.name AS customer_name, p.gstin, si.place_of_supply_name, si.taxable_total, si.cgst_total, si.sgst_total, si.igst_total, si.grand_total, si.tds_section, si.tds_amount, si.tcs_amount, si.status, si.payment_status
          FROM sales_invoices si JOIN parties p ON p.id = si.party_id WHERE si.company_id = ? ORDER BY si.invoice_date DESC`,
         [cid]
       );
-      csv = 'Invoice Number,Type,Date,Customer Name,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Grand Total,Status,Payment Status\n';
+      csv = 'Invoice Number,Type,Date,Customer Name,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Grand Total,TDS Section,TDS,TCS,Net Receivable,Status,Payment Status\n';
       for (const r of rows) {
-        csv += `"${r.invoice_number}","${r.doc_type}","${String(r.invoice_date).slice(0, 10)}","${r.customer_name}","${r.gstin || ''}","${r.place_of_supply_name}",${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},"${r.status}","${r.payment_status}"\n`;
+        const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const net = Number(r.grand_total || 0) + Number(r.tcs_amount || 0) - Number(r.tds_amount || 0);
+        csv += `${q(r.invoice_number)},${q(r.doc_type)},${q(String(r.invoice_date).slice(0, 10))},${q(r.customer_name)},${q(r.gstin || '')},${q(r.place_of_supply_name)},${r.taxable_total},${r.cgst_total},${r.sgst_total},${r.igst_total},${r.grand_total},${q(r.tds_section || '')},${r.tds_amount || 0},${r.tcs_amount || 0},${net.toFixed(2)},${q(r.status)},${q(r.payment_status)}\n`;
       }
     }
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="techx-${type}-register.csv"`);
     res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/gstr2b/reconcile', uploadGstr2b.single('file'), async (req, res, next) => {
+  try {
+    const fromDate = req.body?.fromDate || null;
+    const toDate = req.body?.toDate || null;
+
+    let gstr2bRows = [];
+    if (req.file) {
+      gstr2bRows = await parseGstr2bInput({
+        buffer: req.file.buffer,
+        fileName: req.file.originalname,
+      });
+    } else if (req.body?.csvText) {
+      gstr2bRows = await parseGstr2bInput({ csvText: String(req.body.csvText) });
+    } else if (req.body?.jsonPayload || req.body?.rows) {
+      const payload = req.body.jsonPayload || req.body.rows;
+      const parsed = typeof payload === 'string' ? JSON.parse(payload) : payload;
+      gstr2bRows = await parseGstr2bInput({ jsonPayload: parsed });
+    } else {
+      return res.status(400).json({ error: 'Upload a GSTR-2B file (.json, .csv, or .xlsx) or provide JSON data.' });
+    }
+
+    let sql = `
+      SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
+      FROM purchase_bills pb
+      JOIN parties p ON p.id = pb.vendor_id
+      WHERE pb.company_id = ? AND pb.status = 'APPROVED'
+    `;
+    const params = [req.company.id];
+    if (fromDate) {
+      sql += ` AND pb.bill_date >= ?`;
+      params.push(fromDate);
+    }
+    if (toDate) {
+      sql += ` AND pb.bill_date <= ?`;
+      params.push(toDate);
+    }
+    sql += ` ORDER BY pb.bill_date DESC, pb.id DESC`;
+
+    const purchaseBills = await query(sql, params);
+    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills);
+    res.json(result);
   } catch (err) {
     next(err);
   }

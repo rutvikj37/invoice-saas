@@ -1,6 +1,9 @@
 import { Router } from 'express';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireAuth, requireCompany, requireSuperAdmin } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
+import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
+import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts } from './billing.routes.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -66,7 +69,7 @@ router.post('/notifications/:id/read', requireCompany, async (req, res, next) =>
   }
 });
 
-router.get('/audit-logs', requireCompany, async (req, res, next) => {
+router.get('/audit-logs', requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
     const logs = await query(
       `SELECT * FROM audit_logs WHERE company_id = ? ORDER BY id DESC LIMIT 100`,
@@ -123,7 +126,7 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
          (SELECT COUNT(*) FROM paid_orders) AS total_paid_orders,
          (SELECT COUNT(*) FROM paid_orders WHERE status = 'PAID_PENDING_ACCOUNT') AS pending_activation_orders,
          (SELECT COUNT(*) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type != 'QUOTATION') AS total_invoices_issued,
-         (SELECT COALESCE(SUM(grand_total), 0) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')) AS total_client_sales_inr,
+         (SELECT COALESCE(SUM(grand_total), 0) FROM sales_invoices WHERE status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})) AS total_client_sales_inr,
          (SELECT COUNT(*) FROM purchase_bills WHERE status = 'APPROVED') AS total_purchase_bills,
          (SELECT COALESCE(SUM(grand_total), 0) FROM purchase_bills WHERE status = 'APPROVED') AS total_client_purchases_inr,
          (SELECT COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) FROM purchase_bills WHERE status = 'APPROVED') AS total_client_itc_inr,
@@ -138,7 +141,7 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
               s.id AS subscription_id, s.plan_code, s.plan_name, s.amount_inr, s.status AS sub_status,
               s.ai_credits_total, s.ai_credits_used, s.expires_at, s.razorpay_payment_id,
               (SELECT COUNT(*) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED') AS invoice_count,
-              (SELECT COALESCE(SUM(si.grand_total), 0) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED' AND si.doc_type IN ('TAX_INVOICE','B2C_RETAIL','EXPORT')) AS sales_total,
+              (SELECT COALESCE(SUM(si.grand_total), 0) FROM sales_invoices si WHERE si.company_id = c.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})) AS sales_total,
               (SELECT COUNT(*) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchase_count,
               (SELECT COALESCE(SUM(pb.grand_total), 0) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchases_total,
               (SELECT COALESCE(SUM(pb.cgst_total + pb.sgst_total + pb.igst_total), 0) FROM purchase_bills pb WHERE pb.company_id = c.id AND pb.status = 'APPROVED') AS purchases_itc
@@ -293,10 +296,25 @@ router.patch('/admin/tenants/:companyId/subscription', requireSuperAdmin, async 
   }
 });
 
+async function formatAdminConfig(row) {
+  if (!row) return null;
+  const usageCounts = await getPromoUsageCounts();
+  const promos = normalizePromoCodes(row.promo_codes_json ?? null).map((p) => ({
+    ...p,
+    usedCount: usageCounts[p.code] || 0,
+  }));
+  return {
+    ...row,
+    topup_packs: normalizeTopupPacks(row.topup_packs_json),
+    promo_codes: promos,
+  };
+}
+
 router.get('/admin/config', requireSuperAdmin, async (_req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM platform_config WHERE id = 1 LIMIT 1`);
-    res.json({ config: rows[0] || null });
+    const config = await formatAdminConfig(rows[0] || null);
+    res.json({ config });
   } catch (err) {
     next(err);
   }
@@ -305,9 +323,15 @@ router.get('/admin/config', requireSuperAdmin, async (_req, res, next) => {
 router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
   try {
     const b = req.body;
+    const packsJson = Array.isArray(b.topup_packs)
+      ? JSON.stringify(normalizeTopupPacks(b.topup_packs, { strict: true }))
+      : null;
+    const promosJson = Array.isArray(b.promo_codes)
+      ? JSON.stringify(normalizePromoCodes(b.promo_codes, { strict: true }))
+      : null;
     await query(
-      `INSERT INTO platform_config (id, annual_base_price, gst_rate, subscription_days, annual_invoice_limit, default_ai_pages, grace_period_days, primary_domain, public_url, support_email, require_auto_renew_consent, retain_readonly_after_expiry, send_renewal_reminders)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO platform_config (id, annual_base_price, gst_rate, subscription_days, annual_invoice_limit, default_ai_pages, grace_period_days, primary_domain, public_url, support_email, require_auto_renew_consent, retain_readonly_after_expiry, send_renewal_reminders, topup_packs_json, promo_codes_json)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          annual_base_price = VALUES(annual_base_price),
          gst_rate = VALUES(gst_rate),
@@ -320,38 +344,46 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
          support_email = VALUES(support_email),
          require_auto_renew_consent = VALUES(require_auto_renew_consent),
          retain_readonly_after_expiry = VALUES(retain_readonly_after_expiry),
-         send_renewal_reminders = VALUES(send_renewal_reminders)`,
+         send_renewal_reminders = VALUES(send_renewal_reminders),
+         topup_packs_json = COALESCE(VALUES(topup_packs_json), topup_packs_json),
+         promo_codes_json = COALESCE(VALUES(promo_codes_json), promo_codes_json)`,
       [
-        Number(b.annual_base_price ?? 999),
+        Number(b.annual_base_price ?? 1999),
         Number(b.gst_rate ?? 18),
         Number(b.subscription_days ?? 365),
         Number(b.annual_invoice_limit ?? 10000),
-        Number(b.default_ai_pages ?? 50),
+        Number(b.default_ai_pages ?? 100),
         Number(b.grace_period_days ?? 15),
-        b.primary_domain || 'app.techxinvoice.ai',
-        b.public_url || 'https://techxinvoice.ai',
-        b.support_email || 'billing@techxinvoice.ai',
+        b.primary_domain || 'app.techxsolutions.io',
+        b.public_url || 'https://app.techxsolutions.io',
+        b.support_email || 'billing@techxsolutions.io',
         b.require_auto_renew_consent ? 1 : 0,
         b.retain_readonly_after_expiry ? 1 : 0,
         b.send_renewal_reminders ? 1 : 0,
+        packsJson,
+        promosJson,
       ]
     );
     const [cfg] = await query(`SELECT * FROM platform_config WHERE id = 1`);
-    res.json({ config: cfg });
+    const config = await formatAdminConfig(cfg || null);
+    res.json({ config });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/admin/ai-telemetry', requireSuperAdmin, async (_req, res, next) => {
+router.get('/admin/ai-telemetry', requireSuperAdmin, async (req, res, next) => {
   try {
-    const scans = await query(
-      `SELECT s.*, c.legal_name AS client_name, c.gstin AS client_gstin
-       FROM ai_bill_scans s
-       JOIN companies c ON c.id = s.company_id
-       ORDER BY s.id DESC LIMIT 40`
-    );
-    res.json({ scans });
+    const [scans, analytics] = await Promise.all([
+      query(
+        `SELECT s.*, c.legal_name AS client_name, c.gstin AS client_gstin
+         FROM ai_bill_scans s
+         JOIN companies c ON c.id = s.company_id
+         ORDER BY s.id DESC LIMIT 40`
+      ),
+      getAdminAiAnalytics(req.query.days),
+    ]);
+    res.json({ scans, ...analytics });
   } catch (err) {
     next(err);
   }

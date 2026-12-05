@@ -5,6 +5,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { createNotification } from './auditService.js';
 import { readPrivateDocumentBytes } from './documentStorageService.js';
 import { extractPurchaseInvoiceWithGemini } from './geminiInvoiceService.js';
+import { recordAiUsage } from './aiTelemetryService.js';
 
 const QUEUE_NAME = 'purchase-invoice-ocr';
 
@@ -15,10 +16,11 @@ let queueMode = 'MYSQL_WORKER';
 
 const localQueue = [];
 let activeWorkers = 0;
-const MAX_LOCAL_CONCURRENCY = 2;
+const MAX_LOCAL_CONCURRENCY = 5;
 
 async function updateBatchProgress(batchId) {
   if (!batchId) return;
+  const [prevBatch] = await query(`SELECT company_id, user_id, status FROM ai_scan_batches WHERE id = ? LIMIT 1`, [batchId]);
   const rows = await query(
     `SELECT
        COUNT(*) AS total,
@@ -40,6 +42,18 @@ async function updateBatchProgress(batchId) {
     `UPDATE ai_scan_batches SET total_files = ?, completed_files = ?, failed_files = ?, status = ? WHERE id = ?`,
     [r.total, r.completed, r.failed, status, batchId]
   );
+
+  // Notify once when all invoices in a bulk batch finish background processing.
+  if (prevBatch && !['COMPLETED', 'PARTIAL', 'FAILED'].includes(prevBatch.status) && ['COMPLETED', 'PARTIAL', 'FAILED'].includes(status)) {
+    await createNotification({
+      companyId: prevBatch.company_id,
+      userId: prevBatch.user_id,
+      category: 'AI_SCAN',
+      title: status === 'COMPLETED' ? 'Bulk AI bill batch complete' : 'Bulk AI bill batch finished',
+      message: `${Number(r.completed || 0)} of ${Number(r.total)} bill(s) ready for review${Number(r.failed) > 0 ? ` (${Number(r.failed)} failed — credits refunded)` : ''}.`,
+      linkPath: '/purchases/scanner',
+    });
+  }
 }
 
 export async function processScanJob(scanId) {
@@ -51,7 +65,7 @@ export async function processScanJob(scanId) {
   if (!claim.affectedRows) return { skipped: true };
 
   const scans = await query(
-    `SELECT s.*, c.gstin AS company_gstin, c.state_code AS company_state_code
+    `SELECT s.*, c.owner_user_id, c.gstin AS company_gstin, c.state_code AS company_state_code
      FROM ai_bill_scans s
      JOIN companies c ON c.id = s.company_id
      WHERE s.id = ? LIMIT 1`,
@@ -59,6 +73,7 @@ export async function processScanJob(scanId) {
   );
   if (!scans.length) return { skipped: true };
   const scan = scans[0];
+  const governingUserId = scan.owner_user_id || scan.user_id;
   if (scan.batch_id) {
     await updateBatchProgress(scan.batch_id);
   }
@@ -74,10 +89,31 @@ export async function processScanJob(scanId) {
     });
 
     const extracted = result.extracted_invoice;
-    const vendors = await query(
-      `SELECT id, name, gstin, state_code FROM parties WHERE company_id = ? AND type IN ('VENDOR','BOTH')`,
-      [scan.company_id]
-    );
+    const [vendors, catalogItems] = await Promise.all([
+      query(
+        `SELECT id, name, gstin, state_code FROM parties WHERE company_id = ? AND type IN ('VENDOR','BOTH')`,
+        [scan.company_id]
+      ),
+      query(
+        `SELECT id, name, hsn_sac, unit FROM items WHERE company_id = ?`,
+        [scan.company_id]
+      ),
+    ]);
+    const itemByKey = new Map();
+    for (const c of catalogItems) {
+      const lower = String(c.name || '').trim().toLowerCase();
+      if (lower) {
+        itemByKey.set(lower, c);
+        itemByKey.set(lower.replace(/s$/, ''), c);
+      }
+    }
+    if (Array.isArray(extracted.items)) {
+      extracted.items = extracted.items.map((it) => {
+        const key = String(it.itemName || '').trim().toLowerCase();
+        const match = itemByKey.get(key) || itemByKey.get(key.replace(/s$/, '')) || null;
+        return match ? { ...it, itemId: match.id, matchedItemName: match.name } : it;
+      });
+    }
     const exGstin = (extracted.vendorGstin || '').trim().toUpperCase();
     const exName = (extracted.vendorName || '').trim().toLowerCase();
     const matchedVendor =
@@ -101,7 +137,9 @@ export async function processScanJob(scanId) {
     if (postDuplicateNote) warnings.push(postDuplicateNote);
 
     const telemetry = result.model_telemetry || {};
-    const actualPages = Math.max(1, Number(result.page_count || scan.page_count || 1));
+    // Strictly enforce 1 credit per single image; multi-page credit scaling applies only to PDFs.
+    const isImage = String(scan.file_mime || '').startsWith('image/');
+    const actualPages = isImage ? 1 : Math.max(1, Number(result.page_count || scan.page_count || 1));
 
     await withTransaction(async (conn) => {
       await conn.execute(
@@ -154,25 +192,40 @@ export async function processScanJob(scanId) {
         ]
       );
 
-      // Reconcile actual PDF page credits vs estimated page credits
+      // Reconcile actual PDF page credits vs estimated page credits on the company's governing subscription
       const creditDelta = actualPages - Number(scan.credits_used || 1);
       if (creditDelta !== 0) {
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = ? WHERE id = ?`, [actualPages, scan.id]);
         await conn.execute(
-          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used + ?) WHERE user_id = ? AND status = 'ACTIVE'`,
-          [creditDelta, scan.user_id]
+          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used + ?)
+           WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1`,
+          [creditDelta, governingUserId]
         );
       }
     });
 
-    await createNotification({
+    await recordAiUsage({
       companyId: scan.company_id,
       userId: scan.user_id,
-      category: 'AI_SCAN',
-      title: 'Purchase bill extracted & ready for review',
-      message: `${scan.file_name} (${actualPages} page${actualPages > 1 ? 's' : ''}) processed via TechX AI Engine.`,
-      linkPath: '/purchases/scanner',
+      requestType: 'BILL_SCAN',
+      provider: String(result.processing_path || '').includes('OPENAI') ? 'openai' : 'gemini',
+      modelId: telemetry.model_id || null,
+      creditsUsed: actualPages,
+      totalTokens: telemetry.total_tokens || 0,
+      status: 'SUCCESS',
+      sourceScanId: scan.id,
     });
+
+    if (!scan.batch_id) {
+      await createNotification({
+        companyId: scan.company_id,
+        userId: scan.user_id,
+        category: 'AI_SCAN',
+        title: 'Purchase bill extracted & ready for review',
+        message: `${scan.file_name} (${actualPages} credit${actualPages > 1 ? 's' : ''}) processed via TechX AI Engine.`,
+        linkPath: '/purchases/scanner',
+      });
+    }
   } catch (err) {
     console.error('[TechX AI Scan Error]', err.message);
     const safeMsg =
@@ -186,11 +239,32 @@ export async function processScanJob(scanId) {
       );
       if (Number(scan.credits_used || 0) > 0) {
         await conn.execute(
-          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE user_id = ? AND status = 'ACTIVE'`,
-          [scan.credits_used, scan.user_id]
+          `UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?)
+           WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1`,
+          [scan.credits_used, governingUserId]
         );
         await conn.execute(`UPDATE ai_bill_scans SET credits_used = 0 WHERE id = ?`, [scan.id]);
       }
+    });
+    if (!scan.batch_id) {
+      await createNotification({
+        companyId: scan.company_id,
+        userId: scan.user_id,
+        category: 'AI_SCAN',
+        title: 'AI bill scan failed (credit refunded)',
+        message: `${scan.file_name} could not be processed. Reserved AI credit has been refunded.`,
+        linkPath: '/purchases/scanner',
+      });
+    }
+    await recordAiUsage({
+      companyId: scan.company_id,
+      userId: scan.user_id,
+      requestType: 'BILL_SCAN',
+      provider: 'ai',
+      creditsUsed: 0,
+      totalTokens: 0,
+      status: 'FAILED',
+      sourceScanId: scan.id,
     });
   } finally {
     await updateBatchProgress(scan.batch_id);
@@ -239,7 +313,9 @@ export async function initOcrQueue() {
     }
   }
 
-  const stale = await query(`SELECT id FROM ai_bill_scans WHERE status = 'QUEUED' ORDER BY id ASC LIMIT 50`);
+  // Recover jobs interrupted mid-processing across server restarts, then drain queued jobs.
+  await query(`UPDATE ai_bill_scans SET status = 'QUEUED' WHERE status = 'PROCESSING'`);
+  const stale = await query(`SELECT id FROM ai_bill_scans WHERE status = 'QUEUED' ORDER BY id ASC LIMIT 500`);
   for (const row of stale) {
     await enqueueScanJob(row.id);
   }

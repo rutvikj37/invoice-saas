@@ -8,6 +8,8 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 export const env = {
   port: Number(process.env.PORT || 5500),
+  // Interface to listen on. Use 127.0.0.1 in production behind a reverse proxy.
+  host: process.env.HOST || '0.0.0.0',
   nodeEnv: process.env.NODE_ENV || 'development',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5573',
   db: {
@@ -16,15 +18,23 @@ export const env = {
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'techx_invoice_ai',
+    // Optional unix socket (e.g. /var/run/mysqld/mysqld.sock). When set it is used
+    // instead of host/port, which lets caching_sha2_password work without TLS.
+    socket: process.env.DB_SOCKET || '',
   },
   jwtSecret: process.env.JWT_SECRET || 'techx_invoice_ai_dev_secret_key_change_me',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
   geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
+  openaiApiKey: process.env.OPENAI_API_KEY || '',
+  openaiModel: process.env.OPENAI_MODEL || 'gpt-4o',
+  aiProvider: String(process.env.AI_PROVIDER || '').trim().toLowerCase(),
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  resendApiKey: process.env.RESEND_API_KEY || '',
+  resendFrom: process.env.RESEND_FROM || '',
   smtp: {
     host: process.env.SMTP_HOST || 'smtp.hostinger.com',
     port: Number(process.env.SMTP_PORT || 465),

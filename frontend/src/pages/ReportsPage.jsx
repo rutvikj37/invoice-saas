@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Download, FileCode2, FileJson, Info } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, FileCode2, FileJson, FileUp, Info } from 'lucide-react';
+import { apiRequest, openBlob } from '../api/client.js';
+import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { BusinessReports } from '../components/reports/BusinessReports.jsx';
 
 function triggerDownload(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -13,9 +15,98 @@ function triggerDownload(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
-export function ReportsPage() {
+function GstReports() {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('GSTR1'); // GSTR1 | GSTR3B | HSN | SALES | PURCHASES
+  const [tab, setTab] = useState('GSTR1'); // GSTR1 | GSTR3B | GSTR2B | HSN | SALES | PURCHASES
+  const [g2bFrom, setG2bFrom] = useState('');
+  const [g2bTo, setG2bTo] = useState('');
+  const [g2bBusy, setG2bBusy] = useState(false);
+  const [g2bErr, setG2bErr] = useState('');
+  const [g2bResult, setG2bResult] = useState(null);
+  const [g2bFilter, setG2bFilter] = useState('ALL');
+  const [zipBusy, setZipBusy] = useState(false);
+
+  const g2bFilteredRows = useMemo(() => {
+    const rows = g2bResult?.rows || [];
+    if (g2bFilter === 'ALL') return rows;
+    return rows.filter((r) => r.status === g2bFilter);
+  }, [g2bResult, g2bFilter]);
+
+  const handleGstr2bUpload = async (file) => {
+    if (!file) return;
+    setG2bErr('');
+    setG2bBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (g2bFrom) fd.append('fromDate', g2bFrom);
+      if (g2bTo) fd.append('toDate', g2bTo);
+      const res = await apiRequest('/reports/gstr2b/reconcile', {
+        method: 'POST',
+        body: fd,
+        isFormData: true,
+      });
+      setG2bResult(res);
+    } catch (err) {
+      setG2bErr(err.message);
+    } finally {
+      setG2bBusy(false);
+    }
+  };
+
+  const handleRunSample2b = async () => {
+    setG2bErr('');
+    setG2bBusy(true);
+    try {
+      const sampleRows = (data?.purchaseRegister || []).slice(0, 5).map((r) => ({
+        gstin: r.vendor_gstin || '27AABCB3456D1Z4',
+        supplierName: r.vendor_name,
+        invoiceNumber: r.vendor_invoice_no,
+        invoiceDate: String(r.bill_date || '').slice(0, 10),
+        taxable: Number(r.taxable_total || 0),
+        cgst: Number(r.cgst_total || 0),
+        sgst: Number(r.sgst_total || 0),
+        igst: Number(r.igst_total || 0),
+        grandTotal: Number(r.grand_total || 0),
+      }));
+      sampleRows.push({
+        gstin: '27AAACT9999K1Z2',
+        supplierName: 'Sample Unrecorded Supplier Pvt Ltd',
+        invoiceNumber: 'SUP/25-26/884',
+        invoiceDate: new Date().toISOString().slice(0, 10),
+        taxable: 10000,
+        cgst: 900,
+        sgst: 900,
+        igst: 0,
+        grandTotal: 11800,
+      });
+      const res = await apiRequest('/reports/gstr2b/reconcile', {
+        method: 'POST',
+        body: {
+          rows: sampleRows,
+          fromDate: g2bFrom || undefined,
+          toDate: g2bTo || undefined,
+        },
+      });
+      setG2bResult(res);
+    } catch (err) {
+      setG2bErr(err.message);
+    } finally {
+      setG2bBusy(false);
+    }
+  };
+
+  const exportG2bCsv = () => {
+    if (!g2bResult?.rows?.length) return;
+    const header = 'Status,GSTIN,Supplier,Invoice No,Date,2B Taxable,2B ITC,Book Bill #,Book Taxable,Book ITC,ITC Variance\n';
+    const body = g2bResult.rows
+      .map(
+        (r) =>
+          `"${r.status}","${r.gstin || ''}","${r.supplierName || ''}","${r.invoiceNumber || ''}","${r.invoiceDate || ''}",${r.twoBTaxable},${r.twoBItc},"${r.bookBillNumber || ''}",${r.bookTaxable},${r.bookItc},${r.itcVariance}`
+      )
+      .join('\n');
+    triggerDownload(header + body, 'techx-gstr2b-reconciliation.csv', 'text/csv;charset=utf-8;');
+  };
 
   useEffect(() => {
     apiRequest('/reports/gstr1').then(setData).catch(() => {});
@@ -31,9 +122,25 @@ export function ReportsPage() {
     triggerDownload(jsonText, 'techx-gstr1-export.json', 'application/json;charset=utf-8;');
   };
 
+  const exportEinvoiceJson = async () => {
+    const jsonText = await apiRequest('/reports/export/einvoice', { rawText: true });
+    triggerDownload(jsonText, 'techx-einvoice-irn.json', 'application/json;charset=utf-8;');
+  };
+
   const exportTallyXml = async () => {
     const xml = await apiRequest('/reports/export/tally-xml', { rawText: true });
-    triggerDownload(xml, 'techx-tally-vouchers.xml', 'application/xml;charset=utf-8;');
+    triggerDownload(xml, 'techx-tally-prime-vouchers.xml', 'application/xml;charset=utf-8;');
+  };
+
+  const exportInvoicesZip = async () => {
+    setZipBusy(true);
+    try {
+      await openBlob('/reports/export/invoices-zip', 'techx-finalized-invoices.zip');
+    } catch (err) {
+      alert(err.message || 'Unable to export PDF ZIP.');
+    } finally {
+      setZipBusy(false);
+    }
   };
 
   if (!data) return <div className="py-12 text-center text-light-on-surface-variant">Loading GST reports...</div>;
@@ -49,7 +156,7 @@ export function ReportsPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="font-headline text-headline-lg">GST & Business Reports</h1>
+          <h2 className="font-headline text-headline-md">GST Returns</h2>
           <p className="text-body-md text-light-on-surface-variant">
             GSTR-1, GSTR-3B ITC offset, HSN Table 12 summary, GST portal JSON, and Tally XML exports.
           </p>
@@ -64,8 +171,19 @@ export function ReportsPage() {
           <button type="button" onClick={exportGstr1Json} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <FileJson className="w-4 h-4 text-light-primary" /> GSTR-1 JSON
           </button>
+          <button type="button" onClick={exportEinvoiceJson} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
+            <FileJson className="w-4 h-4 text-light-primary" /> e-Invoice (IRN) JSON
+          </button>
           <button type="button" onClick={exportTallyXml} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-            <FileCode2 className="w-4 h-4" /> Tally XML
+            <FileCode2 className="w-4 h-4" /> Tally Prime XML
+          </button>
+          <button
+            type="button"
+            disabled={zipBusy}
+            onClick={exportInvoicesZip}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md disabled:opacity-60"
+          >
+            <Download className="w-4 h-4 text-light-primary" /> {zipBusy ? 'Zipping PDFs...' : 'All PDFs (ZIP)'}
           </button>
         </div>
       </div>
@@ -100,6 +218,7 @@ export function ReportsPage() {
         {[
           { id: 'GSTR1', label: 'GSTR-1 Categories' },
           { id: 'GSTR3B', label: 'GSTR-3B Summary' },
+          { id: 'GSTR2B', label: 'GSTR-2B Reconcile' },
           { id: 'HSN', label: `HSN Summary (${hsnList.length})` },
           { id: 'SALES', label: `Sales (${data.salesRegister.length})` },
           { id: 'PURCHASES', label: `Purchases (${data.purchaseRegister.length})` },
@@ -116,7 +235,7 @@ export function ReportsPage() {
       </div>
 
       {tab === 'GSTR1' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -145,7 +264,7 @@ export function ReportsPage() {
       )}
 
       {tab === 'GSTR3B' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -184,7 +303,7 @@ export function ReportsPage() {
       )}
 
       {tab === 'HSN' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -223,7 +342,7 @@ export function ReportsPage() {
       )}
 
       {tab === 'SALES' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -250,7 +369,7 @@ export function ReportsPage() {
       )}
 
       {tab === 'PURCHASES' && (
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -279,6 +398,178 @@ export function ReportsPage() {
           </table>
         </div>
       )}
+
+      {tab === 'GSTR2B' && (
+        <div className="flex flex-col gap-4">
+          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 flex flex-col gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-title text-title-md">GSTR-2B ITC Reconciliation</h3>
+                <p className="text-body-sm text-light-on-surface-variant">
+                  Upload official GSTN GSTR-2B JSON or Excel/CSV to match supplier invoices against your approved Purchase Bills.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={g2bFrom}
+                  onChange={(e) => setG2bFrom(e.target.value)}
+                  className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+                  title="Optional books From Date"
+                />
+                <input
+                  type="date"
+                  value={g2bTo}
+                  onChange={(e) => setG2bTo(e.target.value)}
+                  className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+                  title="Optional books To Date"
+                />
+                <label className="h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 cursor-pointer">
+                  <FileUp className="w-4 h-4" />
+                  <span>{g2bBusy ? 'Matching...' : 'Upload GSTR-2B (.json / .xlsx / .csv)'}</span>
+                  <input
+                    type="file"
+                    accept=".json,.csv,.xlsx,application/json,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleGstr2bUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={g2bBusy}
+                  onClick={handleRunSample2b}
+                  className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-sm"
+                >
+                  Run Sample Demo
+                </button>
+                {g2bResult?.rows?.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={exportG2bCsv}
+                    className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-sm inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export CSV
+                  </button>
+                )}
+              </div>
+            </div>
+            {g2bErr && <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{g2bErr}</div>}
+          </div>
+
+          {g2bResult && (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4">
+                  <div className="text-label-sm font-label text-light-on-surface-variant">Matched Invoices</div>
+                  <div className="font-headline text-headline-md text-success mt-1 tabular-nums">{g2bResult.summary.matchedCount}</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4">
+                  <div className="text-label-sm font-label text-light-on-surface-variant">Amount Mismatch</div>
+                  <div className="font-headline text-headline-md text-warning mt-1 tabular-nums">{g2bResult.summary.mismatchCount}</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4">
+                  <div className="text-label-sm font-label text-light-on-surface-variant">Missing in Books / 2B</div>
+                  <div className="font-headline text-headline-md mt-1 tabular-nums">
+                    {g2bResult.summary.missingInBooksCount} / {g2bResult.summary.missingIn2bCount}
+                  </div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4">
+                  <div className="text-label-sm font-label text-light-on-surface-variant">ITC at Risk / Variance</div>
+                  <div className="font-headline text-headline-md text-light-error mt-1 tabular-nums">{formatINR(g2bResult.summary.itcAtRisk)}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'ALL', label: `All (${g2bResult.rows.length})` },
+                  { id: 'MATCHED', label: `Matched (${g2bResult.summary.matchedCount})` },
+                  { id: 'AMOUNT_MISMATCH', label: `Mismatch (${g2bResult.summary.mismatchCount})` },
+                  { id: 'MISSING_IN_BOOKS', label: `Missing in Books (${g2bResult.summary.missingInBooksCount})` },
+                  { id: 'MISSING_IN_2B', label: `Missing in 2B (${g2bResult.summary.missingIn2bCount})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setG2bFilter(f.id)}
+                    className={`h-8 px-3 rounded-full text-label-sm font-label border ${
+                      g2bFilter === f.id
+                        ? 'bg-light-primary text-light-on-primary border-light-primary'
+                        : 'bg-light-surface text-light-on-surface-variant border-light-outline-variant'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
+                <table className="w-full text-left border-collapse text-body-sm">
+                  <thead className="bg-light-surface-container border-b border-light-outline-variant text-label-sm font-label text-light-on-surface-variant">
+                    <tr>
+                      <th className="p-3">Status</th>
+                      <th className="p-3">Supplier & GSTIN</th>
+                      <th className="p-3">Supplier Inv #</th>
+                      <th className="p-3">Book Bill #</th>
+                      <th className="p-3 text-right">2B ITC</th>
+                      <th className="p-3 text-right">Book ITC</th>
+                      <th className="p-3 text-right">Variance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline-variant">
+                    {g2bFilteredRows.length === 0 ? (
+                      <tr><td colSpan={7} className="p-6 text-center text-light-on-surface-variant">No rows match this status.</td></tr>
+                    ) : (
+                      g2bFilteredRows.map((r, i) => (
+                        <tr key={i}>
+                          <td className="p-3">
+                            <Badge variant={r.status === 'MATCHED' ? 'success' : r.status === 'AMOUNT_MISMATCH' ? 'warning' : 'error'}>
+                              {r.status.replace(/_/g, ' ')}
+                            </Badge>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-medium">{r.supplierName || '—'}</div>
+                            <div className="font-mono text-mono-sm text-light-outline">{r.gstin || '—'}</div>
+                          </td>
+                          <td className="p-3 font-mono text-mono-sm">{r.invoiceNumber}</td>
+                          <td className="p-3 font-mono text-mono-sm">{r.bookBillNumber || '—'}</td>
+                          <td className="p-3 text-right tabular-nums">{formatINR(r.twoBItc)}</td>
+                          <td className="p-3 text-right tabular-nums">{formatINR(r.bookItc)}</td>
+                          <td className="p-3 text-right tabular-nums font-medium">{formatINR(r.itcVariance)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+export function ReportsPage() {
+  const [view, setView] = useState('BUSINESS');
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+        <div>
+          <h1 className="font-headline text-headline-lg">Reports</h1>
+          <p className="text-body-md text-light-on-surface-variant">22 business reports plus GST returns (GSTR-1, GSTR-3B, HSN) and Tally / portal exports.</p>
+        </div>
+        <div className="inline-flex rounded-md bg-light-surface-container p-1 text-label-md" role="tablist">
+          {[['BUSINESS', 'Business reports'], ['GST', 'GST returns & exports']].map(([v, l]) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-sm ${view === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {view === 'BUSINESS' ? <BusinessReports /> : <GstReports />}
     </div>
   );
 }

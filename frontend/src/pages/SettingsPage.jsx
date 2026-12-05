@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
+  Coins,
+  Palette,
+  PenLine,
   ExternalLink,
   Hash,
   Image as ImageIcon,
@@ -22,6 +25,15 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
+import {
+  AddressSection,
+  CurrencyFormatTab,
+  DesignTab,
+  EmailTemplateSection,
+  RoleGuide,
+  SeriesSection,
+  SignatureTab,
+} from '../components/settings/AdvancedSettings.jsx';
 import { formatDate, INDIAN_STATES } from '../utils/format.js';
 import {
   buildWhatsAppMessage,
@@ -38,9 +50,10 @@ function previewDocNumber(prefix, seq, financialYear, digits) {
 }
 
 export function SettingsPage() {
-  const { company, setCompany } = useAuth();
+  const { company, setCompany, can, user } = useAuth();
+  const canManage = can('settings.manage');
   const { theme, setTheme } = useTheme();
-  const [tab, setTab] = useState('NUMBERING'); // PROFILE | NUMBERING | BANK | TEAM | SECURITY
+  const [tab, setTab] = useState(can('settings.manage') ? 'NUMBERING' : 'SECURITY');
   const [form, setForm] = useState(company || {});
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -264,28 +277,45 @@ export function SettingsPage() {
 
   const padZeroExample = String(1).padStart(Math.min(6, Math.max(1, Number(form.number_digits || 3))), '0');
 
-  const navItems = [
-    { id: 'PROFILE', label: 'Company profile', icon: Building2 },
-    { id: 'NUMBERING', label: 'Numbering & terms', icon: Hash },
-    { id: 'BANK', label: 'Bank details', icon: Landmark },
-    { id: 'EMAIL', label: 'Email', icon: Mail },
-    { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle },
-    { id: 'TEAM', label: 'Team', icon: Users },
-    { id: 'SECURITY', label: 'My account', icon: Shield },
+  const saveNow = () => handleSaveCompany({ preventDefault() {} });
+
+  const handleMemberUpdate = async (memberId, patch) => {
+    setErrorMsg('');
+    try {
+      await apiRequest(`/company/team/${memberId}`, { method: 'PATCH', body: patch });
+      const res = await apiRequest('/company/team');
+      setMembers(res.members || []);
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const allNavItems = [
+    { id: 'PROFILE', label: 'Company profile', icon: Building2, manage: true },
+    { id: 'NUMBERING', label: 'Numbering & terms', icon: Hash, manage: true },
+    { id: 'FORMAT', label: 'Currency & format', icon: Coins, manage: true },
+    { id: 'DESIGN', label: 'Invoice design', icon: Palette, manage: true },
+    { id: 'SIGNATURE', label: 'Signature', icon: PenLine, manage: true },
+    { id: 'BANK', label: 'Bank details', icon: Landmark, manage: true },
+    { id: 'EMAIL', label: 'Email', icon: Mail, manage: true },
+    { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle, manage: true },
+    { id: 'TEAM', label: 'Team & roles', icon: Users, manage: true },
+    { id: 'SECURITY', label: 'My account', icon: Shield, manage: false },
   ];
+  const navItems = allNavItems.filter((n) => !n.manage || canManage);
 
   const fieldCls =
-    'h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-900 placeholder:text-slate-400';
-  const labelCls = 'text-[12px] font-medium text-slate-700';
+    'h-9 px-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px] text-light-on-surface placeholder:text-light-outline';
+  const labelCls = 'text-[12px] font-medium text-light-on-surface-variant';
 
   return (
-    <div className="max-w-5xl mx-auto flex flex-col gap-5">
+    <div className={`${tab === 'DESIGN' ? 'max-w-7xl' : 'max-w-5xl'} mx-auto flex flex-col gap-5`}>
       <div>
-        <h1 className="font-headline text-[20px] leading-tight font-semibold text-slate-900">
+        <h1 className="font-headline text-[20px] leading-tight font-semibold text-light-on-surface">
           Company settings
         </h1>
-        <p className="text-[12.5px] text-slate-500 mt-0.5">
-          Details printed on your documents
+        <p className="text-[12.5px] text-light-outline mt-0.5">
+          {canManage ? 'Details printed on your documents' : 'Your role can manage only your own account here. Ask the workspace owner to change company settings.'}
         </p>
       </div>
 
@@ -302,11 +332,11 @@ export function SettingsPage() {
                 onClick={() => setTab(item.id)}
                 className={`flex items-center gap-2 px-3 py-2 rounded-lg text-[12.5px] text-left whitespace-nowrap transition-all ${
                   active
-                    ? 'bg-white text-brand-crimson font-semibold border border-slate-200/80 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70 font-medium'
+                    ? 'bg-light-surface-container-lowest text-brand-crimson font-semibold border border-light-outline-variant/80 shadow-sm'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-lowest/70 font-medium'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-brand-crimson' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-brand-crimson' : 'text-light-outline'}`} />
                 <span>{item.label}</span>
               </button>
             );
@@ -330,15 +360,15 @@ export function SettingsPage() {
           {tab === 'NUMBERING' && (
             <form
               onSubmit={handleSaveCompany}
-              className="bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
+              className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
             >
-              <p className="text-[12.5px] text-slate-500 leading-relaxed">
+              <p className="text-[12.5px] text-light-outline leading-relaxed">
                 Document numbers are assigned automatically from these prefixes — use{' '}
-                <code className="font-mono text-[11.5px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                <code className="font-mono text-[11.5px] bg-light-surface-container text-light-on-surface-variant px-1.5 py-0.5 rounded">
                   {'{FY}'}
                 </code>{' '}
                 for the financial year (e.g. 2026-27). Numbering restarts at{' '}
-                <code className="font-mono text-[11.5px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                <code className="font-mono text-[11.5px] bg-light-surface-container text-light-on-surface-variant px-1.5 py-0.5 rounded">
                   {padZeroExample}
                 </code>{' '}
                 every April when the FY changes.
@@ -353,8 +383,8 @@ export function SettingsPage() {
                     onChange={(e) => setForm({ ...form, invoice_prefix: e.target.value })}
                     className={`${fieldCls} font-mono`}
                   />
-                  <span className="text-[11.5px] text-slate-500">
-                    Next: <span className="font-mono text-slate-700">{nextInvoicePreview}</span>
+                  <span className="text-[11.5px] text-light-outline">
+                    Next: <span className="font-mono text-light-on-surface-variant">{nextInvoicePreview}</span>
                   </span>
                 </label>
 
@@ -366,8 +396,8 @@ export function SettingsPage() {
                     onChange={(e) => setForm({ ...form, quotation_prefix: e.target.value })}
                     className={`${fieldCls} font-mono`}
                   />
-                  <span className="text-[11.5px] text-slate-500">
-                    Next: <span className="font-mono text-slate-700">{nextQuotePreview}</span>
+                  <span className="text-[11.5px] text-light-outline">
+                    Next: <span className="font-mono text-light-on-surface-variant">{nextQuotePreview}</span>
                   </span>
                 </label>
 
@@ -459,9 +489,9 @@ export function SettingsPage() {
                   rows={4}
                   value={form.invoice_terms || ''}
                   onChange={(e) => setForm({ ...form, invoice_terms: e.target.value })}
-                  className="p-3.5 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-900 leading-relaxed resize-y"
+                  className="p-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px] text-light-on-surface leading-relaxed resize-y"
                 />
-                <span className="text-[11.5px] text-slate-400">One per line</span>
+                <span className="text-[11.5px] text-light-outline">One per line</span>
               </label>
 
               <label className="flex flex-col gap-1.5">
@@ -470,68 +500,70 @@ export function SettingsPage() {
                   rows={4}
                   value={form.quotation_terms || ''}
                   onChange={(e) => setForm({ ...form, quotation_terms: e.target.value })}
-                  className="p-3.5 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-900 leading-relaxed resize-y"
+                  className="p-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13px] text-light-on-surface leading-relaxed resize-y"
                 />
-                <span className="text-[11.5px] text-slate-400">One per line</span>
+                <span className="text-[11.5px] text-light-outline">One per line</span>
               </label>
 
               {/* RESET NUMBER SEQUENCE CARD */}
-              <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 flex flex-col gap-3">
-                <div className="text-[11.5px] font-bold tracking-wider text-slate-700 uppercase">
+              <div className="bg-light-surface/80 border border-light-outline-variant rounded-xl p-4 flex flex-col gap-3">
+                <div className="text-[11.5px] font-bold tracking-wider text-light-on-surface-variant uppercase">
                   RESET NUMBER SEQUENCE
                 </div>
-                <p className="text-[12px] text-slate-500 leading-relaxed">
+                <p className="text-[12px] text-light-outline leading-relaxed">
                   Use this when going live so the next document starts from{' '}
-                  <code className="font-mono bg-white border border-slate-200 px-1 py-0.5 rounded text-[11px]">
+                  <code className="font-mono bg-light-surface-container-lowest border border-light-outline-variant px-1 py-0.5 rounded text-[11px]">
                     .../{padZeroExample}
                   </code>
                   . Existing documents keep their numbers. If{' '}
-                  <code className="font-mono bg-white border border-slate-200 px-1 py-0.5 rounded text-[11px]">
+                  <code className="font-mono bg-light-surface-container-lowest border border-light-outline-variant px-1 py-0.5 rounded text-[11px]">
                     {padZeroExample}
                   </code>{' '}
                   already exists, the next free number is used — delete test documents first if you need a clean{' '}
-                  <code className="font-mono bg-white border border-slate-200 px-1 py-0.5 rounded text-[11px]">
+                  <code className="font-mono bg-light-surface-container-lowest border border-light-outline-variant px-1 py-0.5 rounded text-[11px]">
                     {padZeroExample}
                   </code>
                   .
                 </p>
 
-                <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-[13px] font-semibold text-slate-900">Invoices</div>
-                    <div className="text-[12px] text-slate-500">
-                      Next would be <span className="font-mono text-slate-700">{nextInvoicePreview}</span>
+                    <div className="text-[13px] font-semibold text-light-on-surface">Invoices</div>
+                    <div className="text-[12px] text-light-outline">
+                      Next would be <span className="font-mono text-light-on-surface-variant">{nextInvoicePreview}</span>
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={resetting === 'INVOICE'}
                     onClick={() => handleResetSequence('INVOICE')}
-                    className="h-8 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12.5px] font-medium text-slate-700 inline-flex items-center gap-1.5"
+                    className="h-8 px-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface text-[12.5px] font-medium text-light-on-surface-variant inline-flex items-center gap-1.5"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reset to {padZeroExample}
                   </button>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-[13px] font-semibold text-slate-900">Quotations</div>
-                    <div className="text-[12px] text-slate-500">
-                      Next would be <span className="font-mono text-slate-700">{nextQuotePreview}</span>
+                    <div className="text-[13px] font-semibold text-light-on-surface">Quotations</div>
+                    <div className="text-[12px] text-light-outline">
+                      Next would be <span className="font-mono text-light-on-surface-variant">{nextQuotePreview}</span>
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={resetting === 'QUOTATION'}
                     onClick={() => handleResetSequence('QUOTATION')}
-                    className="h-8 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12.5px] font-medium text-slate-700 inline-flex items-center gap-1.5"
+                    className="h-8 px-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface text-[12.5px] font-medium text-light-on-surface-variant inline-flex items-center gap-1.5"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reset to {padZeroExample}
                   </button>
                 </div>
               </div>
+
+              <SeriesSection form={form} setForm={setForm} fieldCls={fieldCls} labelCls={labelCls} preview={(prefix, seq) => previewDocNumber(prefix, seq || 1, form.financial_year, form.number_digits)} />
 
               <div className="flex justify-end pt-1">
                 <button
@@ -549,7 +581,7 @@ export function SettingsPage() {
           {tab === 'PROFILE' && (
             <form
               onSubmit={handleSaveCompany}
-              className="bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
+              className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="flex flex-col gap-1.5">
@@ -571,8 +603,8 @@ export function SettingsPage() {
                     className={`${fieldCls} font-mono`}
                   />
                   {form.gstin?.length >= 12 && (
-                    <span className="text-[11.5px] text-slate-500">
-                      PAN derived: <span className="font-mono text-slate-700">{form.gstin.slice(2, 12)}</span>
+                    <span className="text-[11.5px] text-light-outline">
+                      PAN derived: <span className="font-mono text-light-on-surface-variant">{form.gstin.slice(2, 12)}</span>
                     </span>
                   )}
                 </label>
@@ -628,28 +660,28 @@ export function SettingsPage() {
                     rows={2}
                     value={form.address || ''}
                     onChange={(e) => setForm({ ...form, address: e.target.value })}
-                    className="p-3.5 rounded-lg border border-slate-200 bg-white text-[13.5px] text-slate-900"
+                    className="p-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[13.5px] text-light-on-surface"
                   />
                 </label>
 
-                <div className="sm:col-span-2 p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="sm:col-span-2 p-4 rounded-xl border border-light-outline-variant bg-light-surface/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
-                    <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                    <div className="w-16 h-16 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-center overflow-hidden shrink-0">
                       {form.logo_url ? (
                         <img src={form.logo_url} alt="Company Logo" className="w-full h-full object-contain p-1" />
                       ) : (
-                        <ImageIcon className="w-6 h-6 text-slate-300" />
+                        <ImageIcon className="w-6 h-6 text-light-outline" />
                       )}
                     </div>
                     <div>
-                      <div className="text-[12.5px] font-semibold text-slate-800">Company Logo</div>
-                      <div className="text-[11.5px] text-slate-500">
+                      <div className="text-[12.5px] font-semibold text-light-on-surface">Company Logo</div>
+                      <div className="text-[11.5px] text-light-outline">
                         PNG, JPG, or WEBP (max 2 MB). Printed on the top-right of every Tax Invoice & Quotation.
                       </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <label className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12.5px] font-medium text-slate-700 inline-flex items-center gap-1.5 cursor-pointer">
+                    <label className="h-9 px-3.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface text-[12.5px] font-medium text-light-on-surface-variant inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
                       <span>{uploadingLogo ? 'Uploading...' : form.logo_url ? 'Change Logo' : 'Upload Logo'}</span>
                       <input
@@ -668,7 +700,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         onClick={handleRemoveLogo}
-                        className="h-9 px-3 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-[12.5px] font-medium text-red-700 inline-flex items-center gap-1"
+                        className="h-9 px-3 rounded-lg border border-red-200 bg-light-surface-container-lowest hover:bg-red-50 text-[12.5px] font-medium text-red-700 inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Remove
                       </button>
@@ -698,6 +730,8 @@ export function SettingsPage() {
                 </label>
               </div>
 
+              <AddressSection form={form} setForm={setForm} fieldCls={fieldCls} labelCls={labelCls} />
+
               <div className="flex justify-end pt-1">
                 <button
                   type="submit"
@@ -710,13 +744,17 @@ export function SettingsPage() {
             </form>
           )}
 
+          {tab === 'FORMAT' && <CurrencyFormatTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
+          {tab === 'DESIGN' && <DesignTab form={form} setForm={setForm} saving={saving} onSave={saveNow} labelCls={labelCls} />}
+          {tab === 'SIGNATURE' && <SignatureTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
+
           {/* BANK DETAILS */}
           {tab === 'BANK' && (
             <form
               onSubmit={handleSaveCompany}
-              className="bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
+              className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
             >
-              <p className="text-[12.5px] text-slate-500">
+              <p className="text-[12.5px] text-light-outline">
                 Printed in the Bank Details box on every Tax Invoice and public payment link.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -726,7 +764,7 @@ export function SettingsPage() {
                     type="text"
                     disabled
                     value={(form.legal_name || '').toUpperCase()}
-                    className="h-10 px-3.5 rounded-lg border border-slate-200 bg-slate-50 text-[13.5px] text-slate-600"
+                    className="h-10 px-3.5 rounded-lg border border-light-outline-variant bg-light-surface text-[13.5px] text-light-on-surface-variant"
                   />
                 </label>
 
@@ -782,12 +820,24 @@ export function SettingsPage() {
                   />
                 </label>
 
-                <label className="sm:col-span-2 flex flex-col gap-1.5">
-                  <span className={labelCls}>UPI ID (Invoice QR / Payment Ref)</span>
+                <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>UPI ID (Invoice QR / Pay Now Button)</span>
                   <input
                     type="text"
                     value={form.upi_id || ''}
                     onChange={(e) => setForm({ ...form, upi_id: e.target.value })}
+                    placeholder="e.g. business@okaxis"
+                    className={fieldCls}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>Online Payment Link (Razorpay / Gateway URL)</span>
+                  <input
+                    type="url"
+                    value={form.payment_link_url || ''}
+                    onChange={(e) => setForm({ ...form, payment_link_url: e.target.value })}
+                    placeholder="https://rzp.io/l/your-business"
                     className={fieldCls}
                   />
                 </label>
@@ -807,35 +857,39 @@ export function SettingsPage() {
 
           {/* EMAIL (SMTP / IMAP) */}
           {tab === 'EMAIL' && (
-            <div className="bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5">
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-headline text-[15px] font-semibold text-slate-900">Email & Mail Server</h2>
-                  <p className="text-[12px] text-slate-500 mt-0.5">
+                  <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">Email & Mail Server</h2>
+                  <p className="text-[12px] text-light-outline mt-0.5">
                     Used for Login OTP emails, account activation links, and sending Tax Invoices directly to customers.
                   </p>
                 </div>
                 <Badge variant={emailStatus?.configured ? 'success' : 'warning'}>
-                  {emailStatus?.configured ? 'SMTP Connected' : 'Password Not Configured'}
+                  {emailStatus?.configured
+                    ? emailStatus?.provider === 'resend'
+                      ? 'Resend Connected'
+                      : 'SMTP Connected'
+                    : 'Not Configured'}
                 </Badge>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[12.5px]">
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col gap-1">
-                  <div className="font-semibold text-slate-800">Outbound Mail Delivery</div>
+                <div className="p-3.5 rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-1">
+                  <div className="font-semibold text-light-on-surface">Outbound Mail Delivery</div>
                   <div>Sender Email: <span className="font-mono">{emailStatus?.user || 'invoices@techxsolutions.io'}</span></div>
                   <div>Protocol: Encrypted SSL / TLS</div>
                   <div>Status: {emailStatus?.configured ? 'Ready' : 'Pending Configuration'}</div>
                 </div>
-                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col gap-1">
-                  <div className="font-semibold text-slate-800">Reply-To & Inbox</div>
+                <div className="p-3.5 rounded-lg bg-light-surface border border-light-outline-variant flex flex-col gap-1">
+                  <div className="font-semibold text-light-on-surface">Reply-To & Inbox</div>
                   <div>Mailbox: <span className="font-mono">{emailStatus?.user || 'invoices@techxsolutions.io'}</span></div>
                   <div>Customer Replies: Direct to your business email</div>
                   <div>Security: TLS Transport Enabled</div>
                 </div>
               </div>
 
-              <form onSubmit={handleSendTestEmail} className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
+              <form onSubmit={handleSendTestEmail} className="pt-3 border-t border-light-outline-variant flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
                 <label className="flex-1 flex flex-col gap-1.5">
                   <span className={labelCls}>Test Recipient Email</span>
                   <input
@@ -859,17 +913,19 @@ export function SettingsPage() {
             </div>
           )}
 
+          {tab === 'EMAIL' && <EmailTemplateSection form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
+
           {/* WHATSAPP (DEEP LINK wa.me) */}
           {tab === 'WHATSAPP' && (
             <form
               onSubmit={handleSaveCompany}
-              className="bg-white border border-slate-200/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
+              className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-headline text-[15px] font-semibold text-slate-900">WhatsApp Sharing & Payment Reminders</h2>
-                  <p className="text-[12px] text-slate-500 mt-0.5">
-                    Uses instant <code className="font-mono bg-slate-100 px-1 rounded">wa.me</code> deep links to open WhatsApp Web / App with a pre-filled message — zero Business API setup or per-message fees.
+                  <h2 className="font-headline text-[15px] font-semibold text-light-on-surface">WhatsApp Sharing & Payment Reminders</h2>
+                  <p className="text-[12px] text-light-outline mt-0.5">
+                    Uses instant <code className="font-mono bg-light-surface-container px-1 rounded">wa.me</code> deep links to open WhatsApp Web / App with a pre-filled message — zero Business API setup or per-message fees.
                   </p>
                 </div>
                 <Badge variant={form.whatsapp_enabled ? 'success' : 'neutral'}>
@@ -877,7 +933,7 @@ export function SettingsPage() {
                 </Badge>
               </div>
 
-              <label className="flex items-center gap-2.5 text-[13px] font-medium text-slate-800 cursor-pointer">
+              <label className="flex items-center gap-2.5 text-[13px] font-medium text-light-on-surface cursor-pointer">
                 <input
                   type="checkbox"
                   checked={Boolean(form.whatsapp_enabled)}
@@ -887,8 +943,8 @@ export function SettingsPage() {
                 <span>Show 1-click "Send on WhatsApp" button on Invoices & Quotations</span>
               </label>
 
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11.5px] text-slate-600 flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold text-slate-700 mr-1">Available variables:</span>
+              <div className="p-3 rounded-lg bg-light-surface border border-light-outline-variant text-[11.5px] text-light-on-surface-variant flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-light-on-surface-variant mr-1">Available variables:</span>
                 {[
                   '{customer_name}',
                   '{company_name}',
@@ -901,7 +957,7 @@ export function SettingsPage() {
                   '{upi_id}',
                   '{invoice_link}',
                 ].map((token) => (
-                  <code key={token} className="font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-700">
+                  <code key={token} className="font-mono bg-light-surface-container-lowest border border-light-outline-variant px-1.5 py-0.5 rounded text-light-on-surface-variant">
                     {token}
                   </code>
                 ))}
@@ -922,7 +978,7 @@ export function SettingsPage() {
                   rows={5}
                   value={form.whatsapp_invoice_template || ''}
                   onChange={(e) => setForm({ ...form, whatsapp_invoice_template: e.target.value })}
-                  className="p-3 rounded-lg border border-slate-200 bg-white text-[12.5px] text-slate-900 font-mono leading-relaxed"
+                  className="p-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[12.5px] text-light-on-surface font-mono leading-relaxed"
                 />
               </label>
 
@@ -941,7 +997,7 @@ export function SettingsPage() {
                   rows={4}
                   value={form.whatsapp_reminder_template || ''}
                   onChange={(e) => setForm({ ...form, whatsapp_reminder_template: e.target.value })}
-                  className="p-3 rounded-lg border border-slate-200 bg-white text-[12.5px] text-slate-900 font-mono leading-relaxed"
+                  className="p-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[12.5px] text-light-on-surface font-mono leading-relaxed"
                 />
               </label>
 
@@ -974,7 +1030,7 @@ export function SettingsPage() {
                     Test in WhatsApp <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
-                <pre className="text-[12px] text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">
+                <pre className="text-[12px] text-light-on-surface-variant whitespace-pre-wrap font-sans leading-relaxed">
                   {buildWhatsAppMessage({
                     template: form.whatsapp_invoice_template,
                     mode: 'INVOICE',
@@ -1008,9 +1064,10 @@ export function SettingsPage() {
           {/* TEAM */}
           {tab === 'TEAM' && (
             <div className="flex flex-col gap-5">
+              <RoleGuide />
               <form
                 onSubmit={handleInvite}
-                className="bg-white border border-slate-200/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               >
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Full Name</span>
@@ -1039,7 +1096,7 @@ export function SettingsPage() {
                     onChange={(e) => setInvite({ ...invite, role: e.target.value })}
                     className={fieldCls}
                   >
-                    <option value="ADMIN">Admin</option>
+                    {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
                     <option value="ACCOUNTANT">Accountant / CA</option>
                     <option value="STAFF">Staff</option>
                   </select>
@@ -1052,24 +1109,52 @@ export function SettingsPage() {
                 </button>
               </form>
 
-              <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl overflow-x-auto shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200">
-                      <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Member</th>
-                      <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Role</th>
-                      <th className="px-4 py-3 text-[12px] font-semibold text-slate-600">Status</th>
+                    <tr className="bg-light-surface border-b border-light-outline-variant">
+                      <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Member</th>
+                      <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Role</th>
+                      <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Status</th>
+                      <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant text-right">Access</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-light-outline-variant">
                     {members.map((m) => (
                       <tr key={m.id}>
                         <td className="px-4 py-3">
-                          <div className="font-medium text-[13.5px] text-slate-900">{m.full_name}</div>
-                          <div className="text-[12px] text-slate-500">{m.email}</div>
+                          <div className="font-medium text-[13.5px] text-light-on-surface">{m.full_name}</div>
+                          <div className="text-[12px] text-light-outline">{m.email}</div>
                         </td>
-                        <td className="px-4 py-3"><Badge variant="primary">{m.role}</Badge></td>
-                        <td className="px-4 py-3"><Badge variant="success">{m.status}</Badge></td>
+                        <td className="px-4 py-3">
+                          {m.user_id === company?.owner_user_id ? (
+                            <Badge variant="primary">OWNER</Badge>
+                          ) : (
+                            <select
+                              value={m.role}
+                              aria-label={`Role for ${m.full_name}`}
+                              onChange={(e) => handleMemberUpdate(m.id, { role: e.target.value })}
+                              className="h-8 px-2 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-[12.5px]"
+                            >
+                              {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
+                              {m.role === 'ADMIN' && company?.effective_role !== 'OWNER' && <option value="ADMIN">Admin</option>}
+                              <option value="ACCOUNTANT">Accountant</option>
+                              <option value="STAFF">Staff</option>
+                            </select>
+                          )}
+                        </td>
+                        <td className="px-4 py-3"><Badge variant={m.status === 'ACTIVE' ? 'success' : 'neutral'}>{m.status}</Badge></td>
+                        <td className="px-4 py-3 text-right">
+                          {m.user_id !== company?.owner_user_id && m.user_id !== user?.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleMemberUpdate(m.id, { status: m.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' })}
+                              className={`h-8 px-3 rounded-lg border text-[12px] font-medium ${m.status === 'ACTIVE' ? 'border-red-200 text-red-700' : 'border-emerald-200 text-emerald-700'}`}
+                            >
+                              {m.status === 'ACTIVE' ? 'Disable' : 'Enable'}
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1081,21 +1166,21 @@ export function SettingsPage() {
           {/* SECURITY / MY ACCOUNT */}
           {tab === 'SECURITY' && (
             <div className="flex flex-col gap-5">
-              <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <div className="font-headline text-[14px] font-semibold text-slate-900">Appearance</div>
-                  <div className="text-[12px] text-slate-500 mt-0.5">
+                  <div className="font-headline text-[14px] font-semibold text-light-on-surface">Appearance</div>
+                  <div className="text-[12px] text-light-outline mt-0.5">
                     Switch between Light and Dark mode across your workspace. Printed invoices always remain crisp white.
                   </div>
                 </div>
-                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 shrink-0">
+                <div className="inline-flex rounded-lg border border-light-outline-variant bg-light-surface p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setTheme('light')}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors ${
                       theme === 'light'
-                        ? 'bg-white text-brand-crimson shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-light-surface-container-lowest text-brand-crimson shadow-sm'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
                     }`}
                   >
                     <Sun className="w-3.5 h-3.5" /> Light
@@ -1106,7 +1191,7 @@ export function SettingsPage() {
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors ${
                       theme === 'dark'
                         ? 'bg-light-primary text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
                     }`}
                   >
                     <Moon className="w-3.5 h-3.5" /> Dark
@@ -1116,12 +1201,12 @@ export function SettingsPage() {
 
               <form
                 onSubmit={handleChangePassword}
-                className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-4"
+                className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-4"
               >
                 <div>
-                  <div className="font-headline text-[14px] font-semibold text-slate-900">Change Password</div>
-                  <div className="text-[12px] text-slate-500 mt-0.5">
-                    Update your workspace sign-in password anytime (leave Current Password blank if you initially signed up with Google).
+                  <div className="font-headline text-[14px] font-semibold text-light-on-surface">Change Password</div>
+                  <div className="text-[12px] text-light-outline mt-0.5">
+                    Update your workspace sign-in password anytime (leave Current Password blank if none was set yet).
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1168,16 +1253,16 @@ export function SettingsPage() {
                 </div>
               </form>
 
-              <div className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="p-4 border-b border-slate-200 flex items-center gap-2 font-headline text-[14px] font-semibold text-slate-900">
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="p-4 border-b border-light-outline-variant flex items-center gap-2 font-headline text-[14px] font-semibold text-light-on-surface">
                   <Shield className="w-4 h-4 text-brand-crimson" /> Active Login Sessions
               </div>
-              <div className="divide-y divide-slate-200">
+              <div className="divide-y divide-light-outline-variant">
                 {sessions.map((s) => (
                   <div key={s.id} className="p-4 flex items-center justify-between gap-4">
                     <div>
-                      <div className="font-medium text-[13.5px] text-slate-900">{s.device_label}</div>
-                      <div className="text-[12px] text-slate-500">
+                      <div className="font-medium text-[13.5px] text-light-on-surface">{s.device_label}</div>
+                      <div className="text-[12px] text-light-outline">
                         IP {s.ip_address} · {formatDate(s.last_active_at)}
                       </div>
                     </div>
@@ -1187,7 +1272,7 @@ export function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => revokeSession(s.id)}
-                      className="h-8 px-3 rounded-lg border border-slate-200 text-[12px] font-medium hover:bg-red-50 hover:text-red-700 hover:border-red-200"
+                      className="h-8 px-3 rounded-lg border border-light-outline-variant text-[12px] font-medium hover:bg-red-50 hover:text-red-700 hover:border-red-200"
                     >
                       Revoke
                     </button>

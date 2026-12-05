@@ -4,7 +4,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { Router } from 'express';
 import { query, withTransaction } from '../db/pool.js';
-import { requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { getStateName, INDIAN_STATES, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 import { getMailStatus, sendMail, verifySmtpConnection } from '../services/mailService.js';
@@ -88,7 +88,8 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
       invoiceTemplate = 'MODERN',
     } = req.body;
 
-    if (!legalName) {
+    const cleanLegalName = String(legalName || '').trim();
+    if (!cleanLegalName) {
       return res.status(400).json({ error: 'Business legal name is required.' });
     }
     if (gstRegistered && gstin) {
@@ -100,7 +101,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
     const stateName = getStateName(cleanStateCode);
 
     const company = await withTransaction(async (conn) => {
-      if (req.company) {
+      if (req.company && !req.body.createNew) {
         await conn.execute(
           `UPDATE companies SET
             legal_name=?, business_type=?, gst_registered=?, gstin=?, gst_reg_type=?,
@@ -110,7 +111,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             bank_ifsc=?, upi_id=?, invoice_template=?, onboarding_completed=1
            WHERE id = ?`,
           [
-            legalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone,
             financialYear, invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms,
             Number(defaultGstRate || 18), priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo,
@@ -129,7 +130,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             invoice_template, onboarding_completed
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
           [
-            req.user.id, legalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            req.user.id, cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone, financialYear,
             invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms, Number(defaultGstRate || 18),
             priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo, bankIfsc.toUpperCase(), upiId,
@@ -161,71 +162,93 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
   }
 });
 
-router.put('/settings', requireAuth, requireCompany, async (req, res, next) => {
+const SETTINGS_FIELDS = {
+  // Profile & addresses
+  legal_name: 'str', business_type: 'str', gst_registered: 'bool', gstin: 'gstin', gst_reg_type: 'str',
+  address: 'text', address_line2: 'str', city: 'str', pincode: 'str', email: 'str', phone: 'str', website: 'str',
+  shipping_same_as_billing: 'bool', shipping_address: 'text', shipping_city: 'str', shipping_state_code: 'state', shipping_pincode: 'str',
+  logo_url: 'str', tagline: 'str',
+  // Numbering & terms
+  financial_year: 'str', number_digits: 'digits',
+  invoice_prefix: 'str', next_invoice_seq: 'seq', quotation_prefix: 'str', next_quotation_seq: 'seq',
+  bos_prefix: 'str', next_bos_seq: 'seq', receipt_prefix: 'str', next_receipt_seq: 'seq',
+  proforma_prefix: 'str', next_proforma_seq: 'seq', challan_prefix: 'str', next_challan_seq: 'seq',
+  credit_note_prefix: 'str', next_credit_note_seq: 'seq', debit_note_prefix: 'str', next_debit_note_seq: 'seq',
+  po_prefix: 'str', next_po_seq: 'seq', purchase_prefix: 'str', next_purchase_seq: 'seq',
+  invoice_due_days: 'int0', quotation_valid_days: 'int1', default_place_of_supply: 'str',
+  default_payment_terms: 'str', purchase_payment_terms: 'str', purchase_due_days: 'int0',
+  invoice_terms: 'text', quotation_terms: 'text',
+  default_gst_rate: 'num', price_mode: 'priceMode', auto_round_off: 'bool',
+  // Bank
+  bank_name: 'str', bank_branch: 'str', bank_account_no: 'str', bank_ifsc: 'upper', bank_account_type: 'str', upi_id: 'str', payment_link_url: 'str',
+  // WhatsApp & email
+  whatsapp_enabled: 'bool', whatsapp_invoice_template: 'text', whatsapp_reminder_template: 'text',
+  email_subject_template: 'str', email_body_template: 'text', email_attach_pdf: 'bool',
+  // Currency & format
+  currency_code: 'upper', show_currency_symbol: 'bool', show_currency_code: 'bool', multi_currency_enabled: 'bool',
+  decimal_places: 'decimals', number_system: 'numberSystem', date_format: 'dateFormat', document_language: 'lang', timezone: 'str',
+  // Design, signature & editor
+  invoice_template: 'template', show_signature: 'bool', signature_image: 'signature', signatory_name: 'str',
+  pdf_settings_json: 'json', invoice_field_settings_json: 'json',
+};
+
+const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'DD MMM YYYY', 'MMM DD, YYYY'];
+
+function sanitizeSetting(kind, value) {
+  if (value === undefined) return undefined;
+  switch (kind) {
+    case 'bool': return value ? 1 : 0;
+    case 'int0': return Math.max(0, Math.round(Number(value) || 0));
+    case 'int1': return Math.max(1, Math.round(Number(value) || 1));
+    case 'seq': return Math.max(1, Math.round(Number(value) || 1));
+    case 'digits': return Math.min(6, Math.max(1, Math.round(Number(value) || 3)));
+    case 'decimals': return Math.min(4, Math.max(0, Math.round(Number(value) || 0)));
+    case 'num': return Number(value) || 0;
+    case 'upper': return value === null ? null : String(value).trim().toUpperCase();
+    case 'gstin': return String(value || '').trim().toUpperCase();
+    case 'state': return value ? String(value).padStart(2, '0') : null;
+    case 'priceMode': return value === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
+    case 'template': return ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'].includes(value) ? value : 'MODERN';
+    case 'numberSystem': return value === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIAN';
+    case 'dateFormat': return DATE_FORMATS.includes(value) ? value : 'DD/MM/YYYY';
+    case 'lang': return ['en', 'hi', 'gu', 'mr'].includes(value) ? value : 'en';
+    case 'signature': {
+      if (!value) return null;
+      const v = String(value);
+      if (!/^data:image\/(png|jpeg|webp);base64,/.test(v)) throw Object.assign(new Error('Signature must be a PNG, JPG or WEBP image.'), { status: 400 });
+      if (v.length > 700000) throw Object.assign(new Error('Signature image is too large (max ~500 KB).'), { status: 400 });
+      return v;
+    }
+    case 'json': return value === null ? null : JSON.stringify(typeof value === 'string' ? JSON.parse(value) : value);
+    case 'text': return value === null ? null : String(value);
+    default: return value === null ? null : String(value).trim();
+  }
+}
+
+router.put('/settings', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
-    const b = req.body;
+    const b = req.body || {};
     if (b.gstin) {
       const v = validateGstin(b.gstin);
       if (!v.valid) return res.status(400).json({ error: v.error });
     }
-    const stateCode = String(b.state_code || req.company.state_code || '27').padStart(2, '0');
-    const stateName = getStateName(stateCode);
 
-    await query(
-      `UPDATE companies SET
-        legal_name = ?, business_type = ?, gst_registered = ?, gstin = ?, gst_reg_type = ?,
-        state_code = ?, state_name = ?, address = ?, pincode = ?, email = ?, phone = ?, logo_url = ?,
-        financial_year = ?, invoice_prefix = ?, next_invoice_seq = ?, quotation_prefix = ?, next_quotation_seq = ?,
-        number_digits = ?, invoice_due_days = ?, quotation_valid_days = ?, default_place_of_supply = ?,
-        default_payment_terms = ?, invoice_terms = ?, quotation_terms = ?,
-        default_gst_rate = ?, price_mode = ?, auto_round_off = ?,
-        bank_name = ?, bank_branch = ?, bank_account_no = ?, bank_ifsc = ?, bank_account_type = ?, upi_id = ?,
-        tagline = ?, whatsapp_enabled = ?, whatsapp_invoice_template = ?, whatsapp_reminder_template = ?,
-        invoice_template = ?, show_signature = ?
-       WHERE id = ?`,
-      [
-        b.legal_name ?? req.company.legal_name,
-        b.business_type ?? req.company.business_type,
-        b.gst_registered !== undefined ? (b.gst_registered ? 1 : 0) : req.company.gst_registered,
-        (b.gstin ?? req.company.gstin ?? '').toUpperCase(),
-        b.gst_reg_type ?? req.company.gst_reg_type,
-        stateCode,
-        stateName,
-        b.address ?? req.company.address,
-        b.pincode ?? req.company.pincode,
-        b.email ?? req.company.email,
-        b.phone ?? req.company.phone,
-        b.logo_url ?? req.company.logo_url ?? null,
-        b.financial_year ?? req.company.financial_year,
-        b.invoice_prefix ?? req.company.invoice_prefix,
-        Math.max(1, Number(b.next_invoice_seq ?? req.company.next_invoice_seq ?? 1)),
-        b.quotation_prefix ?? req.company.quotation_prefix ?? 'TX/QT/{FY}/',
-        Math.max(1, Number(b.next_quotation_seq ?? req.company.next_quotation_seq ?? 1)),
-        Math.min(6, Math.max(1, Number(b.number_digits ?? req.company.number_digits ?? 3))),
-        Math.max(0, Number(b.invoice_due_days ?? req.company.invoice_due_days ?? 15)),
-        Math.max(1, Number(b.quotation_valid_days ?? req.company.quotation_valid_days ?? 15)),
-        b.default_place_of_supply ?? req.company.default_place_of_supply ?? null,
-        b.default_payment_terms ?? req.company.default_payment_terms,
-        b.invoice_terms ?? req.company.invoice_terms ?? null,
-        b.quotation_terms ?? req.company.quotation_terms ?? null,
-        Number(b.default_gst_rate ?? req.company.default_gst_rate),
-        b.price_mode ?? req.company.price_mode,
-        b.auto_round_off !== undefined ? (b.auto_round_off ? 1 : 0) : req.company.auto_round_off,
-        b.bank_name ?? req.company.bank_name,
-        b.bank_branch ?? req.company.bank_branch ?? null,
-        b.bank_account_no ?? req.company.bank_account_no,
-        (b.bank_ifsc ?? req.company.bank_ifsc ?? '').toUpperCase(),
-        b.bank_account_type ?? req.company.bank_account_type ?? null,
-        b.upi_id ?? req.company.upi_id,
-        b.tagline ?? req.company.tagline ?? null,
-        b.whatsapp_enabled !== undefined ? (b.whatsapp_enabled ? 1 : 0) : (req.company.whatsapp_enabled ?? 1),
-        b.whatsapp_invoice_template ?? req.company.whatsapp_invoice_template ?? null,
-        b.whatsapp_reminder_template ?? req.company.whatsapp_reminder_template ?? null,
-        b.invoice_template ?? req.company.invoice_template,
-        b.show_signature !== undefined ? (b.show_signature ? 1 : 0) : req.company.show_signature,
-        req.company.id,
-      ]
-    );
+    const sets = [];
+    const params = [];
+    for (const [col, kind] of Object.entries(SETTINGS_FIELDS)) {
+      const val = sanitizeSetting(kind, b[col]);
+      if (val === undefined) continue;
+      sets.push(`${col} = ?`);
+      params.push(val);
+    }
+    if (b.state_code !== undefined) {
+      const stateCode = String(b.state_code || req.company.state_code || '27').padStart(2, '0');
+      sets.push('state_code = ?', 'state_name = ?');
+      params.push(stateCode, getStateName(stateCode));
+    }
+    if (!sets.length) return res.json({ company: req.company });
+
+    await query(`UPDATE companies SET ${sets.join(', ')} WHERE id = ?`, [...params, req.company.id]);
 
     const rows = await query(`SELECT * FROM companies WHERE id = ?`, [req.company.id]);
     await logAudit({
@@ -235,14 +258,29 @@ router.put('/settings', requireAuth, requireCompany, async (req, res, next) => {
       entityType: 'COMPANY',
       entityId: req.company.id,
       action: 'SETTINGS_UPDATED',
+      details: { fields: Object.keys(b).filter((k) => SETTINGS_FIELDS[k] || k === 'state_code') },
     });
-    res.json({ company: rows[0] });
+    res.json({ company: { ...rows[0], company_role: req.company.company_role, effective_role: req.company.effective_role, permissions: req.company.permissions } });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/reset-sequence', requireAuth, requireCompany, async (req, res, next) => {
+router.get('/list', requireAuth, async (req, res) => {
+  res.json({
+    companies: (req.companies || []).map((c) => ({
+      id: c.id,
+      legal_name: c.legal_name,
+      gstin: c.gstin,
+      state_name: c.state_name,
+      logo_url: c.logo_url,
+      role: Number(c.owner_user_id) === Number(req.user.id) ? 'OWNER' : c.company_role || 'STAFF',
+    })),
+    activeCompanyId: req.company?.id || null,
+  });
+});
+
+router.post('/reset-sequence', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
     const target = String(req.body.type || 'INVOICE').toUpperCase();
     const isQuote = target === 'QUOTATION';
@@ -286,7 +324,7 @@ router.post('/reset-sequence', requireAuth, requireCompany, async (req, res, nex
   }
 });
 
-router.post('/logo', requireAuth, requireCompany, logoUpload.single('logo'), async (req, res, next) => {
+router.post('/logo', requireAuth, requireCompany, requirePermission('settings.manage'), logoUpload.single('logo'), async (req, res, next) => {
   try {
     if (!req.file?.buffer) {
       return res.status(400).json({ error: 'Please select a PNG, JPG, or WEBP logo image (max 2 MB).' });
@@ -328,7 +366,7 @@ router.post('/logo', requireAuth, requireCompany, logoUpload.single('logo'), asy
   }
 });
 
-router.delete('/logo', requireAuth, requireCompany, async (req, res, next) => {
+router.delete('/logo', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
     const prevUrl = String(req.company.logo_url || '');
     if (prevUrl.startsWith('/api/company/logo/')) {
@@ -362,11 +400,14 @@ router.get('/team', requireAuth, requireCompany, async (req, res, next) => {
   }
 });
 
-router.post('/team/invite', requireAuth, requireCompany, async (req, res, next) => {
+router.post('/team/invite', requireAuth, requireCompany, requirePermission('team.manage'), async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
     const fullName = String(req.body.fullName || '').trim() || 'Team Member';
-    const role = ['OWNER', 'ADMIN', 'ACCOUNTANT', 'STAFF'].includes(req.body.role) ? req.body.role : 'STAFF';
+    const role = ['ADMIN', 'ACCOUNTANT', 'STAFF'].includes(req.body.role) ? req.body.role : 'STAFF';
+    if (role === 'ADMIN' && req.companyRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the workspace owner can add admins.' });
+    }
     if (!email || !email.includes('@')) {
       return res.status(400).json({ error: 'Valid email is required.' });
     }
@@ -411,13 +452,36 @@ router.post('/team/invite', requireAuth, requireCompany, async (req, res, next) 
   }
 });
 
-router.patch('/team/:id', requireAuth, requireCompany, async (req, res, next) => {
+router.patch('/team/:id', requireAuth, requireCompany, requirePermission('team.manage'), async (req, res, next) => {
   try {
     const { role, status } = req.body;
+    if (role && !['ADMIN', 'ACCOUNTANT', 'STAFF'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be ADMIN, ACCOUNTANT or STAFF.' });
+    }
+    if (status && !['ACTIVE', 'DISABLED'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be ACTIVE or DISABLED.' });
+    }
+    if (role === 'ADMIN' && req.companyRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the workspace owner can promote members to admin.' });
+    }
+    const target = await query(`SELECT cu.*, c.owner_user_id FROM company_users cu JOIN companies c ON c.id = cu.company_id WHERE cu.id = ? AND cu.company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
+    if (!target.length) return res.status(404).json({ error: 'Team member not found.' });
+    if (Number(target[0].user_id) === Number(target[0].owner_user_id)) {
+      return res.status(400).json({ error: "The owner's access cannot be changed." });
+    }
     await query(
       `UPDATE company_users SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ? AND company_id = ?`,
       [role || null, status || null, req.params.id, req.company.id]
     );
+    await logAudit({
+      companyId: req.company.id,
+      userId: req.user.id,
+      actorName: req.user.full_name,
+      entityType: 'TEAM',
+      entityId: String(req.params.id),
+      action: 'TEAM_MEMBER_UPDATED',
+      details: { role, status },
+    });
     res.json({ success: true });
   } catch (err) {
     next(err);
@@ -427,6 +491,7 @@ router.patch('/team/:id', requireAuth, requireCompany, async (req, res, next) =>
 router.get('/email-status', requireAuth, requireCompany, (_req, res) => {
   const s = getMailStatus();
   res.json({
+    provider: s.provider,
     configured: s.configured,
     user: s.user,
     from: s.from,
@@ -434,7 +499,7 @@ router.get('/email-status', requireAuth, requireCompany, (_req, res) => {
   });
 });
 
-router.post('/test-email', requireAuth, requireCompany, async (req, res) => {
+router.post('/test-email', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res) => {
   try {
     const to = String(req.body.to || req.company.email || req.user.email || '').trim();
     if (!to || !to.includes('@')) {
@@ -443,6 +508,8 @@ router.post('/test-email', requireAuth, requireCompany, async (req, res) => {
     await verifySmtpConnection();
     const sent = await sendMail({
       to,
+      fromName: req.company.legal_name,
+      replyTo: req.company.email || getMailStatus().user,
       subject: `Outbound Email Test — ${req.company.legal_name}`,
       text: `Email server verified successfully for ${getMailStatus().user}.`,
       html: `<p>Email delivery verified cleanly for <code>${getMailStatus().user}</code>.</p>`,
@@ -450,7 +517,7 @@ router.post('/test-email', requireAuth, requireCompany, async (req, res) => {
     res.json({ success: true, sentTo: to, messageId: sent.messageId });
   } catch (err) {
     console.error('[Test Email Error]', err.message);
-    res.status(502).json({ error: 'Outbound email server verification failed. Please check mailbox settings.' });
+    res.status(502).json({ error: err.message || 'Outbound email server verification failed. Please check mailbox settings.' });
   }
 });
 

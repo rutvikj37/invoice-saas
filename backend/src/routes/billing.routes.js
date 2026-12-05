@@ -3,28 +3,123 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireAuth, signToken } from '../middleware/auth.js';
-import { getMailStatus, sendActivationEmail } from '../services/mailService.js';
+import { requireActiveSubscription, requireAuth, signToken, requirePermission } from '../middleware/auth.js';
+import { getMailStatus, sendActivationEmail, sendSubscriptionInvoiceEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
+import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../services/pdfService.js';
+import { createNotification, logAudit } from '../services/auditService.js';
 
 const router = Router();
 
-export async function verifyGoogleCredential(credential) {
-  if (!credential) {
-    throw new Error('Google credential token is required.');
+export const TOPUP_PACKS = [
+  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack', featured: false, enabled: true },
+  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value', featured: true, enabled: true },
+  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume', featured: false, enabled: true },
+];
+
+export function normalizeTopupPacks(raw, { strict = false } = {}) {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      if (strict) throw Object.assign(new Error('Invalid AI top-up packs format.'), { status: 400 });
+      parsed = null;
+    }
   }
-  const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
-  const data = await resp.json();
-  if (!resp.ok || !data.email) {
-    throw new Error('Invalid or expired Google sign-in token.');
+  if (!Array.isArray(parsed)) {
+    if (strict) throw Object.assign(new Error('AI top-up packs must be an array.'), { status: 400 });
+    return TOPUP_PACKS.map((p) => ({ ...p }));
   }
-  if (env.googleClientId && data.aud !== env.googleClientId) {
-    throw new Error('Google token audience mismatch.');
+
+  const usedCodes = new Set();
+  const normalized = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i] || {};
+    const credits = Math.round(Number(item.credits));
+    const priceInr = Number(Number(item.priceInr).toFixed(2));
+    if (!Number.isFinite(credits) || credits < 1 || credits > 100000) {
+      if (strict) throw Object.assign(new Error(`Pack #${i + 1}: credits must be between 1 and 100,000.`), { status: 400 });
+      continue;
+    }
+    if (!Number.isFinite(priceInr) || priceInr <= 0 || priceInr > 1000000) {
+      if (strict) throw Object.assign(new Error(`Pack #${i + 1}: price must be greater than 0.`), { status: 400 });
+      continue;
+    }
+
+    const baseCode =
+      String(item.code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 34) || `TOPUP_${credits}`;
+    let code = baseCode;
+    let suffix = 2;
+    while (usedCodes.has(code)) {
+      code = `${baseCode.slice(0, 34)}_${suffix}`;
+      suffix += 1;
+    }
+    usedCodes.add(code);
+
+    const name = String(item.name || '').trim().slice(0, 120) || `${credits} AI Scan Credits`;
+    const badge = String(item.badge || '').trim().slice(0, 40);
+    normalized.push({
+      code,
+      name,
+      credits,
+      priceInr,
+      badge,
+      featured: Boolean(item.featured),
+      enabled: item.enabled !== false,
+    });
   }
-  return {
-    email: String(data.email).trim().toLowerCase(),
-    fullName: data.name || data.given_name || 'Business Owner',
-    googleId: data.sub,
-  };
+
+  if (!normalized.length) {
+    if (strict) throw Object.assign(new Error('Please configure at least one valid AI top-up pack.'), { status: 400 });
+    return TOPUP_PACKS.map((p) => ({ ...p }));
+  }
+  if (strict && !normalized.some((p) => p.enabled)) {
+    throw Object.assign(new Error('At least one AI top-up pack must be enabled.'), { status: 400 });
+  }
+  return normalized;
+}
+
+export async function getConfiguredTopupPacks({ includeDisabled = false } = {}) {
+  const rows = await query(`SELECT topup_packs_json FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []);
+  const all = normalizeTopupPacks(rows[0]?.topup_packs_json);
+  return includeDisabled ? all : all.filter((p) => p.enabled !== false);
+}
+
+export function verifyRazorpaySignature(orderId, paymentId, signature) {
+  const expected = crypto
+    .createHmac('sha256', env.razorpayKeySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  return expected === signature;
+}
+
+export function verifyRazorpayWebhookSignature(rawBody, signature) {
+  if (!env.razorpayWebhookSecret) return true;
+  if (!signature || !rawBody) return false;
+  const expected = crypto
+    .createHmac('sha256', env.razorpayWebhookSecret)
+    .update(rawBody)
+    .digest('hex');
+  return expected === signature;
+}
+
+async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
+  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+  const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt, notes }),
+  });
+  const rzpData = await rzpRes.json().catch(() => ({}));
+  if (!rzpRes.ok) {
+    throw Object.assign(new Error(rzpData?.error?.description || 'Failed to create Razorpay order.'), { status: 502 });
+  }
+  return rzpData;
 }
 
 export async function getActivePlan() {
@@ -32,9 +127,9 @@ export async function getActivePlan() {
     `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages FROM platform_config WHERE id = 1 LIMIT 1`
   ).catch(() => []);
   const cfg = rows[0] || {};
-  const priceInr = Number(cfg.annual_base_price ?? 999);
+  const priceInr = Number(cfg.annual_base_price ?? 1999);
   const gstPct = Number(cfg.gst_rate ?? 18);
-  const aiCredits = Number(cfg.default_ai_pages ?? 50);
+  const aiCredits = Number(cfg.default_ai_pages ?? 100);
   const days = Number(cfg.subscription_days ?? 365);
   return {
     code: 'STARTER_ANNUAL',
@@ -49,7 +144,7 @@ export async function getActivePlan() {
       'Unlimited GST & Non-GST Invoices',
       'Quotations, Credit & Debit Notes',
       'Purchase Management & Inventory Tracking',
-      `${aiCredits} AI Purchase Bill Scan Credits / year`,
+      `${aiCredits} AI Bill Scan Credits / year (1 image = 1 credit)`,
       'GSTR-1 Preparation, PDF & Excel/CSV Reports',
       'Cloud Access on Mobile & Desktop + Auto Backup',
     ],
@@ -62,33 +157,256 @@ router.get('/plans', async (_req, res, next) => {
     res.json({
       plans: [plan],
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
-      googleClientId: env.googleClientId || null,
     });
   } catch (err) {
     next(err);
   }
 });
 
+export const DEFAULT_PROMO_CODES = [
+  {
+    code: 'SAVE200',
+    title: 'Limited-Time Offer · Flat ₹200 Off',
+    discountInr: 200,
+    enabled: true,
+    showOnLanding: true,
+    expiresAt: null,
+    maxUses: null,
+  },
+];
+
+export function normalizePromoCodes(raw, { strict = false } = {}) {
+  let list = raw;
+  if (raw == null || raw === '') {
+    return strict ? [] : DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+  }
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      if (strict) {
+        const err = new Error('Invalid promo_codes JSON.');
+        err.status = 400;
+        throw err;
+      }
+      return DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+    }
+  }
+  if (!Array.isArray(list)) {
+    if (strict) {
+      const err = new Error('promo_codes must be an array.');
+      err.status = 400;
+      throw err;
+    }
+    return DEFAULT_PROMO_CODES.map((p) => ({ ...p }));
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const code = String(item?.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
+    const title = String(item?.title || 'Limited-Time Promo').trim().slice(0, 120);
+    const discountInr = Number(Number(item?.discountInr ?? item?.discount_inr ?? 0).toFixed(2));
+    const enabled = item?.enabled !== false && item?.enabled !== 0;
+    const showOnLanding = Boolean(item?.showOnLanding ?? item?.show_on_landing ?? false);
+    const rawExp = String(item?.expiresAt ?? item?.expires_at ?? '').trim().slice(0, 32);
+    const expiresAt = rawExp || null;
+    const rawMax = item?.maxUses ?? item?.max_uses;
+    const maxUses =
+      rawMax !== null && rawMax !== undefined && rawMax !== ''
+        ? Math.max(1, Math.round(Number(rawMax)))
+        : null;
+
+    if (!code || !(discountInr > 0) || discountInr > 100000) {
+      if (strict) {
+        const err = new Error(`Invalid promo entry${code ? ` (${code})` : ''}: code and discount (> ₹0) are required.`);
+        err.status = 400;
+        throw err;
+      }
+      continue;
+    }
+    if (expiresAt) {
+      const expMs = new Date(expiresAt.length === 10 ? `${expiresAt}T23:59:59+05:30` : expiresAt).getTime();
+      if (Number.isNaN(expMs)) {
+        if (strict) {
+          const err = new Error(`Invalid expiry date on promo ${code}.`);
+          err.status = 400;
+          throw err;
+        }
+        continue;
+      }
+    }
+    if (seen.has(code)) {
+      if (strict) {
+        const err = new Error(`Duplicate promo code: ${code}`);
+        err.status = 400;
+        throw err;
+      }
+      continue;
+    }
+    seen.add(code);
+    out.push({
+      code,
+      title: title || `Flat ₹${discountInr} Off`,
+      discountInr,
+      enabled,
+      showOnLanding,
+      expiresAt,
+      maxUses: Number.isFinite(maxUses) ? maxUses : null,
+    });
+  }
+  return out;
+}
+
+export function applyPromoDiscount({ baseInr, gstPct = 18, discountInr = 0 }) {
+  const basePriceInr = Number(Number(baseInr || 0).toFixed(2));
+  const cleanDiscount = Math.min(Math.max(0, Number(Number(discountInr || 0).toFixed(2))), Math.max(0, basePriceInr - 1));
+  const subtotal = Number((basePriceInr - cleanDiscount).toFixed(2));
+  const gstAmount = Number(((subtotal * Number(gstPct || 0)) / 100).toFixed(2));
+  const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+  return {
+    basePriceInr,
+    discountInr: cleanDiscount,
+    subtotal,
+    gstAmount,
+    totalAmount,
+  };
+}
+
+function isPromoExpired(promo, now = new Date()) {
+  if (!promo?.expiresAt) return false;
+  const iso = promo.expiresAt.length === 10 ? `${promo.expiresAt}T23:59:59+05:30` : promo.expiresAt;
+  const expMs = new Date(iso).getTime();
+  return Number.isFinite(expMs) && expMs < now.getTime();
+}
+
+export async function getConfiguredPromoCodes() {
+  const rows = await query(`SELECT promo_codes_json FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []);
+  return normalizePromoCodes(rows[0]?.promo_codes_json ?? null);
+}
+
+export async function getPromoUsageCounts() {
+  const rows = await query(`
+    SELECT code, COUNT(*) AS cnt FROM (
+      SELECT UPPER(promo_code) AS code, COALESCE(NULLIF(razorpay_order_id, ''), CONCAT('po-', id)) AS ref_key
+      FROM paid_orders WHERE promo_code IS NOT NULL AND promo_code <> ''
+      UNION
+      SELECT UPPER(promo_code) AS code, COALESCE(NULLIF(razorpay_order_id, ''), CONCAT('sub-', id)) AS ref_key
+      FROM subscriptions WHERE promo_code IS NOT NULL AND promo_code <> ''
+    ) u
+    GROUP BY code
+  `).catch(() => []);
+  const counts = {};
+  for (const r of rows) counts[r.code] = Number(r.cnt || 0);
+  return counts;
+}
+
+async function resolvePromoForOrder({ code, baseInr, gstPct, now = new Date() }) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanCode) return null;
+  const promos = await getConfiguredPromoCodes();
+  const promo = promos.find((p) => p.code === cleanCode);
+  if (!promo || !promo.enabled) {
+    const err = new Error('Invalid or inactive promo code.');
+    err.status = 400;
+    throw err;
+  }
+  if (isPromoExpired(promo, now)) {
+    const err = new Error(`Promo code ${promo.code} has expired.`);
+    err.status = 400;
+    throw err;
+  }
+  if (promo.maxUses != null) {
+    const counts = await getPromoUsageCounts();
+    if ((counts[promo.code] || 0) >= promo.maxUses) {
+      const err = new Error(`Promo code ${promo.code} has reached its maximum usage limit.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  return {
+    promo,
+    ...applyPromoDiscount({ baseInr, gstPct, discountInr: promo.discountInr }),
+  };
+}
+
 router.get('/public-config', async (_req, res, next) => {
   try {
     const rows = await query(
-      `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages, primary_domain, public_url, support_email
+      `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages, primary_domain, public_url, support_email, promo_codes_json
        FROM platform_config WHERE id = 1 LIMIT 1`
     );
+    const cfg = rows[0] || {
+      annual_base_price: 1999,
+      gst_rate: 18,
+      subscription_days: 365,
+      default_ai_pages: 100,
+      primary_domain: 'app.techxsolutions.io',
+      public_url: 'https://app.techxsolutions.io',
+      support_email: 'billing@techxsolutions.io',
+      promo_codes_json: null,
+    };
+    const promos = normalizePromoCodes(cfg.promo_codes_json ?? null);
+    let activePromo = null;
+    const candidate = promos.find((p) => p.enabled && p.showOnLanding && !isPromoExpired(p));
+    if (candidate) {
+      let limitReached = false;
+      if (candidate.maxUses != null) {
+        const counts = await getPromoUsageCounts();
+        limitReached = (counts[candidate.code] || 0) >= candidate.maxUses;
+      }
+      if (!limitReached) {
+        activePromo = {
+          code: candidate.code,
+          title: candidate.title,
+          discountInr: candidate.discountInr,
+          expiresAt: candidate.expiresAt,
+        };
+      }
+    }
+    const { promo_codes_json: _ignored, ...publicConfig } = cfg;
     res.json({
-      config: rows[0] || {
-        annual_base_price: 999,
-        gst_rate: 18,
-        subscription_days: 365,
-        default_ai_pages: 50,
-        primary_domain: 'app.techxinvoice.ai',
-        public_url: 'https://techxinvoice.ai',
-        support_email: 'billing@techxinvoice.ai',
-      },
-      googleClientId: env.googleClientId || null,
+      config: publicConfig,
+      activePromo,
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/promo/validate', async (req, res, next) => {
+  try {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ error: 'Please enter a promo code.' });
+    }
+    const plan = await getActivePlan();
+    const resolved = await resolvePromoForOrder({
+      code,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    });
+    res.json({
+      valid: true,
+      promo: {
+        code: resolved.promo.code,
+        title: resolved.promo.title,
+        discountInr: resolved.promo.discountInr,
+        expiresAt: resolved.promo.expiresAt,
+      },
+      basePriceInr: resolved.basePriceInr,
+      discountInr: resolved.discountInr,
+      subtotal: resolved.subtotal,
+      gstAmount: resolved.gstAmount,
+      totalAmount: resolved.totalAmount,
+    });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     next(err);
   }
 });
@@ -104,9 +422,25 @@ router.post('/checkout/create-order', async (req, res, next) => {
     }
 
     const plan = await getActivePlan();
-    const subtotal = plan.priceInr;
-    const gstAmount = Number(((subtotal * plan.gstPct) / 100).toFixed(2));
-    const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+    let appliedPromo = null;
+    let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
+    const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();
+    if (rawCode) {
+      try {
+        const resolved = await resolvePromoForOrder({
+          code: rawCode,
+          baseInr: plan.priceInr,
+          gstPct: plan.gstPct,
+        });
+        if (resolved) {
+          appliedPromo = resolved.promo;
+          pricing = resolved;
+        }
+      } catch (promoErr) {
+        return res.status(promoErr.status || 400).json({ error: promoErr.message });
+      }
+    }
+    const { basePriceInr, discountInr, subtotal, gstAmount, totalAmount } = pricing;
     const amountPaise = Math.round(totalAmount * 100);
 
     const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
@@ -121,9 +455,15 @@ router.post('/checkout/create-order', async (req, res, next) => {
         currency: 'INR',
         receipt: `tx_${Date.now()}`,
         notes: {
+          type: 'SUBSCRIPTION_CHECKOUT',
           planCode: plan.code,
-          buyerEmail: req.body.email || '',
-          buyerPhone: req.body.phone || '',
+          promoCode: appliedPromo?.code || '',
+          discountInr: discountInr ? String(discountInr) : '0',
+          buyerName: String(req.body.fullName || '').slice(0, 120),
+          buyerEmail: String(req.body.email || '').slice(0, 120),
+          buyerPhone: String(req.body.phone || '').slice(0, 30),
+          buyerCompany: String(req.body.companyName || '').slice(0, 160),
+          buyerGstin: String(req.body.gstin || '').toUpperCase().slice(0, 20),
         },
       }),
     });
@@ -141,6 +481,9 @@ router.post('/checkout/create-order', async (req, res, next) => {
       currency: rzpData.currency,
       keyId: env.razorpayKeyId,
       plan,
+      basePriceInr,
+      discountInr,
+      promoCode: appliedPromo?.code || null,
       subtotal,
       gstAmount,
       totalAmount,
@@ -166,6 +509,7 @@ router.post('/checkout/verify', async (req, res, next) => {
       phone = '',
       companyName = '',
       gstin = '',
+      promoCode = '',
     } = req.body;
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -184,76 +528,22 @@ router.post('/checkout/verify', async (req, res, next) => {
       });
     }
 
-    let resolvedEmail = String(email || '').trim().toLowerCase();
-    let resolvedPhone = String(phone || '').trim();
-    try {
-      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
-      const payInfoRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpay_payment_id)}`, {
-        headers: { Authorization: `Basic ${auth}` },
-      });
-      if (payInfoRes.ok) {
-        const payInfo = await payInfoRes.json();
-        if (!resolvedEmail && payInfo.email) resolvedEmail = String(payInfo.email).trim().toLowerCase();
-        if (!resolvedPhone && payInfo.contact) resolvedPhone = String(payInfo.contact).trim();
-      }
-    } catch {
-      // Non-blocking enrichment
-    }
-
-    const plan = await getActivePlan();
-    const gstAmount = Number(((plan.priceInr * plan.gstPct) / 100).toFixed(2));
-    const totalAmount = Number((plan.priceInr + gstAmount).toFixed(2));
-
-    const existing = await query(`SELECT * FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [razorpay_order_id]);
-    let activationToken;
-    if (existing.length) {
-      activationToken = existing[0].activation_token;
-    } else {
-      activationToken = crypto.randomBytes(24).toString('hex');
-      await query(
-        `INSERT INTO paid_orders (
-          razorpay_order_id, razorpay_payment_id, razorpay_signature,
-          plan_code, plan_name, amount_inr, gst_inr, total_inr, ai_credits_total, duration_days,
-          buyer_name, buyer_email, buyer_phone, buyer_company, buyer_gstin, activation_token
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          razorpay_order_id,
-          razorpay_payment_id,
-          razorpay_signature,
-          plan.code,
-          plan.name,
-          plan.priceInr,
-          gstAmount,
-          totalAmount,
-          plan.aiCredits,
-          plan.days,
-          fullName,
-          resolvedEmail,
-          resolvedPhone,
-          companyName,
-          gstin.toUpperCase(),
-          activationToken,
-        ]
-      );
-    }
-
-    if (resolvedEmail && getMailStatus().configured) {
-      sendActivationEmail({
-        to: resolvedEmail,
-        buyerName: fullName,
-        activationUrl: `${env.clientUrl}/activate?token=${activationToken}`,
-        orderId: razorpay_order_id,
-        totalInr: totalAmount,
-      }).catch((e) => console.error('[Activation Email]', e.message));
-    }
+    const result = await fulfillPaidCheckoutOrder({
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      signature: razorpay_signature,
+      buyer: { fullName, email, phone, companyName, gstin, promoCode },
+    });
 
     res.json({
       status: 'PAYMENT_VERIFIED',
-      activationToken,
+      activationToken: result.activationToken,
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
-      totalAmount,
-      plan,
+      promoCode: result.promoCode || null,
+      discountInr: result.discountInr || 0,
+      totalAmount: result.totalAmount,
+      plan: result.plan,
     });
   } catch (err) {
     next(err);
@@ -278,33 +568,25 @@ router.get('/activation/:token', async (req, res, next) => {
   }
 });
 
-// Step 3 of Purchase Flow: Create Account (via Email+Password or Google) linked to paid Razorpay order
+// Step 3 of Purchase Flow: Create Account (via Email+Password) linked to paid Razorpay order
 router.post('/activate-account', async (req, res, next) => {
   try {
-    const { activationToken, provider = 'EMAIL', credential, email, fullName, phone, password } = req.body;
+    const { activationToken, email, fullName, phone, password } = req.body;
     if (!activationToken) {
       return res.status(400).json({ error: 'Payment activation token is required.' });
     }
 
-    let resolvedEmail = String(email || '').trim().toLowerCase();
-    let resolvedName = String(fullName || '').trim();
-    let googleId = null;
+    const resolvedEmail = String(email || '').trim().toLowerCase();
+    const resolvedName = String(fullName || '').trim();
 
-    if (provider === 'GOOGLE') {
-      const g = await verifyGoogleCredential(credential);
-      resolvedEmail = g.email;
-      resolvedName = resolvedName || g.fullName;
-      googleId = g.googleId;
-    } else {
-      if (!resolvedEmail || !resolvedEmail.includes('@')) {
-        return res.status(400).json({ error: 'Please enter a valid work email address.' });
-      }
-      if (!password || String(password).length < 6) {
-        return res.status(400).json({ error: 'Please set a password of at least 6 characters.' });
-      }
+    if (!resolvedEmail || !resolvedEmail.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid work email address.' });
+    }
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Please set a password of at least 6 characters.' });
     }
 
-    const passwordHash = password ? await bcrypt.hash(String(password), 10) : null;
+    const passwordHash = await bcrypt.hash(String(password), 10);
 
     const result = await withTransaction(async (conn) => {
       const [orders] = await conn.execute(
@@ -331,19 +613,18 @@ router.post('/activate-account', async (req, res, next) => {
           `UPDATE users SET
             full_name = COALESCE(NULLIF(?, ''), full_name),
             phone = COALESCE(NULLIF(?, ''), phone),
-            google_id = COALESCE(?, google_id),
             password_hash = COALESCE(?, password_hash),
             last_login_at = NOW()
            WHERE id = ?`,
-          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', googleId, passwordHash, user.id]
+          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', passwordHash, user.id]
         );
         const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [user.id]);
         user = uRows[0];
       } else {
         const [uRes] = await conn.execute(
-          `INSERT INTO users (email, full_name, phone, google_id, role, password_hash, is_active, last_login_at)
-           VALUES (?, ?, ?, ?, 'OWNER', ?, 1, NOW())`,
-          [resolvedEmail, resolvedName || order.buyer_name || 'Business Owner', phone || order.buyer_phone || '', googleId, passwordHash]
+          `INSERT INTO users (email, full_name, phone, role, password_hash, is_active, last_login_at)
+           VALUES (?, ?, ?, 'OWNER', ?, 1, NOW())`,
+          [resolvedEmail, resolvedName || order.buyer_name || 'Business Owner', phone || order.buyer_phone || '', passwordHash]
         );
         const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [uRes.insertId]);
         user = uRows[0];
@@ -351,10 +632,25 @@ router.post('/activate-account', async (req, res, next) => {
 
       const expiresAt = new Date(Date.now() + Number(order.duration_days || 365) * 24 * 60 * 60 * 1000);
       const [subRes] = await conn.execute(
-        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-         VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-        [user.id, order.plan_code, order.plan_name, order.amount_inr, order.ai_credits_total, order.razorpay_order_id, order.razorpay_payment_id, expiresAt]
+        `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+        [
+          user.id,
+          order.plan_code,
+          order.plan_name,
+          order.amount_inr,
+          order.promo_code || null,
+          order.discount_inr || 0,
+          order.gst_inr || 0,
+          order.total_inr || order.amount_inr,
+          order.ai_credits_total,
+          order.razorpay_order_id,
+          order.razorpay_payment_id,
+          expiresAt,
+        ]
       );
+      const subInvNo = formatSubscriptionInvoiceNumber({ id: subRes.insertId });
+      await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [subInvNo, subRes.insertId]);
 
       const [existingCompanies] = await conn.execute(`SELECT * FROM companies WHERE owner_user_id = ? LIMIT 1`, [user.id]);
       let company = existingCompanies[0] || null;
@@ -390,18 +686,383 @@ router.post('/activate-account', async (req, res, next) => {
   }
 });
 
+async function loadTopupInvoiceContext(topupRow, fallbackCompany = null, fallbackUser = null) {
+  const [platRows, compRows, userRows] = await Promise.all([
+    query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+    topupRow.company_id
+      ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topupRow.company_id]).catch(() => [])
+      : Promise.resolve([]),
+    query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topupRow.user_id]).catch(() => []),
+  ]);
+  const comp = compRows[0] || fallbackCompany || {};
+  const u = userRows[0] || fallbackUser || {};
+  return {
+    platform: platRows[0] || {},
+    buyer: {
+      companyName: comp.legal_name || '',
+      gstin: comp.gstin || '',
+      fullName: u.full_name || '',
+      email: u.email || '',
+    },
+  };
+}
+
+async function fetchRazorpayOrderNotes(orderId) {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret || !orderId) return {};
+  try {
+    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+    const r = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+      headers: { Authorization: `Basic ${auth}` },
+    });
+    if (!r.ok) return {};
+    const d = await r.json().catch(() => ({}));
+    return d?.notes || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer = {} }) {
+  let resolvedEmail = String(buyer.email || '').trim().toLowerCase();
+  let resolvedPhone = String(buyer.phone || '').trim();
+  if ((!resolvedEmail || !resolvedPhone) && paymentId && env.razorpayKeyId && env.razorpayKeySecret) {
+    try {
+      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+      const payInfoRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      if (payInfoRes.ok) {
+        const payInfo = await payInfoRes.json();
+        if (!resolvedEmail && payInfo.email) resolvedEmail = String(payInfo.email).trim().toLowerCase();
+        if (!resolvedPhone && payInfo.contact) resolvedPhone = String(payInfo.contact).trim();
+      }
+    } catch {
+      // Non-blocking enrichment
+    }
+  }
+
+  const plan = await getActivePlan();
+  const orderNotes =
+    buyer.discountInr == null || !buyer.promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+  const promoCode = String(buyer.promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(buyer.discountInr ?? orderNotes.discountInr ?? 0);
+  if (promoCode && !(discountVal > 0)) {
+    const resolved = await resolvePromoForOrder({
+      code: promoCode,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    }).catch(() => null);
+    if (resolved) discountVal = resolved.discountInr;
+  }
+  const { subtotal, gstAmount, totalAmount, discountInr } = applyPromoDiscount({
+    baseInr: plan.priceInr,
+    gstPct: plan.gstPct,
+    discountInr: discountVal,
+  });
+
+  const outcome = await withTransaction(async (conn) => {
+    const [existing] = await conn.execute(`SELECT * FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
+    if (existing.length) {
+      return { alreadyProcessed: true, activationToken: existing[0].activation_token, order: existing[0] };
+    }
+    const activationToken = crypto.randomBytes(24).toString('hex');
+    await conn.execute(
+      `INSERT INTO paid_orders (
+        razorpay_order_id, razorpay_payment_id, razorpay_signature,
+        plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, ai_credits_total, duration_days,
+        buyer_name, buyer_email, buyer_phone, buyer_company, buyer_gstin, activation_token
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        orderId,
+        paymentId || '',
+        signature || 'WEBHOOK',
+        plan.code,
+        plan.name,
+        subtotal,
+        promoCode,
+        discountInr,
+        gstAmount,
+        totalAmount,
+        plan.aiCredits,
+        plan.days,
+        String(buyer.fullName || '').slice(0, 120),
+        resolvedEmail,
+        resolvedPhone,
+        String(buyer.companyName || '').slice(0, 160),
+        String(buyer.gstin || '').toUpperCase().slice(0, 20),
+        activationToken,
+      ]
+    );
+    return { alreadyProcessed: false, activationToken, order: null };
+  });
+
+  if (!outcome.alreadyProcessed && resolvedEmail && getMailStatus().configured) {
+    sendActivationEmail({
+      to: resolvedEmail,
+      buyerName: buyer.fullName || '',
+      activationUrl: `${env.clientUrl}/activate?token=${outcome.activationToken}`,
+      orderId,
+      totalInr: totalAmount,
+    }).catch((e) => console.error('[Activation Email]', e.message));
+  }
+
+  return {
+    alreadyProcessed: outcome.alreadyProcessed,
+    activationToken: outcome.activationToken,
+    promoCode: outcome.order ? outcome.order.promo_code : promoCode,
+    discountInr: outcome.order ? Number(outcome.order.discount_inr || 0) : discountInr,
+    totalAmount: outcome.order ? Number(outcome.order.total_inr) : totalAmount,
+    plan,
+  };
+}
+
+export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = null, subscriptionFallback = null, company = null, actorUser = null }) {
+  const result = await withTransaction(async (conn) => {
+    const [rows] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
+    let topup = rows[0];
+    if (!topup) {
+      if (!subscriptionFallback) return { notFound: true };
+      const allPacks = await getConfiguredTopupPacks({ includeDisabled: true });
+      const pack = allPacks.find((p) => p.code === packCode) || allPacks[0] || TOPUP_PACKS[0];
+      const [ins] = await conn.execute(
+        `INSERT INTO ai_credit_topups
+           (company_id, user_id, subscription_id, pack_code, pack_name, credits_added, amount_inr, gst_inr, total_inr, razorpay_order_id, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+        [company?.id || null, subscriptionFallback.user_id, subscriptionFallback.id, pack.code, pack.name, pack.credits, pack.priceInr, 0, pack.priceInr, orderId]
+      );
+      const [created] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE id = ?`, [ins.insertId]);
+      topup = created[0];
+    }
+
+    if (topup.status === 'PAID') {
+      const [subs] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [topup.subscription_id]);
+      return { alreadyProcessed: true, topup, subscription: subs[0] };
+    }
+
+    const invoiceNumber = formatTopupInvoiceNumber(topup);
+    await conn.execute(
+      `UPDATE ai_credit_topups SET status = 'PAID', razorpay_payment_id = ?, invoice_number = COALESCE(invoice_number, ?), paid_at = NOW() WHERE id = ?`,
+      [paymentId || '', invoiceNumber, topup.id]
+    );
+    await conn.execute(
+      `UPDATE subscriptions SET ai_credits_total = ai_credits_total + ? WHERE id = ?`,
+      [topup.credits_added, topup.subscription_id]
+    );
+
+    const [updatedTopup] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE id = ?`, [topup.id]);
+    const [updatedSub] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [topup.subscription_id]);
+    return { alreadyProcessed: false, topup: updatedTopup[0], subscription: updatedSub[0] };
+  });
+
+  if (result.notFound) return result;
+
+  const invoiceNumber = formatTopupInvoiceNumber(result.topup);
+  let invoiceEmailSent = false;
+  if (!result.alreadyProcessed) {
+    const cid = result.topup.company_id || company?.id || null;
+    const uid = actorUser?.id || result.topup.user_id;
+    if (cid) {
+      await logAudit({
+        companyId: cid,
+        userId: uid,
+        actorName: actorUser?.full_name || 'Razorpay Webhook',
+        entityType: 'SUBSCRIPTION',
+        entityId: String(result.subscription.id),
+        action: 'AI_CREDITS_TOPPED_UP',
+        details: { packCode: result.topup.pack_code, creditsAdded: result.topup.credits_added, paymentId, invoiceNumber },
+      });
+      await createNotification({
+        companyId: cid,
+        userId: uid,
+        category: 'SUBSCRIPTION',
+        title: `AI Credits Top-Up Confirmed (+${result.topup.credits_added} Credits)`,
+        message: `${result.topup.pack_name} credited. Tax invoice ${invoiceNumber} is ready in Billing & Credits.`,
+        linkPath: '/billing',
+      });
+    }
+    try {
+      const ctx = await loadTopupInvoiceContext(result.topup, company, actorUser);
+      if (ctx.buyer.email) {
+        const pdfBuffer = await renderTopupInvoicePdf({ topup: result.topup, ...ctx });
+        await sendTopupInvoiceEmail({
+          to: ctx.buyer.email,
+          buyerName: ctx.buyer.companyName || ctx.buyer.fullName,
+          invoiceNumber,
+          topup: result.topup,
+          pdfBuffer,
+        });
+        invoiceEmailSent = true;
+      }
+    } catch (mailErr) {
+      console.warn('[TopUp Invoice Email]', mailErr?.message || mailErr);
+    }
+  }
+
+  return { alreadyProcessed: result.alreadyProcessed, topup: result.topup, subscription: result.subscription, invoiceNumber, invoiceEmailSent };
+}
+
+export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null }) {
+  const plan = await getActivePlan();
+  const orderNotes = discountInr == null || !promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+  const resolvedPromoCode = String(promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(discountInr ?? orderNotes.discountInr ?? 0);
+  if (resolvedPromoCode && !(discountVal > 0)) {
+    const resolved = await resolvePromoForOrder({
+      code: resolvedPromoCode,
+      baseInr: plan.priceInr,
+      gstPct: plan.gstPct,
+    }).catch(() => null);
+    if (resolved) discountVal = resolved.discountInr;
+  }
+  const pricing = applyPromoDiscount({
+    baseInr: plan.priceInr,
+    gstPct: plan.gstPct,
+    discountInr: discountVal,
+  });
+  const subtotalInr = pricing.subtotal;
+  const appliedDiscountInr = pricing.discountInr;
+  const gstInr = pricing.gstAmount;
+  const totalInr = pricing.totalAmount;
+  const out = await withTransaction(async (conn) => {
+    const [existing] = await conn.execute(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
+    if (existing.length) return { alreadyProcessed: true, subscription: existing[0], plan };
+    // Yearly AI credits expire when the annual term ends/renews; fresh annual credits start at 0 used.
+    await conn.execute(`UPDATE subscriptions SET status = 'EXPIRED' WHERE user_id = ? AND status = 'ACTIVE'`, [userId]);
+    const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
+    const [ins] = await conn.execute(
+      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, promo_code, discount_inr, gst_inr, total_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
+      [userId, plan.code, plan.name, subtotalInr, resolvedPromoCode, appliedDiscountInr, gstInr, totalInr, plan.aiCredits, orderId, paymentId || '', expiresAt]
+    );
+    const invNo = formatSubscriptionInvoiceNumber({ id: ins.insertId });
+    await conn.execute(`UPDATE subscriptions SET invoice_number = ? WHERE id = ?`, [invNo, ins.insertId]);
+    const [created] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [ins.insertId]);
+    return { alreadyProcessed: false, subscription: created[0], plan };
+  });
+
+  if (!out.alreadyProcessed && out.subscription) {
+    try {
+      const ctx = await loadSubscriptionInvoiceContext(out.subscription);
+      if (ctx.buyer.email) {
+        const invoiceNumber = formatSubscriptionInvoiceNumber(out.subscription);
+        const pdfBuffer = await renderSubscriptionInvoicePdf({ subscription: out.subscription, ...ctx });
+        await sendSubscriptionInvoiceEmail({
+          to: ctx.buyer.email,
+          buyerName: ctx.buyer.companyName || ctx.buyer.fullName,
+          invoiceNumber,
+          subscription: out.subscription,
+          pdfBuffer,
+        });
+      }
+    } catch (mailErr) {
+      console.warn('[Subscription Invoice Email]', mailErr?.message || mailErr);
+    }
+  }
+  return out;
+}
+
+async function loadSubscriptionInvoiceContext(subRow, fallbackCompany = null, fallbackUser = null) {
+  const [platRows, compRows, userRows, orderRows] = await Promise.all([
+    query(`SELECT primary_domain, support_email, gst_rate FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+    query(`SELECT legal_name, gstin FROM companies WHERE owner_user_id = ? ORDER BY id ASC LIMIT 1`, [subRow.user_id]).catch(() => []),
+    query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [subRow.user_id]).catch(() => []),
+    subRow.razorpay_order_id
+      ? query(`SELECT gst_inr, total_inr, buyer_company, buyer_gstin FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [subRow.razorpay_order_id]).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const plat = platRows[0] || {};
+  const comp = compRows[0] || fallbackCompany || {};
+  const u = userRows[0] || fallbackUser || {};
+  const po = orderRows[0] || {};
+  const gstPct = Number(plat.gst_rate ?? 18);
+  const baseAmt = Number(subRow.amount_inr || 0);
+  const gstAmt = Number(subRow.gst_inr || po.gst_inr || 0) || Number(((baseAmt * gstPct) / 100).toFixed(2));
+  const totalAmt = Number(subRow.total_inr || po.total_inr || 0) || Number((baseAmt + gstAmt).toFixed(2));
+
+  return {
+    platform: plat,
+    enrichedSub: { ...subRow, gst_inr: gstAmt, total_inr: totalAmt, invoice_number: formatSubscriptionInvoiceNumber(subRow) },
+    buyer: {
+      companyName: comp.legal_name || po.buyer_company || '',
+      gstin: comp.gstin || po.buyer_gstin || '',
+      fullName: u.full_name || '',
+      email: u.email || '',
+    },
+  };
+}
+
 router.post('/razorpay/webhook', async (req, res, next) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
-    if (env.razorpayWebhookSecret && signature) {
-      const expected = crypto
-        .createHmac('sha256', env.razorpayWebhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-      if (expected !== signature) {
+    if (env.razorpayWebhookSecret) {
+      const payload = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body);
+      if (!verifyRazorpayWebhookSignature(payload, signature)) {
         return res.status(400).json({ error: 'Invalid webhook signature' });
       }
     }
+
+    const event = String(req.body?.event || '');
+    if (['payment.captured', 'order.paid'].includes(event)) {
+      const payEntity = req.body?.payload?.payment?.entity || {};
+      const ordEntity = req.body?.payload?.order?.entity || {};
+      const orderId = payEntity.order_id || ordEntity.id || '';
+      const paymentId = payEntity.id || '';
+
+      if (orderId) {
+        let notes = { ...(ordEntity.notes || {}), ...(payEntity.notes || {}) };
+        if (!notes.type) {
+          const fetchedNotes = await fetchRazorpayOrderNotes(orderId);
+          notes = { ...fetchedNotes, ...notes };
+        }
+
+        const existingTopups = await query(`SELECT id FROM ai_credit_topups WHERE razorpay_order_id = ? LIMIT 1`, [orderId]).catch(() => []);
+        if (notes.type === 'AI_CREDIT_TOPUP' || existingTopups.length) {
+          let subFallback = null;
+          if (!existingTopups.length && notes.subscriptionId) {
+            const sRows = await query(`SELECT * FROM subscriptions WHERE id = ? LIMIT 1`, [notes.subscriptionId]);
+            subFallback = sRows[0] || null;
+          }
+          const out = await fulfillPaidTopupOrder({
+            orderId,
+            paymentId,
+            packCode: notes.packCode || null,
+            subscriptionFallback: subFallback,
+            company: notes.companyId ? { id: Number(notes.companyId) } : null,
+          });
+          return res.json({ received: true, recovered: 'AI_CREDIT_TOPUP', alreadyProcessed: Boolean(out.alreadyProcessed), invoiceNumber: out.invoiceNumber || null });
+        }
+
+        if (notes.type === 'SUBSCRIPTION_RENEWAL' && notes.userId) {
+          const out = await fulfillSubscriptionRenewal({
+            userId: Number(notes.userId),
+            orderId,
+            paymentId,
+            promoCode: notes.promoCode || '',
+            discountInr: notes.discountInr != null ? Number(notes.discountInr) : null,
+          });
+          return res.json({ received: true, recovered: 'SUBSCRIPTION_RENEWAL', alreadyProcessed: Boolean(out.alreadyProcessed) });
+        }
+
+        if (notes.type === 'SUBSCRIPTION_CHECKOUT' || notes.planCode || payEntity.email || ordEntity.receipt?.startsWith('tx_')) {
+          const out = await fulfillPaidCheckoutOrder({
+            orderId,
+            paymentId,
+            signature: 'WEBHOOK',
+            buyer: {
+              fullName: notes.buyerName || '',
+              email: notes.buyerEmail || payEntity.email || '',
+              phone: notes.buyerPhone || payEntity.contact || '',
+              companyName: notes.buyerCompany || '',
+              gstin: notes.buyerGstin || '',
+              promoCode: notes.promoCode || '',
+              discountInr: notes.discountInr != null ? Number(notes.discountInr) : null,
+            },
+          });
+          return res.json({ received: true, recovered: 'SUBSCRIPTION_CHECKOUT', alreadyProcessed: Boolean(out.alreadyProcessed) });
+        }
+      }
+    }
+
     res.json({ received: true });
   } catch (err) {
     next(err);
@@ -410,12 +1071,31 @@ router.post('/razorpay/webhook', async (req, res, next) => {
 
 router.get('/subscription', requireAuth, async (req, res, next) => {
   try {
-    const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [req.user.id]);
-    const plan = await getActivePlan();
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const [subs, plan, configuredPacks, topups] = await Promise.all([
+      query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [ownerId]),
+      getActivePlan(),
+      getConfiguredTopupPacks(),
+      query(`SELECT * FROM ai_credit_topups WHERE user_id = ? AND status = 'PAID' ORDER BY id DESC LIMIT 20`, [ownerId]).catch(() => []),
+    ]);
+    const gstPct = Number(plan.gstPct ?? 18);
+    const topupPacks = configuredPacks.map((p) => {
+      const gstInr = Number(((p.priceInr * gstPct) / 100).toFixed(2));
+      return { ...p, gstPct, gstInr, totalInr: Number((p.priceInr + gstInr).toFixed(2)) };
+    });
+    const enrichSub = (s) => {
+      if (!s) return null;
+      const baseAmt = Number(s.amount_inr || 0);
+      const gstAmt = Number(s.gst_inr || 0) || Number(((baseAmt * gstPct) / 100).toFixed(2));
+      const totalAmt = Number(s.total_inr || 0) || Number((baseAmt + gstAmt).toFixed(2));
+      return { ...s, gst_inr: gstAmt, total_inr: totalAmt, invoice_number: formatSubscriptionInvoiceNumber(s) };
+    };
     res.json({
-      current: subs[0] || null,
-      history: subs,
+      current: enrichSub(req.subscription || subs[0] || null),
+      history: (subs || []).map(enrichSub),
       plans: [plan],
+      topupPacks,
+      topups: (topups || []).map((t) => ({ ...t, invoice_number: formatTopupInvoiceNumber(t) })),
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
@@ -423,7 +1103,181 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/subscription/renew/create-order', requireAuth, async (req, res, next) => {
+router.post('/topup/create-order', requireAuth, requireActiveSubscription, requirePermission('billing.manage'), async (req, res, next) => {
+  try {
+    if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+      return res.status(503).json({
+        error: 'Online credit top-up checkout is currently unavailable. Please configure Razorpay keys.',
+        code: 'RAZORPAY_NOT_CONFIGURED',
+      });
+    }
+    const activePacks = await getConfiguredTopupPacks();
+    const pack = activePacks.find((p) => p.code === req.body?.packCode);
+    if (!pack) {
+      return res.status(400).json({ error: 'Please select a valid AI credit top-up pack.' });
+    }
+    const sub = req.subscription;
+    if (!sub) {
+      return res.status(400).json({ error: 'No active subscription found to credit.' });
+    }
+
+    const plan = await getActivePlan();
+    const gstPct = Number(plan.gstPct ?? 18);
+    const subtotal = pack.priceInr;
+    const gstAmount = Number(((subtotal * gstPct) / 100).toFixed(2));
+    const totalAmount = Number((subtotal + gstAmount).toFixed(2));
+    const amountPaise = Math.round(totalAmount * 100);
+
+    const rzpData = await createRazorpayOrder({
+      amountPaise,
+      receipt: `topup_${sub.id}_${Date.now()}`,
+      notes: {
+        type: 'AI_CREDIT_TOPUP',
+        packCode: pack.code,
+        credits: String(pack.credits),
+        companyId: String(req.company?.id || ''),
+        subscriptionId: String(sub.id),
+      },
+    });
+
+    await query(
+      `INSERT INTO ai_credit_topups
+         (company_id, user_id, subscription_id, pack_code, pack_name, credits_added, amount_inr, gst_inr, total_inr, razorpay_order_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+      [req.company?.id || null, sub.user_id, sub.id, pack.code, pack.name, pack.credits, subtotal, gstAmount, totalAmount, rzpData.id]
+    );
+
+    res.json({
+      orderId: rzpData.id,
+      amountPaise: rzpData.amount,
+      currency: rzpData.currency,
+      keyId: env.razorpayKeyId,
+      pack: { ...pack, gstPct, gstInr: gstAmount, totalInr: totalAmount },
+      subtotal,
+      gstAmount,
+      totalAmount,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePermission('billing.manage'), async (req, res, next) => {
+  try {
+    if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, packCode } = req.body || {};
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: 'Incomplete Razorpay payment verification payload.' });
+    }
+    if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
+      return res.status(400).json({ error: 'Invalid Razorpay signature. Top-up rejected.' });
+    }
+
+    const result = await fulfillPaidTopupOrder({
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      packCode,
+      subscriptionFallback: req.subscription,
+      company: req.company,
+      actorUser: req.user,
+    });
+
+    res.json({
+      success: true,
+      creditsAdded: result.topup.credits_added,
+      invoiceNumber: result.invoiceNumber,
+      invoiceEmailSent: result.invoiceEmailSent,
+      topup: { ...result.topup, invoice_number: result.invoiceNumber },
+      subscription: result.subscription,
+      message: `Added +${result.topup.credits_added} AI scan credits. Invoice ${result.invoiceNumber}${result.invoiceEmailSent ? ' emailed to you.' : ' is ready to download.'}`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/topups/:id/invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM ai_credit_topups WHERE id = ? AND status = 'PAID' AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Top-up invoice not found.' });
+    const topup = rows[0];
+    const [platRows, compRows, userRows] = await Promise.all([
+      query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+      topup.company_id
+        ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topup.company_id]).catch(() => [])
+        : Promise.resolve([]),
+      query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topup.user_id]).catch(() => []),
+    ]);
+    const comp = compRows[0] || req.company || {};
+    const u = userRows[0] || req.user || {};
+    const pdf = await renderTopupInvoicePdf({
+      topup,
+      platform: platRows[0] || {},
+      buyer: {
+        companyName: comp.legal_name || '',
+        gstin: comp.gstin || '',
+        fullName: u.full_name || '',
+        email: u.email || '',
+      },
+    });
+    const invNo = formatTopupInvoiceNumber(topup);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${invNo}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/topups/:id/email-invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM ai_credit_topups WHERE id = ? AND status = 'PAID' AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Top-up invoice not found.' });
+    const topup = rows[0];
+    const [platRows, compRows, userRows] = await Promise.all([
+      query(`SELECT primary_domain, support_email FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []),
+      topup.company_id
+        ? query(`SELECT legal_name, gstin FROM companies WHERE id = ? LIMIT 1`, [topup.company_id]).catch(() => [])
+        : Promise.resolve([]),
+      query(`SELECT email, full_name FROM users WHERE id = ? LIMIT 1`, [topup.user_id]).catch(() => []),
+    ]);
+    const comp = compRows[0] || req.company || {};
+    const u = userRows[0] || req.user || {};
+    const to = String(req.body?.email || u.email || req.user?.email || '').trim();
+    if (!to) return res.status(400).json({ error: 'Recipient email address is unavailable.' });
+    const invoiceNumber = formatTopupInvoiceNumber(topup);
+    const pdfBuffer = await renderTopupInvoicePdf({
+      topup,
+      platform: platRows[0] || {},
+      buyer: {
+        companyName: comp.legal_name || '',
+        gstin: comp.gstin || '',
+        fullName: u.full_name || '',
+        email: to,
+      },
+    });
+    await sendTopupInvoiceEmail({
+      to,
+      buyerName: comp.legal_name || u.full_name || '',
+      invoiceNumber,
+      topup,
+      pdfBuffer,
+    });
+    res.json({ success: true, sentTo: to, invoiceNumber });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subscription/renew/create-order', requireAuth, requirePermission('billing.manage'), async (req, res, next) => {
   try {
     if (!env.razorpayKeyId || !env.razorpayKeySecret) {
       return res.status(503).json({
@@ -431,7 +1285,25 @@ router.post('/subscription/renew/create-order', requireAuth, async (req, res, ne
       });
     }
     const plan = await getActivePlan();
-    const totalAmount = Number((plan.priceInr * (1 + plan.gstPct / 100)).toFixed(2));
+    let appliedPromo = null;
+    let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
+    const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();
+    if (rawCode) {
+      try {
+        const resolved = await resolvePromoForOrder({
+          code: rawCode,
+          baseInr: plan.priceInr,
+          gstPct: plan.gstPct,
+        });
+        if (resolved) {
+          appliedPromo = resolved.promo;
+          pricing = resolved;
+        }
+      } catch (promoErr) {
+        return res.status(promoErr.status || 400).json({ error: promoErr.message });
+      }
+    }
+    const { basePriceInr, discountInr, subtotal, gstAmount, totalAmount } = pricing;
     const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
     const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
@@ -440,17 +1312,36 @@ router.post('/subscription/renew/create-order', requireAuth, async (req, res, ne
         amount: Math.round(totalAmount * 100),
         currency: 'INR',
         receipt: `ren_${req.user.id}_${Date.now()}`,
+        notes: {
+          type: 'SUBSCRIPTION_RENEWAL',
+          userId: String(req.user.id),
+          planCode: plan.code,
+          promoCode: appliedPromo?.code || '',
+          discountInr: discountInr ? String(discountInr) : '0',
+        },
       }),
     });
     const rzpData = await rzpRes.json();
     if (!rzpRes.ok) return res.status(502).json({ error: rzpData?.error?.description || 'Razorpay order failed.' });
-    res.json({ orderId: rzpData.id, amountPaise: rzpData.amount, currency: rzpData.currency, keyId: env.razorpayKeyId, plan });
+    res.json({
+      orderId: rzpData.id,
+      amountPaise: rzpData.amount,
+      currency: rzpData.currency,
+      keyId: env.razorpayKeyId,
+      plan,
+      basePriceInr,
+      discountInr,
+      promoCode: appliedPromo?.code || null,
+      subtotal,
+      gstAmount,
+      totalAmount,
+    });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/subscription/renew/verify', requireAuth, async (req, res, next) => {
+router.post('/subscription/renew/verify', requireAuth, requirePermission('billing.manage'), async (req, res, next) => {
   try {
     if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
@@ -461,15 +1352,71 @@ router.post('/subscription/renew/verify', requireAuth, async (req, res, next) =>
     if (expected !== razorpay_signature) {
       return res.status(400).json({ error: 'Invalid Razorpay signature.' });
     }
-    const plan = await getActivePlan();
-    const expiresAt = new Date(Date.now() + plan.days * 24 * 60 * 60 * 1000);
-    await query(
-      `INSERT INTO subscriptions (user_id, plan_code, plan_name, amount_inr, status, ai_credits_total, ai_credits_used, razorpay_order_id, razorpay_payment_id, expires_at)
-       VALUES (?, ?, ?, ?, 'ACTIVE', ?, 0, ?, ?, ?)`,
-      [req.user.id, plan.code, plan.name, plan.priceInr, plan.aiCredits, razorpay_order_id, razorpay_payment_id, expiresAt]
+    const out = await fulfillSubscriptionRenewal({
+      userId: req.user.id,
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      promoCode: req.body?.promoCode || '',
+    });
+    const invNo = formatSubscriptionInvoiceNumber(out.subscription);
+    res.json({
+      subscription: { ...out.subscription, invoice_number: invNo },
+      invoiceNumber: invNo,
+      message: `Renewed ${out.plan.name} successfully. Tax invoice ${invNo} is ready.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/subscriptions/:id/invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM subscriptions WHERE id = ? AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
     );
-    const subs = await query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [req.user.id]);
-    res.json({ subscription: subs[0], message: `Renewed ${plan.name} successfully.` });
+    if (!rows.length) return res.status(404).json({ error: 'Subscription invoice not found.' });
+    const ctx = await loadSubscriptionInvoiceContext(rows[0], req.company, req.user);
+    const pdf = await renderSubscriptionInvoicePdf({
+      subscription: ctx.enrichedSub,
+      platform: ctx.platform,
+      buyer: ctx.buyer,
+    });
+    const invNo = formatSubscriptionInvoiceNumber(ctx.enrichedSub);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${invNo}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/subscriptions/:id/email-invoice', requireAuth, async (req, res, next) => {
+  try {
+    const ownerId = req.company?.owner_user_id || req.user.id;
+    const rows = await query(
+      `SELECT * FROM subscriptions WHERE id = ? AND (user_id = ? OR ? = 'SUPER_ADMIN') LIMIT 1`,
+      [req.params.id, ownerId, req.user.role]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Subscription invoice not found.' });
+    const ctx = await loadSubscriptionInvoiceContext(rows[0], req.company, req.user);
+    const to = String(req.body?.email || ctx.buyer.email || req.user?.email || '').trim();
+    if (!to) return res.status(400).json({ error: 'Recipient email address is unavailable.' });
+    const invoiceNumber = formatSubscriptionInvoiceNumber(ctx.enrichedSub);
+    const pdfBuffer = await renderSubscriptionInvoicePdf({
+      subscription: ctx.enrichedSub,
+      platform: ctx.platform,
+      buyer: { ...ctx.buyer, email: to },
+    });
+    await sendSubscriptionInvoiceEmail({
+      to,
+      buyerName: ctx.buyer.companyName || ctx.buyer.fullName || '',
+      invoiceNumber,
+      subscription: ctx.enrichedSub,
+      pdfBuffer,
+    });
+    res.json({ success: true, sentTo: to, invoiceNumber });
   } catch (err) {
     next(err);
   }

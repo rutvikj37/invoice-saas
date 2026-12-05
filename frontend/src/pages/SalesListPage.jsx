@@ -1,41 +1,81 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, Download, FilePlus2, MessageCircle, Search } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
+import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search, Trash2 } from 'lucide-react';
+import { apiRequest, downloadText, openBlob } from '../api/client.js';
+import { DOC_TYPES } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
+import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
+import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 
+const MODES = {
+  SALES: { title: 'Sales Invoices', description: 'Tax invoices, retail, export and bills of supply — payments, drafts and CA exports.', createLabel: 'Create Invoice' },
+  RECEIPT: { docType: 'SALES_RECEIPT', title: 'Sales Receipts', description: 'Cash / counter sales paid at the time of sale. Each receipt is recorded as fully paid.', createLabel: 'New Sales Receipt' },
+  QUOTATION: { docType: 'QUOTATION', title: 'Quotations & Estimates', description: 'Send estimates, collect customer e-signatures and convert them to invoices in one click.', createLabel: 'New Estimate', convertible: true },
+  PROFORMA: { docType: 'PROFORMA', title: 'Proforma Invoices', description: 'Advance / pre-shipment invoices. Not counted in GST returns until converted to a tax invoice.', createLabel: 'New Proforma', convertible: true },
+  CHALLAN: { docType: 'DELIVERY_CHALLAN', title: 'Delivery Challans', description: 'Goods movement documents. Convert a challan to a tax invoice once billed.', createLabel: 'New Delivery Challan', convertible: true },
+  NOTES: { title: 'Credit & Debit Notes', description: 'Adjust already-issued invoices for returns, rate changes and short supply.', createLabel: 'New Note' },
+};
+
 export function SalesListPage({ mode = 'SALES' }) {
   const navigate = useNavigate();
-  const { company } = useAuth();
+  const { company, can } = useAuth();
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [noteTypeFilter, setNoteTypeFilter] = useState('CREDIT_NOTE');
+  const [salesTypeFilter, setSalesTypeFilter] = useState('SALES');
+  const [error, setError] = useState('');
+  const [zipBusy, setZipBusy] = useState(false);
 
-  const docTypeQuery = mode === 'SALES' ? 'SALES' : mode === 'QUOTATION' ? 'QUOTATION' : noteTypeFilter;
+  const listCtrl = useListControls(invoices, { defaultPageSize: 15 });
+  const canDelete = can('records.delete');
 
-  const load = () => {
+  const cfg = MODES[mode] || MODES.SALES;
+  const docTypeQuery = mode === 'SALES' ? salesTypeFilter : mode === 'NOTES' ? noteTypeFilter : cfg.docType;
+  const createDocType = mode === 'NOTES' ? noteTypeFilter : mode === 'SALES' ? (salesTypeFilter === 'SALES' ? 'TAX_INVOICE' : salesTypeFilter) : cfg.docType;
+  const isRevenue = mode === 'SALES' || mode === 'RECEIPT';
+
+  const load = (overrides = {}) => {
     setLoading(true);
+    setError('');
+    const s = overrides.search !== undefined ? overrides.search : search;
+    const f = overrides.fromDate !== undefined ? overrides.fromDate : fromDate;
+    const t = overrides.toDate !== undefined ? overrides.toDate : toDate;
     const params = new URLSearchParams();
     params.set('docType', docTypeQuery);
     if (statusFilter !== 'ALL') params.set('status', statusFilter);
     if (paymentFilter !== 'ALL') params.set('paymentStatus', paymentFilter);
-    if (search.trim()) params.set('search', search.trim());
+    if (s.trim()) params.set('search', s.trim());
+    if (f) params.set('from', f);
+    if (t) params.set('to', t);
 
     apiRequest(`/sales?${params.toString()}`)
       .then((d) => setInvoices(d.invoices || []))
-      .catch(() => {})
+      .catch((err) => setError(err.message || 'Could not load documents.'))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     load();
   }, [docTypeQuery, statusFilter, paymentFilter]);
+
+  const handleDeleteOne = async (inv) => {
+    if (!window.confirm(`Permanently delete ${inv.invoice_number} (${inv.party_name})? This restores stock and removes linked payments.`)) return;
+    setError('');
+    try {
+      await apiRequest(`/sales/${inv.id}`, { method: 'DELETE' });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const handleConvertQuotation = async (id) => {
     try {
@@ -47,48 +87,92 @@ export function SalesListPage({ mode = 'SALES' }) {
   };
 
   const handleExportCsv = async () => {
-    const csv = await apiRequest('/reports/export/csv?type=sales');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'techx-sales-register.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+    setError('');
+    try {
+      const csv = await apiRequest('/reports/export/csv?type=sales', { rawText: true });
+      downloadText(csv, 'techx-sales-register.csv');
+    } catch (err) {
+      setError(err.message || 'Unable to export CSV.');
+    }
   };
 
-  const title =
-    mode === 'SALES'
-      ? 'Sales Invoices'
-      : mode === 'QUOTATION'
-      ? 'Quotations & Estimates'
-      : 'Credit & Debit Notes';
+  const handleExportTallyXml = async () => {
+    setError('');
+    try {
+      const qs = new URLSearchParams({ type: 'sales' });
+      if (fromDate) qs.set('from', fromDate);
+      if (toDate) qs.set('to', toDate);
+      const xml = await apiRequest(`/reports/export/tally-xml?${qs.toString()}`, { rawText: true });
+      downloadText(xml, 'techx-sales-tally-prime.xml', 'application/xml;charset=utf-8;');
+    } catch (err) {
+      setError(err.message || 'Unable to export Tally XML.');
+    }
+  };
+
+  const handleExportZip = async () => {
+    setZipBusy(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams();
+      if (salesTypeFilter && salesTypeFilter !== 'SALES') qs.set('docType', salesTypeFilter);
+      if (fromDate) qs.set('from', fromDate);
+      if (toDate) qs.set('to', toDate);
+      const q = qs.toString();
+      await openBlob(`/reports/export/invoices-zip${q ? `?${q}` : ''}`, 'techx-sales-invoices.zip');
+    } catch (err) {
+      setError(err.message || 'Unable to export PDF ZIP.');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  const title = cfg.title;
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-headline text-headline-lg">{title}</h1>
-          <p className="text-body-md text-light-on-surface-variant">
-            Manage finalized GST documents, drafts, payments, and CA exports.
-          </p>
+          <p className="text-body-md text-light-on-surface-variant">{cfg.description}</p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>
-          <Link
-            to={`/sales/new?docType=${mode === 'QUOTATION' ? 'QUOTATION' : mode === 'NOTES' ? noteTypeFilter : 'TAX_INVOICE'}`}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {mode === 'SALES' && can('reports.view') && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportTallyXml}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
+              >
+                <Download className="w-4 h-4 text-light-primary" />
+                <span>Tally XML</span>
+              </button>
+              <button
+                type="button"
+                disabled={zipBusy}
+                onClick={handleExportZip}
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md disabled:opacity-60"
+              >
+                <FileDown className="w-4 h-4 text-light-primary" />
+                <span>{zipBusy ? 'Zipping...' : 'All PDFs (ZIP)'}</span>
+              </button>
+            </>
+          )}
+          {can('sales.write') && <ExcelImportButton entity="sales_invoices" onImported={load} />}
+          {can('sales.write') && <Link
+            to={`/sales/new?docType=${createDocType}`}
             className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-md"
           >
             <FilePlus2 className="w-4 h-4" />
-            <span>{mode === 'QUOTATION' ? 'New Quotation' : mode === 'NOTES' ? 'New Note' : 'Create Invoice'}</span>
-          </Link>
+            <span>{cfg.createLabel}</span>
+          </Link>}
         </div>
       </div>
 
@@ -111,6 +195,21 @@ export function SalesListPage({ mode = 'SALES' }) {
               Debit Notes
             </button>
           </div>
+        )}
+
+        {mode === 'SALES' && (
+          <select
+            value={salesTypeFilter}
+            onChange={(e) => setSalesTypeFilter(e.target.value)}
+            aria-label="Document type"
+            className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+          >
+            <option value="SALES">All invoices</option>
+            <option value="TAX_INVOICE">B2B Tax Invoices</option>
+            <option value="B2C_RETAIL">B2C Retail</option>
+            <option value="EXPORT">Export</option>
+            <option value="BILL_OF_SUPPLY">Bills of Supply</option>
+          </select>
         )}
 
         <div className="relative flex-1 min-w-[220px]">
@@ -137,7 +236,7 @@ export function SalesListPage({ mode = 'SALES' }) {
           <option value="CANCELLED">Cancelled</option>
         </select>
 
-        {mode === 'SALES' && (
+        {isRevenue && (
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
@@ -151,14 +250,62 @@ export function SalesListPage({ mode = 'SALES' }) {
           </select>
         )}
 
+        <input
+          type="date"
+          aria-label="From date"
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+          className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+        />
+        <input
+          type="date"
+          aria-label="To date"
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+          className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
+        />
+
         <button
           type="button"
-          onClick={load}
+          onClick={() => load()}
           className="h-9 px-4 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md"
         >
           Apply
         </button>
+        {(search || fromDate || toDate || statusFilter !== 'ALL' || paymentFilter !== 'ALL') && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setFromDate('');
+              setToDate('');
+              setStatusFilter('ALL');
+              setPaymentFilter('ALL');
+              load({ search: '', fromDate: '', toDate: '' });
+            }}
+            className="h-9 px-3 rounded-md text-label-sm text-light-on-surface-variant hover:text-light-on-surface"
+          >
+            Clear
+          </button>
+        )}
       </div>
+
+      {error && (
+        <div className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">
+          {error}
+        </div>
+      )}
+
+      <BulkActionBar
+        control={listCtrl}
+        entityLabel="documents"
+        canDelete={canDelete}
+        deleteOne={(id) => apiRequest(`/sales/${id}`, { method: 'DELETE' })}
+        onResult={({ deleted, failed }) => {
+          if (failed.length) setError(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
+          load();
+        }}
+      />
 
       {/* Table */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
@@ -166,6 +313,17 @@ export function SalesListPage({ mode = 'SALES' }) {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                {canDelete && (
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all on page"
+                      checked={listCtrl.allPageSelected}
+                      onChange={listCtrl.togglePageAll}
+                      className="rounded border-light-outline-variant"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Document #</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Date</th>
                 <th className="px-4 py-3 font-label text-label-md text-light-on-surface-variant">Customer & GSTIN</th>
@@ -177,16 +335,30 @@ export function SalesListPage({ mode = 'SALES' }) {
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
               {loading ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading documents...</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading documents...</td></tr>
               ) : invoices.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No documents found.</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No documents found.</td></tr>
               ) : (
-                invoices.map((inv) => (
+                listCtrl.paginatedRows.map((inv) => (
                   <tr key={inv.id} className="hover:bg-light-surface-container-low">
+                    {canDelete && (
+                      <td className="pl-4 pr-2 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${inv.invoice_number}`}
+                          checked={listCtrl.isSelected(inv.id)}
+                          onChange={() => listCtrl.toggleOne(inv.id)}
+                          className="rounded border-light-outline-variant"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-3.5 font-mono text-mono-sm">
                       <Link to={`/sales/${inv.id}`} className="text-light-primary hover:underline">
                         {inv.invoice_number}
                       </Link>
+                      {mode === 'SALES' && inv.doc_type !== 'TAX_INVOICE' && (
+                        <div className="font-sans text-label-sm text-light-outline">{DOC_TYPES[inv.doc_type]?.short}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-body-sm text-light-on-surface-variant tabular-nums">
                       {formatDate(inv.invoice_date)}
@@ -200,15 +372,25 @@ export function SalesListPage({ mode = 'SALES' }) {
                       {formatINR(inv.balance_due)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && mode === 'SALES' ? inv.payment_status : inv.status)}>
-                        {inv.status === 'FINALIZED' && mode === 'SALES' ? inv.payment_status : inv.status}
+                      <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status)}>
+                        {inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status}
                       </Badge>
+                      {inv.customer_signed_at && <div className="text-label-sm text-success mt-0.5">✓ Signed</div>}
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">
                         <Link to={`/sales/${inv.id}`} className="px-2.5 py-1 rounded border border-light-outline-variant text-label-sm hover:bg-light-surface-container">
                           Open
                         </Link>
+                        <button
+                          type="button"
+                          title="Download PDF"
+                          aria-label={`Download PDF of ${inv.invoice_number}`}
+                          onClick={() => openBlob(`/sales/${inv.id}/pdf?download=1`, `${inv.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`).catch((e) => alert(e.message))}
+                          className="p-1 rounded border border-light-outline-variant hover:bg-light-surface-container"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                        </button>
                         {company?.whatsapp_enabled !== 0 && inv.public_token && (
                           <a
                             href={buildWhatsAppUrl({
@@ -232,18 +414,29 @@ export function SalesListPage({ mode = 'SALES' }) {
                             <MessageCircle className="w-3 h-3" /> WA
                           </a>
                         )}
-                        {inv.status === 'DRAFT' && (
+                        {inv.status === 'DRAFT' && can('sales.write') && (
                           <Link to={`/sales/${inv.id}/edit`} className="px-2.5 py-1 rounded border border-light-primary/40 text-light-primary text-label-sm hover:bg-light-primary-container">
                             Edit
                           </Link>
                         )}
-                        {mode === 'QUOTATION' && inv.status !== 'CONVERTED' && (
+                        {cfg.convertible && !['CONVERTED', 'CANCELLED'].includes(inv.status) && can('sales.write') && (
                           <button
                             type="button"
                             onClick={() => handleConvertQuotation(inv.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-primary-container text-light-primary text-label-sm hover:bg-light-primary hover:text-light-on-primary"
                           >
                             <ArrowRightLeft className="w-3 h-3" /> Convert
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOne(inv)}
+                            title={`Delete ${inv.invoice_number}`}
+                            aria-label={`Delete ${inv.invoice_number}`}
+                            className="p-1.5 rounded text-light-outline hover:text-light-error hover:bg-light-error-container"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
@@ -254,6 +447,7 @@ export function SalesListPage({ mode = 'SALES' }) {
             </tbody>
           </table>
         </div>
+        <PaginationBar control={listCtrl} itemLabel="documents" />
       </div>
     </div>
   );

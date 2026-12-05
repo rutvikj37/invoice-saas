@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -7,7 +7,11 @@ import { INDIAN_STATES } from '../utils/format.js';
 
 export function OnboardingPage() {
   const navigate = useNavigate();
-  const { user, company, setCompany } = useAuth();
+  const [searchParams] = useSearchParams();
+  const isNewCompany = searchParams.get('new') === '1';
+  const { user, company: activeCompany, setCompany, switchCompany } = useAuth();
+  // When adding another company, start from a blank profile.
+  const company = isNewCompany ? null : activeCompany;
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -34,15 +38,40 @@ export function OnboardingPage() {
     invoiceTemplate: company?.invoice_template || 'MODERN',
   });
 
+  const requireLegalName = () => {
+    if (!String(form.legalName || '').trim()) {
+      setError('Business Legal Name is required.');
+      return false;
+    }
+    setError('');
+    return true;
+  };
+
+  const goToStep = (num) => {
+    if (num > 1 && !requireLegalName()) {
+      setStep(1);
+      return;
+    }
+    setStep(num);
+  };
+
   const handleFinish = async () => {
+    if (!requireLegalName()) {
+      setStep(1);
+      return;
+    }
     setError('');
     setSaving(true);
     try {
       const res = await apiRequest('/company/onboarding', {
         method: 'POST',
-        body: form,
+        body: { ...form, createNew: isNewCompany },
       });
-      setCompany(res.company);
+      if (isNewCompany) {
+        await switchCompany(res.company.id);
+      } else {
+        setCompany(res.company);
+      }
       navigate('/dashboard');
     } catch (err) {
       setError(err.message);
@@ -62,13 +91,13 @@ export function OnboardingPage() {
               <ReceiptIndianRupee className="w-5 h-5" />
             </span>
             <div>
-              <h1 className="font-title text-title-lg">Company Onboarding Wizard</h1>
+              <h1 className="font-title text-title-lg">{isNewCompany ? 'Add Another Company' : 'Company Onboarding Wizard'}</h1>
               <p className="text-body-sm text-light-on-surface-variant">Configure GST & invoice defaults in 2 minutes</p>
             </div>
           </div>
-          {company && (
+          {(company || isNewCompany) && (
             <button type="button" onClick={() => navigate('/dashboard')} className="text-label-md text-light-primary hover:underline">
-              Skip to Dashboard
+              {isNewCompany ? 'Cancel' : 'Skip to Dashboard'}
             </button>
           )}
         </div>
@@ -83,7 +112,7 @@ export function OnboardingPage() {
               <button
                 key={label}
                 type="button"
-                onClick={() => setStep(num)}
+                onClick={() => goToStep(num)}
                 className={`py-2 px-2 rounded-md border text-label-sm text-center transition-colors ${
                   active
                     ? 'bg-light-primary text-light-on-primary border-light-primary'
@@ -109,8 +138,12 @@ export function OnboardingPage() {
                   <span className="font-label text-label-md">Business Legal Name *</span>
                   <input
                     type="text"
+                    required
                     value={form.legalName}
-                    onChange={(e) => setForm({ ...form, legalName: e.target.value })}
+                    onChange={(e) => {
+                      setForm({ ...form, legalName: e.target.value });
+                      if (error) setError('');
+                    }}
                     placeholder="Kaveri Precision Engineering Pvt Ltd"
                     className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
                   />
@@ -148,7 +181,7 @@ export function OnboardingPage() {
                 </label>
               </div>
               <div className="flex justify-end">
-                <button type="button" onClick={() => setStep(2)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
+                <button type="button" onClick={() => goToStep(2)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
                   Continue to Tax Details
                 </button>
               </div>

@@ -10,7 +10,7 @@ export function AiToolsPage() {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      badge: 'Verified Tenant Ledger Query',
+      badge: 'TechX AI',
       text: 'Ask me about overdue customer balances, total sales & GST liability, highest vendor purchases, or top-selling products.',
       records: [],
     },
@@ -48,6 +48,9 @@ export function AiToolsPage() {
     'How much did I sell this month?',
     'Highest purchases this month?',
     'Top-selling products',
+    'Expenses this month',
+    'Low stock items',
+    'Net GST & Profit summary',
   ];
 
   const pct = usage && usage.creditsTotal ? Math.min(100, Math.round((usage.creditsUsed / usage.creditsTotal) * 100)) : 0;
@@ -106,7 +109,7 @@ export function AiToolsPage() {
                             <div className="text-[12px] text-light-outline">{r.subtitle}</div>
                           </div>
                           <div className="flex items-center gap-2 font-medium tabular-nums text-body-sm text-light-primary">
-                            <span>{formatINR(r.amount)}</span>
+                            <span>{r.amountLabel || formatINR(r.amount)}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
                           </div>
                         </Link>
@@ -150,17 +153,24 @@ export function AiToolsPage() {
             <div className="text-body-sm text-light-on-surface-variant">{usage?.planName || 'Annual Plan'}</div>
             <div className="flex items-baseline justify-between">
               <span className="font-headline text-headline-lg tabular-nums">{usage?.creditsRemaining ?? 0}</span>
-              <span className="text-body-sm text-light-outline">of {usage?.creditsTotal ?? 0} remaining</span>
+              <span className="text-body-sm text-light-outline">
+                {usage?.isExpired ? 'Expired · renew to unlock +100 yearly credits' : `of ${usage?.creditsTotal ?? 0} remaining`}
+              </span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
               <div className="h-full bg-light-primary rounded-full" style={{ width: `${pct}%` }} />
             </div>
             <div className="text-body-sm text-light-on-surface-variant">
-              1 credit = 1 scanned vendor bill page. Manual purchase entry and GST invoicing always use 0 credits.
+              <strong>1 image = 1 credit.</strong> Credits are granted yearly with your annual plan (unused credits expire at year-end). Manual entry & GST invoicing always use 0 credits.
             </div>
-            <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">
-              Open AI Bill Scanner
-            </Link>
+            <div className="grid grid-cols-2 gap-2">
+              <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">
+                Open Bill Scanner
+              </Link>
+              <Link to="/billing" className="h-9 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container font-label text-label-md inline-flex items-center justify-center">
+                + Buy Credits
+              </Link>
+            </div>
           </div>
         </div>
       </div>

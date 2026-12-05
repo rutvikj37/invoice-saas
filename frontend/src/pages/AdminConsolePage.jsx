@@ -17,6 +17,7 @@ import {
   ShoppingBag,
   Sparkles,
   Sun,
+  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -29,9 +30,27 @@ import { formatDate, formatINR } from '../utils/format.js';
 const TABS = [
   { id: 'OVERVIEW', label: 'Overview & Health', icon: Activity },
   { id: 'CLIENTS', label: 'Clients, Purchases & Revenue', icon: IndianRupee },
-  { id: 'CONFIG', label: 'Plan & Domain Config', icon: Building2 },
+  { id: 'CONFIG', label: 'Plan, Packages & Domain', icon: Building2 },
   { id: 'AI_OPS', label: 'AI Usage & Limits', icon: Cpu },
   { id: 'SUPPORT', label: 'Support & Audit Logs', icon: LifeBuoy },
+];
+
+const DEFAULT_TOPUP_PACKS = [
+  { code: 'TOPUP_50', name: '50 AI Scan Credits', credits: 50, priceInr: 99, badge: 'Starter Pack', featured: false, enabled: true },
+  { code: 'TOPUP_150', name: '150 AI Scan Credits', credits: 150, priceInr: 249, badge: 'Best Value', featured: true, enabled: true },
+  { code: 'TOPUP_500', name: '500 AI Scan Credits', credits: 500, priceInr: 699, badge: 'High Volume', featured: false, enabled: true },
+];
+
+const DEFAULT_PROMO_CODES = [
+  {
+    code: 'SAVE200',
+    title: 'Limited-Time Offer · Flat ₹200 Off',
+    discountInr: 200,
+    enabled: true,
+    showOnLanding: true,
+    expiresAt: null,
+    maxUses: null,
+  },
 ];
 
 export function AdminConsolePage() {
@@ -42,12 +61,13 @@ export function AdminConsolePage() {
   const [tab, setTab] = useState('OVERVIEW');
   const [overview, setOverview] = useState(null);
   const [config, setConfig] = useState(null);
-  const [aiScans, setAiScans] = useState([]);
+  const [aiTelemetry, setAiTelemetry] = useState({ scans: [], summary: {}, dailyUsage: [], clientUsage: [] });
   const [supportAudit, setSupportAudit] = useState({ tickets: [], auditLogs: [] });
   const [clientSearch, setClientSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedClient, setSelectedClient] = useState(null); // Drill-down detail
   const [configSaved, setConfigSaved] = useState('');
+  const [configError, setConfigError] = useState('');
   const [ticketReply, setTicketReply] = useState({});
   const [error, setError] = useState('');
 
@@ -61,7 +81,12 @@ export function AdminConsolePage() {
       ]);
       setOverview(ov);
       setConfig(cfg.config || {});
-      setAiScans(ai.scans || []);
+      setAiTelemetry({
+        scans: ai.scans || [],
+        summary: ai.summary || {},
+        dailyUsage: ai.dailyUsage || [],
+        clientUsage: ai.clientUsage || [],
+      });
       setSupportAudit(sa);
     } catch (err) {
       setError(err.message);
@@ -97,11 +122,93 @@ export function AdminConsolePage() {
 
   const saveConfig = async (e) => {
     e.preventDefault();
-    const res = await apiRequest('/workspace/admin/config', { method: 'PUT', body: config });
-    setConfig(res.config);
-    setConfigSaved('Commercial plan & domain configuration saved.');
-    setTimeout(() => setConfigSaved(''), 3000);
+    setConfigError('');
+    setConfigSaved('');
+    try {
+      const packs = Array.isArray(config?.topup_packs) && config.topup_packs.length
+        ? config.topup_packs
+        : DEFAULT_TOPUP_PACKS;
+      const promos = Array.isArray(config?.promo_codes)
+        ? config.promo_codes
+        : DEFAULT_PROMO_CODES;
+      const res = await apiRequest('/workspace/admin/config', {
+        method: 'PUT',
+        body: { ...config, topup_packs: packs, promo_codes: promos },
+      });
+      setConfig(res.config);
+      setConfigSaved('Commercial plan, promo codes, AI top-up packs & domain configuration saved.');
+      setTimeout(() => setConfigSaved(''), 3500);
+    } catch (err) {
+      setConfigError(err.message || 'Could not save configuration.');
+    }
   };
+
+  const currentPacks = Array.isArray(config?.topup_packs) && config.topup_packs.length
+    ? config.topup_packs
+    : DEFAULT_TOPUP_PACKS;
+
+  const setPacks = (nextPacks) => setConfig((prev) => ({ ...(prev || {}), topup_packs: nextPacks }));
+
+  const updatePack = (index, patch) => {
+    setPacks(currentPacks.map((pack, i) => (i === index ? { ...pack, ...patch } : pack)));
+  };
+
+  const addPack = () => {
+    const nextCredits = 100;
+    const suffix = currentPacks.length + 1;
+    setPacks([
+      ...currentPacks,
+      {
+        code: `TOPUP_CUSTOM_${suffix}`,
+        name: `${nextCredits} AI Scan Credits`,
+        credits: nextCredits,
+        priceInr: 199,
+        badge: 'Custom Pack',
+        featured: false,
+        enabled: true,
+      },
+    ]);
+  };
+
+  const removePack = (index) => {
+    if (currentPacks.length <= 1) return;
+    setPacks(currentPacks.filter((_, i) => i !== index));
+  };
+
+  const resetPacks = () => setPacks(DEFAULT_TOPUP_PACKS.map((p) => ({ ...p })));
+
+  const currentPromos = Array.isArray(config?.promo_codes)
+    ? config.promo_codes
+    : DEFAULT_PROMO_CODES;
+
+  const setPromos = (nextPromos) => setConfig((prev) => ({ ...(prev || {}), promo_codes: nextPromos }));
+
+  const updatePromo = (index, patch) => {
+    setPromos(currentPromos.map((promo, i) => (i === index ? { ...promo, ...patch } : promo)));
+  };
+
+  const addPromo = () => {
+    const suffix = currentPromos.length + 1;
+    setPromos([
+      ...currentPromos,
+      {
+        code: `OFFER${suffix}`,
+        title: 'Limited-Time Offer · Flat ₹200 Off',
+        discountInr: 200,
+        enabled: true,
+        showOnLanding: false,
+        expiresAt: null,
+        maxUses: null,
+        usedCount: 0,
+      },
+    ]);
+  };
+
+  const removePromo = (index) => {
+    setPromos(currentPromos.filter((_, i) => i !== index));
+  };
+
+  const resetPromos = () => setPromos(DEFAULT_PROMO_CODES.map((p) => ({ ...p })));
 
   const resolveTicket = async (id, status) => {
     await apiRequest(`/workspace/admin/tickets/${id}`, {
@@ -147,7 +254,7 @@ export function AdminConsolePage() {
   const totalPurchaseVal = Number(aiSource.total_amount || 0) + Number(manualSource.total_amount || 0);
   const aiPct = totalPurchaseVal > 0 ? Math.round((Number(aiSource.total_amount || 0) / totalPurchaseVal) * 100) : 0;
 
-  const liveCheckoutTotal = Number(config?.annual_base_price || 999) * (1 + Number(config?.gst_rate || 18) / 100);
+  const liveCheckoutTotal = Number(config?.annual_base_price || 1999) * (1 + Number(config?.gst_rate || 18) / 100);
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
@@ -228,7 +335,16 @@ export function AdminConsolePage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={loadAll}
+              onClick={async () => {
+                setSelectedClient(null);
+                await loadAll();
+                setConfig((prev) => {
+                  if (!prev) return prev;
+                  const packs = Array.isArray(prev.topup_packs) ? prev.topup_packs.map((p) => ({ ...p, featured: false })) : prev.topup_packs;
+                  const promos = Array.isArray(prev.promo_codes) ? prev.promo_codes.map((p) => ({ ...p, showOnLanding: false })) : prev.promo_codes;
+                  return { ...prev, topup_packs: packs, promo_codes: promos };
+                });
+              }}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-sm"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -477,6 +593,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Razorpay Checkout Orders ({(overview.paidOrders || []).length})
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -503,6 +620,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Platform Subscription Settlement History */}
@@ -510,6 +628,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Platform Subscription Payments & Razorpay Settlements
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -536,6 +655,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -554,6 +674,12 @@ export function AdminConsolePage() {
               </div>
             </div>
 
+            {configError && (
+              <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">
+                {configError}
+              </div>
+            )}
+
             {configSaved && (
               <div className="p-3 rounded-md bg-success-container text-on-success-container text-body-sm flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4" /> {configSaved}
@@ -563,7 +689,7 @@ export function AdminConsolePage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Annual Base Price (₹)</span>
-                <input type="number" value={config.annual_base_price || 999} onChange={(e) => setConfig({ ...config, annual_base_price: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <input type="number" value={config.annual_base_price || 1999} onChange={(e) => setConfig({ ...config, annual_base_price: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">GST Rate (%)</span>
@@ -574,8 +700,8 @@ export function AdminConsolePage() {
                 <input type="number" value={config.subscription_days || 365} onChange={(e) => setConfig({ ...config, subscription_days: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md">Default AI Page Allowance</span>
-                <input type="number" value={config.default_ai_pages || 50} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <span className="font-label text-label-md">Default Annual AI Credits</span>
+                <input type="number" value={config.default_ai_pages || 100} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Annual Invoice Limit</span>
@@ -614,6 +740,285 @@ export function AdminConsolePage() {
               </label>
             </div>
 
+            <div className="flex flex-col gap-3 pt-4 border-t border-light-outline-variant">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-title text-title-md flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-light-primary" /> AI Credit Top-Up Packs
+                  </h3>
+                  <p className="text-body-sm text-light-on-surface-variant">
+                    Customize the AI bill-scanner top-up packs, credits, ₹ pricing, and badges shown on client Billing pages.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetPacks}
+                    className="h-8 px-3 rounded-md border border-light-outline-variant text-label-sm hover:bg-light-surface-container-low"
+                  >
+                    Reset Defaults
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addPack}
+                    className="h-8 px-3 rounded-md bg-light-primary-container text-light-on-primary-container font-label text-label-sm inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Top-Up Pack
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                {currentPacks.map((pack, idx) => {
+                  const gstPct = Number(config.gst_rate ?? 18);
+                  const totalWithGst = Number(pack.priceInr || 0) * (1 + gstPct / 100);
+                  const perCredit = Number(pack.credits) > 0 ? Number(pack.priceInr || 0) / Number(pack.credits) : 0;
+                  return (
+                    <div
+                      key={`${pack.code || 'pack'}-${idx}`}
+                      className="rounded-lg border border-light-outline-variant bg-light-surface p-3.5 flex flex-col gap-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Pack Code</span>
+                          <input
+                            type="text"
+                            value={pack.code || ''}
+                            onChange={(e) => updatePack(idx, { code: e.target.value.toUpperCase() })}
+                            placeholder="TOPUP_150"
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[12px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 lg:col-span-2">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Display Name</span>
+                          <input
+                            type="text"
+                            value={pack.name || ''}
+                            onChange={(e) => updatePack(idx, { name: e.target.value })}
+                            placeholder="150 AI Scan Credits"
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">AI Credits</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            value={pack.credits ?? ''}
+                            onChange={(e) => updatePack(idx, { credits: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Base Price (₹)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            value={pack.priceInr ?? ''}
+                            onChange={(e) => updatePack(idx, { priceInr: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-light-outline-variant/60">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <label className="flex items-center gap-2">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Badge:</span>
+                            <input
+                              type="text"
+                              value={pack.badge || ''}
+                              onChange={(e) => updatePack(idx, { badge: e.target.value })}
+                              placeholder="Best Value"
+                              className="h-7 w-36 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[12px]"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(pack.featured)}
+                              onChange={(e) => updatePack(idx, { featured: e.target.checked })}
+                            />
+                            <span>Highlight (Featured)</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={pack.enabled !== false}
+                              onChange={(e) => updatePack(idx, { enabled: e.target.checked })}
+                            />
+                            <span>Active</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-3 text-[12px] text-light-on-surface-variant tabular-nums">
+                          <span>₹{perCredit.toFixed(2)}/credit</span>
+                          <span>Total w/ {gstPct}% GST: <strong className="text-light-on-surface">{formatINR(totalWithGst)}</strong></span>
+                          <button
+                            type="button"
+                            disabled={currentPacks.length <= 1}
+                            onClick={() => removePack(idx)}
+                            title={currentPacks.length <= 1 ? 'At least one pack required' : 'Remove pack'}
+                            className="h-7 px-2 rounded border border-light-outline-variant text-red-700 hover:bg-red-50 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Promo Codes & Limited-Time Offers Editor */}
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="font-title text-title-sm flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-light-primary" />
+                    Promo Codes & Limited-Time Offers
+                  </h2>
+                  <p className="text-[12.5px] text-light-on-surface-variant mt-0.5">
+                    Create flat ₹ discount codes for annual signups & renewals. Mark one code &ldquo;Show on Landing&rdquo; to display a limited-time offer banner on the homepage.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetPromos}
+                    className="h-8 px-3 rounded-md border border-light-outline-variant text-label-md hover:bg-light-surface-container-low inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Reset Default
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addPromo}
+                    className="h-8 px-3 rounded-md bg-light-primary text-light-on-primary text-label-md inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Promo Code
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {currentPromos.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-light-outline-variant p-4 text-center text-[13px] text-light-on-surface-variant">
+                    No active promo codes configured. Click &ldquo;Add Promo Code&rdquo; to launch a limited-time offer.
+                  </div>
+                ) : (
+                  currentPromos.map((promo, idx) => {
+                    const basePrice = Number(config?.annual_base_price || 1999);
+                    const gstPct = Number(config?.gst_rate ?? 18);
+                    const disc = Math.min(Number(promo.discountInr || 0), Math.max(0, basePrice - 1));
+                    const discountedBase = Math.max(1, Number((basePrice - disc).toFixed(2)));
+                    const finalTotal = Number((discountedBase * (1 + gstPct / 100)).toFixed(2));
+                    return (
+                      <div
+                        key={`promo-row-${idx}`}
+                        className="rounded-lg border border-light-outline-variant p-3.5 bg-light-surface-container-low/40 flex flex-col gap-3"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                          <label className="flex flex-col gap-1">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Promo Code</span>
+                            <input
+                              type="text"
+                              value={promo.code || ''}
+                              onChange={(e) => updatePromo(idx, { code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })}
+                              placeholder="SAVE200"
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[12.5px] font-bold uppercase"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Flat Off (₹)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100000}
+                              step="1"
+                              value={promo.discountInr ?? ''}
+                              onChange={(e) => updatePromo(idx, { discountInr: e.target.value === '' ? '' : Number(e.target.value) })}
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1 md:col-span-2">
+                            <span className="font-label text-label-sm text-light-on-surface-variant">Offer Banner Label</span>
+                            <input
+                              type="text"
+                              value={promo.title || ''}
+                              onChange={(e) => updatePromo(idx, { title: e.target.value })}
+                              placeholder="Limited-Time Offer · Flat ₹200 Off"
+                              className="h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
+                            />
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 min-w-0">
+                              <span className="font-label text-label-sm text-light-on-surface-variant">Expires On</span>
+                              <input
+                                type="date"
+                                value={promo.expiresAt ? String(promo.expiresAt).slice(0, 10) : ''}
+                                onChange={(e) => updatePromo(idx, { expiresAt: e.target.value || null })}
+                                className="h-9 w-full min-w-[10.5rem] px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-[13px]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 min-w-0">
+                              <span className="font-label text-label-sm text-light-on-surface-variant">Max Uses</span>
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Unlimited"
+                                value={promo.maxUses ?? ''}
+                                onChange={(e) => updatePromo(idx, { maxUses: e.target.value === '' ? null : Number(e.target.value) })}
+                                className="h-9 w-full px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums text-[13px]"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-light-outline-variant/60">
+                          <div className="flex flex-wrap items-center gap-4">
+                            <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={promo.enabled !== false}
+                                onChange={(e) => updatePromo(idx, { enabled: e.target.checked })}
+                              />
+                              <span>Enabled</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(promo.showOnLanding)}
+                                onChange={(e) => updatePromo(idx, { showOnLanding: e.target.checked })}
+                              />
+                              <span>Show on Landing Banner</span>
+                            </label>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-light-surface-container text-[11.5px] font-medium tabular-nums">
+                              Used: {promo.usedCount || 0}{promo.maxUses ? ` / ${promo.maxUses}` : ''}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-[12px] text-light-on-surface-variant tabular-nums">
+                            <span>Base after discount: <strong>{formatINR(discountedBase)}</strong></span>
+                            <span>Final w/ {gstPct}% GST: <strong className="text-light-on-surface">{formatINR(finalTotal)}</strong></span>
+                            <button
+                              type="button"
+                              onClick={() => removePromo(idx)}
+                              className="h-7 px-2 rounded border border-light-outline-variant text-red-700 hover:bg-red-50 inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
             <div className="flex justify-end">
               <button type="submit" className="h-10 px-6 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
                 Save Configuration
@@ -623,93 +1028,189 @@ export function AdminConsolePage() {
         )}
 
         {/* TAB 4: AI USAGE & LIMITS */}
-        {tab === 'AI_OPS' && (
-          <div className="flex flex-col gap-6">
-            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
-                <div>
-                  <h2 className="font-title text-title-md">Tenant AI Allowance & Credit Overrides</h2>
-                  <p className="text-body-sm text-light-on-surface-variant">Grant bonus AI scan pages per tenant without affecting deterministic GST invoicing.</p>
-                </div>
-                <Sparkles className="w-5 h-5 text-light-primary" />
-              </div>
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                    <th className="px-4 py-3 font-label text-label-md">Client Workspace</th>
-                    <th className="px-4 py-3 font-label text-label-md">Used / Allowance</th>
-                    <th className="px-4 py-3 font-label text-label-md">Utilization</th>
-                    <th className="px-4 py-3 font-label text-label-md text-right">Operator Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant">
-                  {(overview.tenants || []).length === 0 ? (
-                    <tr><td colSpan={4} className="px-4 py-8 text-center text-body-sm text-light-outline">No client workspaces yet.</td></tr>
-                  ) : (
-                    (overview.tenants || []).map((t) => {
-                      const tot = t.ai_credits_total || 0;
-                      const used = t.ai_credits_used || 0;
-                      const pct = tot > 0 ? Math.min(100, Math.round((used / tot) * 100)) : 0;
-                      return (
-                        <tr key={t.id}>
-                          <td className="px-4 py-3.5">
-                            <div className="font-medium">{t.legal_name}</div>
-                            <div className="font-mono text-mono-sm text-light-outline">{t.gstin || '—'}</div>
-                          </td>
-                          <td className="px-4 py-3.5 tabular-nums font-medium">{used} / {tot}</td>
-                          <td className="px-4 py-3.5">
-                            <Badge variant={pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success'}>{pct}% Used</Badge>
-                          </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => grantCredits(t.id, 25)}
-                              className="inline-flex items-center gap-1 h-8 px-3 rounded-md bg-light-primary-container text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary"
-                            >
-                              <Plus className="w-3.5 h-3.5" /> Grant +25 Pages
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+        {tab === 'AI_OPS' && (() => {
+          const aiSum = aiTelemetry.summary || {};
+          const daily = aiTelemetry.dailyUsage || [];
+          const byClient = aiTelemetry.clientUsage || [];
+          const aiScans = aiTelemetry.scans || [];
+          const maxDaily = Math.max(1, ...daily.map((d) => Number(d.total_requests || 0)));
 
-            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
-                Platform AI Bill Scan Telemetry
+          return (
+            <div className="flex flex-col gap-6">
+              {/* Top AI Usage Summary KPIs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">AI Requests Today</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1 text-light-primary">{Number(aiSum.today_requests || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{aiSum.active_clients_today || 0} active client(s) today</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">Total AI Requests (All Time)</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.total_requests || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.last_7d_requests || 0).toLocaleString('en-IN')} in last 7 days</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">By Feature</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.bill_scan_requests || 0)} / {Number(aiSum.assistant_requests || 0)}</div>
+                  <div className="text-body-sm text-light-outline mt-1">Bill OCR scans / Assistant queries</div>
+                </div>
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
+                  <div className="font-label text-label-md text-light-on-surface-variant">AI Tokens & Credits Used</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.total_tokens || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.total_credits_used || 0)} scan credits consumed</div>
+                </div>
               </div>
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                    <th className="px-4 py-3 font-label text-label-md">Client</th>
-                    <th className="px-4 py-3 font-label text-label-md">Document</th>
-                    <th className="px-4 py-3 font-label text-label-md">Pages / Credits</th>
-                    <th className="px-4 py-3 font-label text-label-md">Status</th>
-                    <th className="px-4 py-3 font-label text-label-md">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant">
-                  {aiScans.length === 0 ? (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI bill scans processed yet.</td></tr>
-                  ) : (
-                    aiScans.map((sc) => (
-                      <tr key={sc.id}>
-                        <td className="px-4 py-3 font-medium">{sc.client_name}</td>
-                        <td className="px-4 py-3 font-mono text-mono-sm">{sc.file_name}</td>
-                        <td className="px-4 py-3 tabular-nums">{sc.page_count} pg ({sc.credits_used} cr)</td>
-                        <td className="px-4 py-3"><Badge variant={statusVariant(sc.status)}>{sc.status}</Badge></td>
-                        <td className="px-4 py-3 text-body-sm">{formatDate(sc.created_at)}</td>
+
+              {/* Per-Day AI Request Volume */}
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
+                  <div>
+                    <h2 className="font-title text-title-md">Daily AI Requests (Per Day Total — Last 30 Days)</h2>
+                    <p className="text-body-sm text-light-on-surface-variant">Total AI calls across Bill Scanner and Business Assistant grouped by day.</p>
+                  </div>
+                  <TrendingUp className="w-5 h-5 text-light-primary" />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                        <th className="px-4 py-3 font-label text-label-md">Date</th>
+                        <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
+                        <th className="px-4 py-3 font-label text-label-md w-48">Volume</th>
+                        <th className="px-4 py-3 font-label text-label-md">Bill Scans</th>
+                        <th className="px-4 py-3 font-label text-label-md">Assistant</th>
+                        <th className="px-4 py-3 font-label text-label-md">Active Clients</th>
+                        <th className="px-4 py-3 font-label text-label-md">Tokens</th>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-light-outline-variant">
+                      {daily.length === 0 ? (
+                        <tr><td colSpan={7} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI requests recorded yet.</td></tr>
+                      ) : (
+                        daily.map((d) => {
+                          const w = Math.max(6, Math.round((Number(d.total_requests || 0) / maxDaily) * 100));
+                          return (
+                            <tr key={d.day}>
+                              <td className="px-4 py-3 font-mono text-mono-sm font-medium">{d.day}</td>
+                              <td className="px-4 py-3 font-semibold tabular-nums">{Number(d.total_requests || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3">
+                                <div className="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
+                                  <div className="h-full bg-light-primary rounded-full" style={{ width: `${w}%` }} />
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.bill_scans || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.assistant_requests || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.active_clients || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums text-body-sm">{Number(d.total_tokens || 0).toLocaleString('en-IN')}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Per-Client AI Usage & Allowance Overrides */}
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-light-outline-variant flex items-center justify-between">
+                  <div>
+                    <h2 className="font-title text-title-md">AI Requests by Client & Credit Allowance</h2>
+                    <p className="text-body-sm text-light-on-surface-variant">See which client used how many AI requests (today & total) and grant bonus scan pages.</p>
+                  </div>
+                  <Sparkles className="w-5 h-5 text-light-primary" />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                        <th className="px-4 py-3 font-label text-label-md">Client Workspace</th>
+                        <th className="px-4 py-3 font-label text-label-md">Today</th>
+                        <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
+                        <th className="px-4 py-3 font-label text-label-md">Scans / Asst</th>
+                        <th className="px-4 py-3 font-label text-label-md">Tokens</th>
+                        <th className="px-4 py-3 font-label text-label-md">Credits Used</th>
+                        <th className="px-4 py-3 font-label text-label-md">Last Used</th>
+                        <th className="px-4 py-3 font-label text-label-md text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-light-outline-variant">
+                      {byClient.length === 0 ? (
+                        <tr><td colSpan={8} className="px-4 py-8 text-center text-body-sm text-light-outline">No client workspaces yet.</td></tr>
+                      ) : (
+                        byClient.map((t) => {
+                          const tot = Number(t.ai_credits_total || 0);
+                          const used = Number(t.ai_credits_used || 0);
+                          const pct = tot > 0 ? Math.min(100, Math.round((used / tot) * 100)) : 0;
+                          return (
+                            <tr key={t.company_id}>
+                              <td className="px-4 py-3.5">
+                                <div className="font-medium">{t.legal_name}</div>
+                                <div className="text-[12px] text-light-outline">{t.owner_email} · {t.gstin || 'No GSTIN'}</div>
+                              </td>
+                              <td className="px-4 py-3.5 font-semibold tabular-nums text-light-primary">{Number(t.today_requests || 0)}</td>
+                              <td className="px-4 py-3.5 font-semibold tabular-nums">{Number(t.total_requests || 0)}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.bill_scans || 0)} / {Number(t.assistant_requests || 0)}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.total_tokens || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3.5">
+                                <div className="tabular-nums text-body-sm font-medium">{used} / {tot}</div>
+                                <Badge variant={pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success'}>{pct}%</Badge>
+                              </td>
+                              <td className="px-4 py-3.5 text-body-sm">{t.last_request_at ? formatDate(t.last_request_at) : '—'}</td>
+                              <td className="px-4 py-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => grantCredits(t.company_id, 25)}
+                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-md bg-light-primary-container text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary"
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> +25 Pages
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
+                  Recent Platform AI Bill Scans
+                </div>
+                <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-light-surface-container border-b border-light-outline-variant">
+                      <th className="px-4 py-3 font-label text-label-md">Client</th>
+                      <th className="px-4 py-3 font-label text-label-md">Document</th>
+                      <th className="px-4 py-3 font-label text-label-md">Pages / Credits</th>
+                      <th className="px-4 py-3 font-label text-label-md">Status</th>
+                      <th className="px-4 py-3 font-label text-label-md">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline-variant">
+                    {aiScans.length === 0 ? (
+                      <tr><td colSpan={5} className="px-4 py-8 text-center text-body-sm text-light-outline">No AI bill scans processed yet.</td></tr>
+                    ) : (
+                      aiScans.map((sc) => (
+                        <tr key={sc.id}>
+                          <td className="px-4 py-3 font-medium">{sc.client_name}</td>
+                          <td className="px-4 py-3 font-mono text-mono-sm">{sc.file_name}</td>
+                          <td className="px-4 py-3 tabular-nums">{sc.page_count} pg ({sc.credits_used} cr)</td>
+                          <td className="px-4 py-3"><Badge variant={statusVariant(sc.status)}>{sc.status}</Badge></td>
+                          <td className="px-4 py-3 text-body-sm">{formatDate(sc.created_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* TAB 5: SUPPORT & AUDIT LOGS */}
         {tab === 'SUPPORT' && (
@@ -756,6 +1257,7 @@ export function AdminConsolePage() {
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
                 Immutable Operator & Workspace Audit Trail
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -780,6 +1282,7 @@ export function AdminConsolePage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -823,7 +1326,7 @@ export function AdminConsolePage() {
               <h3 className="font-title text-title-md mb-2 flex items-center gap-2">
                 <ShoppingBag className="w-4 h-4 text-light-primary" /> Client Purchase Bills ({selectedClient.purchases.length})
               </h3>
-              <div className="border border-light-outline-variant rounded-lg overflow-hidden">
+              <div className="border border-light-outline-variant rounded-lg overflow-x-auto">
                 <table className="w-full text-left border-collapse text-body-sm">
                   <thead>
                     <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -860,7 +1363,7 @@ export function AdminConsolePage() {
               <h3 className="font-title text-title-md mb-2 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-success" /> Client Sales Invoices ({selectedClient.invoices.length})
               </h3>
-              <div className="border border-light-outline-variant rounded-lg overflow-hidden">
+              <div className="border border-light-outline-variant rounded-lg overflow-x-auto">
                 <table className="w-full text-left border-collapse text-body-sm">
                   <thead>
                     <tr className="bg-light-surface-container border-b border-light-outline-variant">

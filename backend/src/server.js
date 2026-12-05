@@ -1,6 +1,8 @@
 import app from './app.js';
 import { env } from './config/env.js';
 import { ensureOcrSchema } from './db/migrate.js';
+import { ensureV2Schema } from './db/migrateV2.js';
+import { startRecurringScheduler } from './services/recurringService.js';
 import { initOcrQueue } from './services/ocrQueueService.js';
 
 async function bootstrap() {
@@ -12,13 +14,21 @@ async function bootstrap() {
   }
 
   try {
+    await ensureV2Schema();
+    console.log('[DB] Documents, settings & recurring schema verified');
+  } catch (err) {
+    console.error('[DB] V2 schema migration warning:', err.message);
+  }
+
+  try {
     await initOcrQueue();
   } catch (err) {
     console.error('[OCR Queue] Initialization warning:', err.message);
   }
 
-  app.listen(env.port, () => {
-    console.log(`TechX Invoice AI backend running at http://localhost:${env.port}`);
+  app.listen(env.port, env.host, () => {
+    console.log(`TechX Invoice AI backend running at http://${env.host}:${env.port}`);
+    startRecurringScheduler();
   });
 }
 

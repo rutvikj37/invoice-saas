@@ -1,25 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { amountInWordsINR, formatDateSlash, formatNumberIN, INDIAN_STATES } from '../../utils/format.js';
-
-function getDocTitle(docType) {
-  switch (String(docType || 'TAX_INVOICE').toUpperCase()) {
-    case 'QUOTATION':
-      return 'Quotation';
-    case 'DELIVERY_CHALLAN':
-      return 'Delivery Challan';
-    case 'CREDIT_NOTE':
-      return 'Credit Note';
-    case 'DEBIT_NOTE':
-      return 'Debit Note';
-    case 'B2C_RETAIL':
-      return 'Retail Invoice';
-    case 'EXPORT':
-      return 'Export Invoice';
-    default:
-      return 'Tax Invoice';
-  }
-}
+import { amountInWordsINR, currencySymbol, formatDateWith, getFormatSettings, INDIAN_STATES } from '../../utils/format.js';
+import { FONT_FAMILIES, resolvePdfSettings, sheetLabels } from '../../utils/pdfSettings.js';
+import { resolveFieldSettings } from '../../utils/docTypes.js';
 
 function getStateLabel(code, fallbackName) {
   if (fallbackName) return fallbackName;
@@ -28,52 +11,80 @@ function getStateLabel(code, fallbackName) {
 }
 
 function KVRow({ label, value, boldValue = false }) {
+  if (value === undefined || value === null || value === '') return null;
   return (
     <div className="grid grid-cols-[108px_10px_1fr] items-baseline leading-[1.45]">
-      <span className="font-semibold text-black">{label}</span>
-      <span className="text-center text-black">:</span>
-      <span className={boldValue ? 'font-semibold text-black break-words' : 'text-black break-words'}>
-        {value || ''}
-      </span>
+      <span className="font-semibold">{label}</span>
+      <span className="text-center">:</span>
+      <span className={boldValue ? 'font-semibold break-words' : 'break-words'}>{value}</span>
     </div>
   );
 }
 
 /**
- * Print-ready Indian GST B2B Boxed Tax Invoice Sheet matching the classic red-accent boxed layout.
+ * Print-ready GST document sheet. Its look follows the company's PDF & Print settings
+ * (template, colours, font, size, lines and visible sections), and its labels follow
+ * the company's document language.
  */
 export function TaxInvoiceSheet({
   company = {},
   invoice = {},
   items = [],
   compact = false,
+  settingsOverride = null,
+  partyRole = 'customer',
 }) {
+  const s = resolvePdfSettings(settingsOverride ?? invoice.pdf_settings_json ?? company.pdf_settings_json);
+  const fieldSettings = resolveFieldSettings(invoice.invoice_field_settings_json ?? company.invoice_field_settings_json);
+  const cols = fieldSettings.columns;
+  const sec = s.sections;
+  const lang = invoice.document_language ?? company.document_language ?? 'en';
+  const L = sheetLabels(lang);
+  const fmt = getFormatSettings();
+  const dateFormat = invoice.date_format ?? company.date_format ?? fmt.dateFormat;
+  const currency = invoice.currency_code || company.currency_code || 'INR';
+  const decimals = Number.isFinite(Number(invoice.decimal_places ?? company.decimal_places)) ? Number(invoice.decimal_places ?? company.decimal_places) : 2;
+  const locale = (invoice.number_system ?? company.number_system) === 'INTERNATIONAL' ? 'en-US' : 'en-IN';
+  const num = (v) => {
+    const n = Number(v || 0);
+    return `${n < 0 ? '-' : ''}${Math.abs(n).toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+  };
+  const dt = (v) => (v ? formatDateWith(v, dateFormat) : '');
+
+  const docType = String(invoice.doc_type || 'TAX_INVOICE').toUpperCase();
   const companyName = invoice.company_name || company.legal_name || 'YOUR COMPANY';
-  const companyAddress = invoice.company_address ?? company.address ?? '';
+  const companyAddress = [invoice.company_address ?? company.address, invoice.company_address_line2 ?? company.address_line2, invoice.company_city ?? company.city]
+    .filter(Boolean)
+    .join(', ');
   const companyPincode = invoice.company_pincode ?? company.pincode ?? '';
   const companyEmail = invoice.company_email ?? company.email ?? '';
   const companyPhone = invoice.company_phone ?? company.phone ?? '';
+  const companyWebsite = invoice.company_website ?? company.website ?? '';
   const companyGstin = (invoice.company_gstin ?? company.gstin ?? '').toUpperCase();
   const companyPan = companyGstin.length >= 12 ? companyGstin.slice(2, 12) : '';
   const companyStateCode = String(invoice.company_state_code ?? company.state_code ?? '27').padStart(2, '0');
   const companyStateName = getStateLabel(companyStateCode, invoice.company_state_name ?? company.state_name);
   const logoUrl = invoice.logo_url ?? company.logo_url ?? '';
+  const signature = invoice.signature_image ?? company.signature_image ?? '';
+  const showSignatureImage = (invoice.show_signature ?? company.show_signature) !== 0 && signature;
+  const signatoryName = invoice.signatory_name ?? company.signatory_name ?? '';
 
-  const bankHolder = companyName.toUpperCase();
   const bankName = invoice.bank_name ?? company.bank_name ?? '';
   const bankBranch = invoice.bank_branch ?? company.bank_branch ?? '';
   const bankAcc = invoice.bank_account_no ?? company.bank_account_no ?? '';
   const bankIfsc = invoice.bank_ifsc ?? company.bank_ifsc ?? '';
   const bankAccType = invoice.bank_account_type ?? company.bank_account_type ?? '';
   const upiId = invoice.upi_id ?? company.upi_id ?? '';
-  const tagline = invoice.tagline ?? company.tagline ?? 'TECHNOLOGY SOLUTIONS THAT DELIVER';
+  const tagline = invoice.tagline ?? company.tagline ?? '';
 
-  const paymentTerms = invoice.default_payment_terms ?? company.default_payment_terms ?? 'Net 15';
+  const paymentTerms = invoice.default_payment_terms ?? company.default_payment_terms ?? '';
   const partyStateCode = invoice.party_state_code ? String(invoice.party_state_code).padStart(2, '0') : '';
   const partyStateName = getStateLabel(partyStateCode, invoice.party_state_name);
   const posName = invoice.place_of_supply_name || getStateLabel(invoice.place_of_supply_code);
+  const shipTo = invoice.shipping_address || '';
 
   const isIntra = invoice.supply_type === 'INTRA_STATE';
+  const zeroTax = ['BILL_OF_SUPPLY', 'EXPORT'].includes(docType);
   const taxableTotal = Number(invoice.taxable_total || 0);
   const cgstTotal = Number(invoice.cgst_total || 0);
   const sgstTotal = Number(invoice.sgst_total || 0);
@@ -81,15 +92,25 @@ export function TaxInvoiceSheet({
   const totalGst = cgstTotal + sgstTotal + igstTotal;
   const roundOff = Number(invoice.round_off || 0);
   const grandTotal = Number(invoice.grand_total || 0);
+  const tdsRate = Number(invoice.tds_rate || 0);
+  const tdsAmount = Number(invoice.tds_amount || 0);
+  const tcsRate = Number(invoice.tcs_rate || 0);
+  const tcsAmount = Number(invoice.tcs_amount || 0);
+  const netPayable = Math.max(0, grandTotal + tcsAmount - tdsAmount);
+  const invDiscount = Number(invoice.invoice_discount_amount || 0);
+  const shippingCost = Number(invoice.shipping_cost || 0);
+  const deposit = Number(invoice.deposit_amount || 0);
+  const paidAmount = Number(invoice.paid_amount || 0);
 
-  const isQuote = String(invoice.doc_type || '').toUpperCase() === 'QUOTATION';
-  const isChallan = String(invoice.doc_type || '').toUpperCase() === 'DELIVERY_CHALLAN';
-  const payableAmount = Number(invoice.balance_due ?? grandTotal ?? 0);
+  const isQuote = ['QUOTATION', 'PROFORMA'].includes(docType);
+  const isChallan = docType === 'DELIVERY_CHALLAN';
+  const isPO = docType === 'PURCHASE_ORDER';
+  const payableAmount = Number(invoice.balance_due ?? netPayable ?? 0);
   const [upiQrSrc, setUpiQrSrc] = useState('');
 
   useEffect(() => {
     const cleanUpi = String(upiId || '').trim();
-    if (!cleanUpi || !cleanUpi.includes('@')) {
+    if (!sec.upiQr || !cleanUpi || !cleanUpi.includes('@') || isPO || currency !== 'INR') {
       setUpiQrSrc('');
       return;
     }
@@ -99,205 +120,181 @@ export function TaxInvoiceSheet({
       cu: 'INR',
       tn: String(invoice.invoice_number || 'Invoice Payment').slice(0, 50),
     });
-    if (payableAmount > 0 && !isQuote && !isChallan) {
-      params.set('am', payableAmount.toFixed(2));
-    }
-    const upiUri = `upi://pay?${params.toString()}`;
+    if (payableAmount > 0 && !isQuote && !isChallan) params.set('am', payableAmount.toFixed(2));
     let cancelled = false;
-    QRCode.toDataURL(upiUri, {
-      width: 140,
-      margin: 1,
-      color: { dark: '#000000', light: '#FFFFFF' },
-    })
-      .then((url) => {
-        if (!cancelled) setUpiQrSrc(url);
-      })
-      .catch(() => {
-        if (!cancelled) setUpiQrSrc('');
-      });
+    QRCode.toDataURL(`upi://pay?${params.toString()}`, { width: 140, margin: 1, color: { dark: '#000000', light: '#FFFFFF' } })
+      .then((url) => !cancelled && setUpiQrSrc(url))
+      .catch(() => !cancelled && setUpiQrSrc(''));
     return () => {
       cancelled = true;
     };
-  }, [upiId, companyName, invoice.invoice_number, payableAmount, isQuote, isChallan]);
-  const configuredTermsText = isQuote
-    ? (invoice.quotation_terms ?? company.quotation_terms ?? '')
-    : (invoice.invoice_terms ?? company.invoice_terms ?? '');
-  const defaultTerms = [
-    'Prices are as per the quotation / agreed commercial terms.',
-    'GST will be charged extra as applicable.',
-    'Software license / service access is subject to payment clearance.',
-    'Support and AMC (if any) are as per the signed agreement.',
-    `Subject to ${companyStateName || 'local'} jurisdiction only.`,
-  ];
-  const rawTermsSource = invoice.terms || configuredTermsText;
-  const conditionLines = String(rawTermsSource || '')
+  }, [upiId, companyName, invoice.invoice_number, payableAmount, isQuote, isChallan, isPO, currency, sec.upiQr]);
+
+  const configuredTermsText = isQuote ? invoice.quotation_terms ?? company.quotation_terms ?? '' : invoice.invoice_terms ?? company.invoice_terms ?? '';
+  const conditionLines = String(invoice.terms || configuredTermsText || '')
     .split('\n')
     .map((l) => l.trim().replace(/^[•\-*]\s*/, ''))
     .filter(Boolean);
-  const displayConditions = conditionLines.length ? conditionLines : defaultTerms;
 
-  const baseText = compact ? 'text-[10px]' : 'text-[11.5px]';
-  const tableText = compact ? 'text-[9.5px]' : 'text-[11px]';
-  const pad = compact ? 'p-2' : 'p-2.5';
+  const small = compact || s.compactMode;
+  const scale = { SMALL: -1, MEDIUM: 0, LARGE: 1 }[s.fontSize] || 0;
+  const px = (base) => `${base + scale * 0.75}px`;
+  const baseSize = px(small ? 10 : 11.5);
+  const tableSize = px(small ? 9.5 : 11);
+  const pad = small ? 'p-2' : 'p-2.5';
+
+  // Line & colour styling driven by settings.
+  const vb = s.showVerticalLines ? 'border-r' : '';
+  const hb = s.showHorizontalLines ? 'border-b' : '';
+  const ht = s.showHorizontalLines ? 'border-t' : '';
+  const fill = { backgroundColor: s.fillColor, color: s.fillTextColor };
+
+  const showMrp = cols.mrp && items.some((it) => Number(it.mrp) > 0);
+  const showDisc = cols.discount !== false && items.some((it) => Number(it.discount_pct ?? it.discountPct ?? 0) > 0);
+  const showHsn = cols.hsn !== false;
+  const showCode = cols.itemCode !== false;
+  const showUnit = cols.unit !== false;
+  const showTax = cols.tax !== false && !zeroTax;
+
+  const partyHeading = isPO || partyRole === 'vendor' ? L.vendor : L.customer;
+  const dueLabel = isQuote ? L.validTill : isPO ? L.expected : L.dueDate;
+  const showDue = !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(docType);
 
   return (
-    <div className="tax-invoice-sheet bg-white text-black font-sans">
-      <div className="border border-black bg-white">
-        {/* TOP HEADER: Company Details + Logo & Document Title */}
-        <div className="grid grid-cols-12">
-          <div className={`col-span-7 border-r border-black ${pad} flex flex-col justify-between gap-1`}>
-            <div>
-              <h2 className={`${compact ? 'text-[13px]' : 'text-[15px]'} font-bold uppercase tracking-wide text-[#B91C1C]`}>
-                {companyName}
-              </h2>
-              {companyAddress && (
-                <p className={`${baseText} text-black leading-[1.35] mt-0.5`}>
-                  {companyAddress}
-                  {companyPincode ? ` - ${companyPincode}` : ''}
-                </p>
+    <div
+      className="tax-invoice-sheet bg-white"
+      data-paper={s.paperSize}
+      style={{ color: s.textColor, fontFamily: FONT_FAMILIES[s.font] || FONT_FAMILIES.Helvetica, '--sb': s.borderColor }}
+    >
+      <div className={`${s.outerBorder ? 'border' : ''} border-[color:var(--sb)] bg-white`}>
+        {/* HEADER */}
+        {sec.header && (
+          <div className="grid grid-cols-12">
+            <div className={`col-span-7 ${vb} border-[color:var(--sb)] ${pad} flex flex-col justify-between gap-1`}>
+              {sec.companyDetails && (
+                <div>
+                  <h2 className="font-bold uppercase tracking-wide" style={{ color: s.accentColor, fontSize: px(small ? 13 : 15) }}>
+                    {companyName}
+                  </h2>
+                  {companyAddress && (
+                    <p className="leading-[1.35] mt-0.5" style={{ fontSize: baseSize }}>
+                      {companyAddress}
+                      {companyPincode ? ` - ${companyPincode}` : ''}
+                    </p>
+                  )}
+                  {sec.contactDetails && (
+                    <div style={{ fontSize: baseSize }}>
+                      {companyEmail && <div>{L.email} - {companyEmail}</div>}
+                      {companyPhone && <div>{L.phone} - {companyPhone}</div>}
+                      {companyWebsite && <div>{companyWebsite}</div>}
+                    </div>
+                  )}
+                </div>
               )}
-              {companyEmail && (
-                <div className={`${baseText} text-black`}>Email - {companyEmail}</div>
-              )}
-              {companyPhone && (
-                <div className={`${baseText} text-black`}>Phone - {companyPhone}</div>
+              {sec.companyDetails && (companyPan || companyGstin) && (
+                <div className="font-bold pt-1" style={{ fontSize: baseSize }}>
+                  {companyPan ? `PAN - ${companyPan}` : ''}
+                  {companyPan && companyGstin ? ' & ' : ''}
+                  {companyGstin ? `GST - ${companyGstin}` : ''}
+                </div>
               )}
             </div>
-            {(companyPan || companyGstin) && (
-              <div className={`${baseText} font-bold text-black pt-1`}>
-                {companyPan ? `PAN - ${companyPan}` : ''}
-                {companyPan && companyGstin ? ' & ' : ''}
-                {companyGstin ? `GST - ${companyGstin}` : ''}
-              </div>
-            )}
-          </div>
 
-          <div className={`col-span-5 ${pad} flex flex-col items-center justify-center text-center gap-2`}>
-            {logoUrl ? (
-              <img src={logoUrl} alt={companyName} className="max-h-14 max-w-[140px] object-contain" />
-            ) : (
-              <div className="px-3 py-2 bg-[#FAF4F4] border border-neutral-200 flex flex-col items-center justify-center rounded-sm">
-                <svg className="w-8 h-8" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                  <circle cx="20" cy="18" r="11" stroke="#111827" strokeWidth="2.5" strokeDasharray="52 16" />
-                  <path d="M20 7v11M14 14l6-7 6 7" stroke="#B91C1C" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="text-[9px] font-bold tracking-wider uppercase text-black mt-0.5">
-                  {companyName.split(' ')[0]}
-                </span>
+            <div className={`col-span-5 ${pad} flex flex-col items-center justify-center text-center gap-2`}>
+              {sec.logo && logoUrl && <img src={logoUrl} alt={companyName} className="max-h-14 max-w-[140px] object-contain" />}
+              <div className="font-bold leading-tight" style={{ fontSize: px(small ? 15 : 19) }}>
+                {L[docType] || L.TAX_INVOICE}
               </div>
-            )}
-            <div className={`${compact ? 'text-[15px]' : 'text-[19px]'} font-bold text-black leading-tight`}>
-              {getDocTitle(invoice.doc_type)}
+              {invoice.sub_title && <div style={{ fontSize: baseSize }}>{invoice.sub_title}</div>}
             </div>
           </div>
-        </div>
+        )}
 
-        {/* METADATA ROW: Invoice Info & Contact Info */}
-        <div className={`grid grid-cols-12 border-t border-black ${baseText}`}>
-          <div className={`col-span-6 border-r border-black ${pad} flex flex-col gap-0.5`}>
-            <KVRow label="Invoice No." value={invoice.invoice_number} />
-            <KVRow label="Invoice Date" value={formatDateSlash(invoice.invoice_date)} />
-            <KVRow label="State" value={companyStateName} />
-            <KVRow label="State Code" value={companyStateCode} />
-            <KVRow
-              label="Place of Supply"
-              value={posName ? `${posName}${invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ''}` : ''}
-            />
+        {/* METADATA */}
+        <div className={`grid grid-cols-12 ${sec.header ? ht : ''} border-[color:var(--sb)]`} style={{ fontSize: baseSize }}>
+          <div className={`col-span-6 ${vb} border-[color:var(--sb)] ${pad} flex flex-col gap-0.5`}>
+            <KVRow label={L.number} value={invoice.invoice_number} boldValue />
+            <KVRow label={L.date} value={dt(invoice.invoice_date)} />
+            {showDue && <KVRow label={dueLabel} value={dt(invoice.due_date || invoice.invoice_date)} />}
+            <KVRow label={L.state} value={`${companyStateName} (${companyStateCode})`} />
+            <KVRow label={L.placeOfSupply} value={posName ? `${posName}${invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ''}` : ''} />
           </div>
           <div className={`col-span-6 ${pad} flex flex-col gap-0.5`}>
-            <KVRow label="Due Date" value={formatDateSlash(invoice.due_date || invoice.invoice_date)} />
-            <KVRow label="Contact Person" value={invoice.created_by_name || 'Admin'} />
-            <KVRow label="Phone No" value={companyPhone} />
-            <KVRow label="Email" value={companyEmail} />
+            <KVRow label={L.poNo} value={invoice.po_number ? `${invoice.po_number}${invoice.po_date ? ` · ${dt(invoice.po_date)}` : ''}` : ''} />
+            <KVRow label={L.salesperson} value={invoice.salesperson} />
+            <KVRow label={L.shippingMethod} value={invoice.shipping_method} />
+            <KVRow label={L.paymentMode} value={docType === 'SALES_RECEIPT' ? String(invoice.receipt_payment_mode || '').replace('_', ' / ') : ''} />
+            {sec.contactDetails && <KVRow label={L.contactPerson} value={invoice.created_by_name || ''} />}
+            {currency !== 'INR' && <KVRow label="Currency" value={`${currency}${Number(invoice.exchange_rate) && Number(invoice.exchange_rate) !== 1 ? ` (1 ${currency} = ₹${Number(invoice.exchange_rate)})` : ''}`} />}
           </div>
         </div>
 
-        {/* CUSTOMER SECTION HEADER BAND */}
-        <div className={`border-t border-black bg-[#FAF0F0] px-2.5 py-1 font-bold ${baseText} text-black`}>
-          Details of Customer :
-        </div>
+        {/* CUSTOMER / VENDOR */}
+        {sec.customerDetails && (
+          <>
+            <div className={`${ht} border-[color:var(--sb)] px-2.5 py-1 font-bold`} style={{ ...fill, fontSize: baseSize }}>
+              {partyHeading} :
+            </div>
+            <div className={`grid grid-cols-12 ${ht} border-[color:var(--sb)]`} style={{ fontSize: baseSize }}>
+              <div className={`${sec.shippingAddress && shipTo ? 'col-span-6' : 'col-span-7'} ${vb} border-[color:var(--sb)] ${pad} flex flex-col gap-0.5`}>
+                <KVRow label={L.name} value={invoice.party_name} boldValue />
+                <KVRow label={L.address} value={invoice.party_address} />
+                <KVRow label={L.state} value={partyStateName ? `${partyStateName} (${partyStateCode})` : ''} />
+                <KVRow label={L.gstNo} value={invoice.party_gstin || L.unregistered} />
+              </div>
+              {sec.shippingAddress && shipTo ? (
+                <div className={`col-span-6 ${pad} flex flex-col gap-0.5`}>
+                  <div className="font-bold" style={{ color: s.accentColor }}>{L.shipTo}</div>
+                  {invoice.recipient_name && <div className="font-semibold">{invoice.recipient_name}</div>}
+                  <div className="whitespace-pre-line">{shipTo}</div>
+                </div>
+              ) : (
+                <div className={`col-span-5 ${pad} flex flex-col gap-0.5`}>
+                  {!isPO && <KVRow label={L.customerCode} value={invoice.party_id ? `CUST-${String(invoice.party_id).padStart(4, '0')}` : ''} />}
+                  <KVRow label={L.recipient} value={invoice.recipient_name} />
+                  <KVRow label={L.contactPerson} value={invoice.party_email || invoice.party_phone || ''} />
+                  {!isPO && <KVRow label={L.paymentTerms} value={paymentTerms} />}
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
-        {/* CUSTOMER DETAILS SPLIT ROW */}
-        <div className={`grid grid-cols-12 border-t border-black ${baseText}`}>
-          <div className={`col-span-7 border-r border-black ${pad} flex flex-col gap-0.5`}>
-            <KVRow label="Name" value={invoice.party_name} />
-            <KVRow label="Address" value={invoice.party_address} />
-            <KVRow label="State" value={partyStateName} />
-            <KVRow label="State Code" value={partyStateCode} />
-            <KVRow label="GST No." value={invoice.party_gstin || 'Unregistered'} />
-          </div>
-          <div className={`col-span-5 ${pad} flex flex-col gap-0.5`}>
-            <KVRow label="Customer Code" value={invoice.party_id ? `CUST-${String(invoice.party_id).padStart(4, '0')}` : ''} />
-            <KVRow label="Contact Person" value={invoice.party_contact_person || invoice.party_email || invoice.party_phone || ''} />
-            <KVRow label="Payment Terms" value={paymentTerms} />
-          </div>
-        </div>
-
-        {/* LINE ITEMS TABLE */}
-        <div className="overflow-x-auto border-t border-black">
-          <table className={`w-full border-collapse ${tableText} text-black`}>
+        {/* LINE ITEMS */}
+        <div className={`overflow-x-auto ${ht} border-[color:var(--sb)]`}>
+          <table className="w-full border-collapse" style={{ fontSize: tableSize }}>
             <thead>
-              <tr className="bg-[#FAF0F0]">
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold w-8">
-                  Sr<br />No.
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold whitespace-nowrap">
-                  Item Code
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-2 py-1.5 text-center font-bold min-w-[140px]">
-                  Item / Service Description
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold">
-                  HSN /<br />SAC
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold">
-                  Qty
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold">
-                  UOM
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold whitespace-nowrap">
-                  Unit Price
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold">
-                  Disc
-                </th>
-                <th rowSpan={2} className="border-r border-b border-black px-1.5 py-1.5 text-center font-bold whitespace-nowrap">
-                  Price Af Disc
-                </th>
-                {isIntra ? (
+              <tr style={fill}>
+                <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold w-8`}>{L.srNo}</th>
+                {showCode && <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold whitespace-nowrap`}>{L.itemCode}</th>}
+                <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-2 py-1.5 text-center font-bold min-w-[140px]`}>{L.description}</th>
+                {showHsn && <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold`}>{L.hsn}</th>}
+                <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold`}>{L.qty}</th>
+                {showUnit && <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold`}>{L.uom}</th>}
+                {showMrp && <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold`}>{L.mrp}</th>}
+                <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold whitespace-nowrap`}>{L.unitPrice}</th>
+                {showDisc && <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold`}>{L.disc}</th>}
+                <th rowSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold whitespace-nowrap`}>{L.afterDisc}</th>
+                {showTax && (isIntra ? (
                   <>
-                    <th colSpan={2} className="border-r border-b border-black px-1.5 py-1 text-center font-bold">
-                      CGST
-                    </th>
-                    <th colSpan={2} className="border-r border-b border-black px-1.5 py-1 text-center font-bold">
-                      SGST
-                    </th>
+                    <th colSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1 text-center font-bold`}>CGST</th>
+                    <th colSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1 text-center font-bold`}>SGST</th>
                   </>
                 ) : (
-                  <th colSpan={2} className="border-r border-b border-black px-1.5 py-1 text-center font-bold">
-                    IGST
-                  </th>
-                )}
-                <th rowSpan={2} className="border-b border-black px-1.5 py-1.5 text-center font-bold whitespace-nowrap">
-                  Total Amount
-                </th>
+                  <th colSpan={2} className={`${vb} ${hb} border-[color:var(--sb)] px-1.5 py-1 text-center font-bold`}>IGST</th>
+                ))}
+                <th rowSpan={2} className={`${hb} border-[color:var(--sb)] px-1.5 py-1.5 text-center font-bold whitespace-nowrap`}>{L.totalAmount}</th>
               </tr>
-              <tr className="bg-[#FAF0F0]">
-                {isIntra ? (
-                  <>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Rate</th>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Amt.</th>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Rate</th>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Amt.</th>
-                  </>
-                ) : (
-                  <>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Rate</th>
-                    <th className="border-r border-b border-black px-1 py-1 text-center font-bold">Amt.</th>
-                  </>
-                )}
-              </tr>
+              {showTax && (
+                <tr style={fill}>
+                  {(isIntra ? [0, 1] : [0]).map((k) => (
+                    <React.Fragment key={k}>
+                      <th className={`${vb} ${hb} border-[color:var(--sb)] px-1 py-1 text-center font-bold`}>%</th>
+                      <th className={`${vb} ${hb} border-[color:var(--sb)] px-1 py-1 text-center font-bold`}>Amt.</th>
+                    </React.Fragment>
+                  ))}
+                </tr>
+              )}
             </thead>
             <tbody>
               {items.map((it, idx) => {
@@ -314,34 +311,38 @@ export function TaxInvoiceSheet({
                 const igstAmt = Number(it.igst_amount ?? it.igstAmount ?? 0);
                 const lineTotal = Number(it.line_total ?? it.lineTotal ?? 0);
                 const code = it.item_sku || it.sku || `ITM-${String(idx + 1).padStart(2, '0')}`;
+                const desc = cols.description !== false ? it.description || '' : '';
+                const cell = `${vb} ${hb} border-[color:var(--sb)]`;
 
                 return (
                   <tr key={it.id || idx} className="align-top">
-                    <td className="border-r border-b border-black px-1.5 py-2 text-center tabular-nums">{idx + 1}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 font-mono whitespace-nowrap">{code}</td>
-                    <td className="border-r border-b border-black px-2 py-2">{it.item_name || it.itemName || '—'}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-center tabular-nums">{it.hsn_sac || it.hsnSac || '—'}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{qty}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-center">{it.unit || 'Nos'}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(rate)}</td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-center tabular-nums">
-                      {discPct > 0 ? `${discPct}%` : '-'}
+                    <td className={`${cell} px-1.5 py-2 text-center tabular-nums`}>{idx + 1}</td>
+                    {showCode && <td className={`${cell} px-1.5 py-2 font-mono whitespace-nowrap`}>{code}</td>}
+                    <td className={`${cell} px-2 py-2`}>
+                      <div>{it.item_name || it.itemName || '—'}</div>
+                      {desc && <div className="opacity-75 whitespace-pre-line">{desc}</div>}
                     </td>
-                    <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(taxable)}</td>
-                    {isIntra ? (
+                    {showHsn && <td className={`${cell} px-1.5 py-2 text-center tabular-nums`}>{it.hsn_sac || it.hsnSac || '—'}</td>}
+                    <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{qty}</td>
+                    {showUnit && <td className={`${cell} px-1.5 py-2 text-center`}>{it.unit || 'Nos'}</td>}
+                    {showMrp && <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{Number(it.mrp) > 0 ? num(it.mrp) : '-'}</td>}
+                    <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{num(rate)}</td>
+                    {showDisc && <td className={`${cell} px-1.5 py-2 text-center tabular-nums`}>{discPct > 0 ? `${discPct}%` : '-'}</td>}
+                    <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{num(taxable)}</td>
+                    {showTax && (isIntra ? (
                       <>
-                        <td className="border-r border-b border-black px-1 py-2 text-center tabular-nums">{cgstRate}%</td>
-                        <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(cgstAmt)}</td>
-                        <td className="border-r border-b border-black px-1 py-2 text-center tabular-nums">{sgstRate}%</td>
-                        <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(sgstAmt)}</td>
+                        <td className={`${cell} px-1 py-2 text-center tabular-nums`}>{cgstRate}%</td>
+                        <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{num(cgstAmt)}</td>
+                        <td className={`${cell} px-1 py-2 text-center tabular-nums`}>{sgstRate}%</td>
+                        <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{num(sgstAmt)}</td>
                       </>
                     ) : (
                       <>
-                        <td className="border-r border-b border-black px-1 py-2 text-center tabular-nums">{igstRate}%</td>
-                        <td className="border-r border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(igstAmt)}</td>
+                        <td className={`${cell} px-1 py-2 text-center tabular-nums`}>{igstRate}%</td>
+                        <td className={`${cell} px-1.5 py-2 text-right tabular-nums`}>{num(igstAmt)}</td>
                       </>
-                    )}
-                    <td className="border-b border-black px-1.5 py-2 text-right tabular-nums">{formatNumberIN(lineTotal)}</td>
+                    ))}
+                    <td className={`${hb} border-[color:var(--sb)] px-1.5 py-2 text-right tabular-nums`}>{num(lineTotal)}</td>
                   </tr>
                 );
               })}
@@ -349,122 +350,162 @@ export function TaxInvoiceSheet({
           </table>
         </div>
 
-        {/* BANK DETAILS + TOTALS BREAKDOWN */}
-        <div className={`grid grid-cols-12 ${baseText}`}>
-          <div className={`col-span-6 sm:col-span-7 border-r border-black ${pad} flex items-start justify-between gap-3`}>
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="font-bold text-black mb-0.5">Bank Details</div>
-              <div>A/C Holder : {bankHolder}</div>
-              {bankName && <div>Bank : {bankName}</div>}
-              {bankBranch && <div>Branch : {bankBranch}</div>}
-              {bankAcc && <div>A/C No. : <span className="font-mono">{bankAcc}</span></div>}
-              {bankIfsc && <div>IFSC : <span className="font-mono">{bankIfsc}</span></div>}
-              {bankAccType && <div>A/C Type : {bankAccType}</div>}
-              {upiId && <div>UPI ID : {upiId}</div>}
-              {!bankName && !bankAcc && !upiId && (
-                <div className="text-neutral-600">Configure Bank / UPI details in Company settings.</div>
-              )}
-            </div>
+        {/* BANK + TOTALS */}
+        <div className="grid grid-cols-12" style={{ fontSize: baseSize }}>
+          <div className={`col-span-6 sm:col-span-7 ${vb} border-[color:var(--sb)] ${pad} flex items-start justify-between gap-3`}>
+            {sec.bankDetails && !isPO ? (
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="font-bold mb-0.5" style={{ color: s.accentColor }}>{L.bankDetails}</div>
+                <div>A/C Holder : {companyName.toUpperCase()}</div>
+                {bankName && <div>Bank : {bankName}</div>}
+                {bankBranch && <div>Branch : {bankBranch}</div>}
+                {bankAcc && <div>A/C No. : <span className="font-mono">{bankAcc}</span></div>}
+                {bankIfsc && <div>IFSC : <span className="font-mono">{bankIfsc}</span></div>}
+                {bankAccType && <div>A/C Type : {bankAccType}</div>}
+                {upiId && <div>UPI ID : {upiId}</div>}
+                {!bankName && !bankAcc && !upiId && <div className="opacity-60">Configure Bank / UPI details in Company settings.</div>}
+              </div>
+            ) : (
+              <div />
+            )}
             {upiQrSrc && (
-              <div className="shrink-0 flex flex-col items-center border border-black p-1 bg-white">
-                <img
-                  src={upiQrSrc}
-                  alt={`UPI QR ${upiId}`}
-                  className={compact ? 'w-14 h-14' : 'w-20 h-20'}
-                />
-                <span className="text-[8.5px] font-bold uppercase tracking-wide text-black mt-0.5">
-                  Scan to Pay
-                </span>
+              <div className="shrink-0 flex flex-col items-center border border-[color:var(--sb)] p-1 bg-white">
+                <img src={upiQrSrc} alt={`UPI QR ${upiId}`} className={small ? 'w-14 h-14' : 'w-20 h-20'} />
+                <span className="text-[8.5px] font-bold uppercase tracking-wide mt-0.5">{L.scanToPay}</span>
               </div>
             )}
           </div>
 
-          <div className="col-span-6 sm:col-span-5 flex flex-col">
-            <table className="w-full border-collapse h-full">
-              <tbody>
-                <tr>
-                  <td className="border-r border-b border-black px-2.5 py-1 font-bold">Sub Total</td>
-                  <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(taxableTotal)}</td>
-                </tr>
-                {isIntra ? (
-                  <>
-                    <tr>
-                      <td className="border-r border-b border-black px-2.5 py-1 font-bold">Add : CGST</td>
-                      <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(cgstTotal)}</td>
-                    </tr>
-                    <tr>
-                      <td className="border-r border-b border-black px-2.5 py-1 font-bold">Add : SGST</td>
-                      <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(sgstTotal)}</td>
-                    </tr>
-                  </>
-                ) : (
-                  <tr>
-                    <td className="border-r border-b border-black px-2.5 py-1 font-bold">Add : IGST</td>
-                    <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(igstTotal)}</td>
+          {sec.summary ? (
+            <div className="col-span-6 sm:col-span-5 flex flex-col">
+              <table className="w-full border-collapse h-full">
+                <tbody>
+                  {[
+                    [L.subTotal, taxableTotal],
+                    invDiscount > 0 ? [`${L.discount}${Number(invoice.discount_before_tax) === 0 ? '' : ' *'}`, -invDiscount] : null,
+                    shippingCost > 0 ? [`${L.shipping} *`, shippingCost] : null,
+                    ...(zeroTax ? [] : isIntra ? [['CGST', cgstTotal], ['SGST', sgstTotal]] : [['IGST', igstTotal]]),
+                    !zeroTax ? [L.totalGst, totalGst] : null,
+                    roundOff !== 0 ? [L.roundOff, roundOff] : null,
+                  ]
+                    .filter(Boolean)
+                    .map(([label, value]) => (
+                      <tr key={label}>
+                        <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>{label}</td>
+                        <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(value)}</td>
+                      </tr>
+                    ))}
+                  <tr style={fill}>
+                    <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1.5 font-bold`}>
+                      {L.total} {currency !== 'INR' ? `(${currency})` : `(${currencySymbol('INR').trim()})`}
+                    </td>
+                    <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1.5 text-right font-bold tabular-nums`}>{num(grandTotal)}</td>
                   </tr>
-                )}
-                <tr>
-                  <td className="border-r border-b border-black px-2.5 py-1 font-bold">Total GST</td>
-                  <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(totalGst)}</td>
-                </tr>
-                {roundOff !== 0 && (
-                  <tr>
-                    <td className="border-r border-b border-black px-2.5 py-1 font-bold">Round Off</td>
-                    <td className="border-b border-black px-2.5 py-1 text-right tabular-nums">{formatNumberIN(roundOff)}</td>
-                  </tr>
-                )}
-                <tr className="bg-[#FAF0F0]">
-                  <td className="border-r border-b border-black px-2.5 py-1.5 font-bold">Total</td>
-                  <td className="border-b border-black px-2.5 py-1.5 text-right font-bold tabular-nums">
-                    {formatNumberIN(grandTotal)}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="border-r border-black px-2.5 py-2">&nbsp;</td>
-                  <td className="px-2.5 py-2">&nbsp;</td>
-                </tr>
-              </tbody>
-            </table>
+                  {tdsAmount > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>
+                        Less: TDS ({invoice.tds_section ? `${invoice.tds_section} @ ` : ''}{tdsRate}%)
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(-tdsAmount)}</td>
+                    </tr>
+                  )}
+                  {tcsAmount > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>
+                        Add: TCS ({tcsRate}%)
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(tcsAmount)}</td>
+                    </tr>
+                  )}
+                  {(tdsAmount > 0 || tcsAmount > 0) && (
+                    <tr style={fill}>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1.5 font-bold`}>
+                        Net Receivable {currency !== 'INR' ? `(${currency})` : `(${currencySymbol('INR').trim()})`}
+                      </td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1.5 text-right font-bold tabular-nums`}>{num(netPayable)}</td>
+                    </tr>
+                  )}
+                  {deposit > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>{L.deposit}</td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right tabular-nums`}>{num(-deposit)}</td>
+                    </tr>
+                  )}
+                  {!isQuote && !isChallan && !isPO && paidAmount > 0 && (
+                    <tr>
+                      <td className={`${vb} ${hb} border-[color:var(--sb)] px-2.5 py-1 font-bold`}>{L.balanceDue}</td>
+                      <td className={`${hb} border-[color:var(--sb)] px-2.5 py-1 text-right font-bold tabular-nums`}>{num(invoice.balance_due)}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              {(invDiscount > 0 && Number(invoice.discount_before_tax) !== 0) || shippingCost > 0 ? (
+                <div className="px-2.5 py-1 text-[9px] opacity-70">* included in taxable value</div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="col-span-6 sm:col-span-5" />
+          )}
+        </div>
+
+        {sec.amountInWords && (
+          <div className={`${ht} border-[color:var(--sb)] px-2.5 py-1.5`} style={{ fontSize: baseSize }}>
+            <span className="font-bold">{L.inWords} :</span> <span>{amountInWordsINR(grandTotal, currency)}</span>
           </div>
-        </div>
+        )}
 
-        {/* AMOUNT IN WORDS */}
-        <div className={`border-t border-black px-2.5 py-1.5 ${baseText}`}>
-          <span className="font-bold">Amount in Words :</span>{' '}
-          <span>{amountInWordsINR(grandTotal)}</span>
-        </div>
-
-        {/* REMARKS */}
-        <div className={`border-t border-black px-2.5 py-1.5 ${baseText}`}>
-          <span className="font-bold">Remarks :</span>{' '}
-          <span>{invoice.notes || ''}</span>
-        </div>
-
-        {/* FOOTER: GENERAL CONDITIONS & AUTHORISED SIGNATORY */}
-        <div className={`grid grid-cols-12 border-t border-black ${baseText}`}>
-          <div className={`col-span-7 border-r border-black ${pad}`}>
-            <div className="font-bold mb-1">General Conditions :</div>
-            <ul className="space-y-0.5 leading-[1.4]">
-              {displayConditions.map((line, i) => (
-                <li key={i}>• {line}</li>
-              ))}
-            </ul>
+        {sec.notesTerms && invoice.notes && (
+          <div className={`${ht} border-[color:var(--sb)] px-2.5 py-1.5 whitespace-pre-line`} style={{ fontSize: baseSize }}>
+            <span className="font-bold">{L.remarks} :</span> <span>{invoice.notes}</span>
           </div>
-          <div className={`col-span-5 ${pad} flex flex-col justify-between items-center text-center min-h-[104px]`}>
-            <div className="font-bold">For {companyName}</div>
-            <div className="pt-8">
-              <div className="text-[10.5px] text-neutral-500">Authorised Signatory</div>
-              <div className="font-bold text-black">{companyName}</div>
+        )}
+
+        {/* TERMS & SIGNATURE */}
+        {(sec.notesTerms || sec.signature) && (
+          <div className={`grid grid-cols-12 ${ht} border-[color:var(--sb)]`} style={{ fontSize: baseSize }}>
+            <div className={`col-span-7 ${vb} border-[color:var(--sb)] ${pad}`}>
+              {sec.notesTerms && conditionLines.length > 0 && (
+                <>
+                  <div className="font-bold mb-1">{L.conditions} :</div>
+                  <ul className="space-y-0.5 leading-[1.4]">
+                    {conditionLines.map((line, i) => (
+                      <li key={i}>• {line}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {invoice.customer_signed_name && (
+                <div className="mt-2 pt-2 border-t border-dashed border-[color:var(--sb)]">
+                  <div className="font-bold">{L.acceptedBy}</div>
+                  {invoice.customer_signature && <img src={invoice.customer_signature} alt="Customer signature" className="h-10 object-contain" />}
+                  <div>{invoice.customer_signed_name} · {dt(invoice.customer_signed_at)}</div>
+                </div>
+              )}
+            </div>
+            <div className={`col-span-5 ${pad} flex flex-col justify-between items-center text-center min-h-[104px]`}>
+              {sec.signature && (
+                <>
+                  <div className="font-bold">{L.for} {companyName}</div>
+                  {showSignatureImage ? (
+                    <div className="w-44 h-14 flex items-center justify-center overflow-hidden my-1">
+                      <img src={signature} alt="Authorised signature" className="max-h-full max-w-full object-contain" />
+                    </div>
+                  ) : (
+                    <div className="pt-8" />
+                  )}
+                  <div>
+                    <div className="text-[10.5px] opacity-70">{L.signatory}</div>
+                    <div className="font-bold">{signatoryName || companyName}</div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* BOTTOM TAGLINE BELOW OUTER FRAME */}
-      {tagline && (
-        <div className="text-center font-bold uppercase tracking-[0.22em] text-[10px] text-black pt-2">
-          {tagline}
-        </div>
+      {sec.footer && tagline && (
+        <div className="text-center font-bold uppercase tracking-[0.22em] text-[10px] pt-2">{tagline}</div>
       )}
     </div>
   );

@@ -58,10 +58,36 @@ export function getStateName(code) {
   return INDIAN_STATES.find((s) => s.code === String(code).padStart(2, '0'))?.name || 'Maharashtra';
 }
 
+function splitTax(totalTax, gstRate, isInterState) {
+  if (isInterState) {
+    return { cgstRate: 0, sgstRate: 0, igstRate: gstRate, cgstAmount: 0, sgstAmount: 0, igstAmount: totalTax };
+  }
+  const cgstAmount = round2(totalTax / 2);
+  return {
+    cgstRate: round2(gstRate / 2),
+    sgstRate: round2(gstRate / 2),
+    igstRate: 0,
+    cgstAmount,
+    sgstAmount: round2(totalTax - cgstAmount),
+    igstAmount: 0,
+  };
+}
+
 /**
  * Deterministic Indian GST Calculation Engine.
- * Determines intra-state (CGST + SGST) vs inter-state (IGST) strictly from
- * companyStateCode vs placeOfSupplyCode, supporting Tax Exclusive and Tax Inclusive pricing.
+ *
+ * - Intra-state (CGST + SGST) vs inter-state (IGST) is decided strictly from
+ *   companyStateCode vs placeOfSupplyCode.
+ * - Supports Tax Exclusive and Tax Inclusive pricing and per-line discount %.
+ * - Invoice-level discount (percent or amount). When `discountBeforeTax` is true the
+ *   discount is allocated proportionally across lines and reduces the taxable value;
+ *   otherwise it is deducted from the tax-inclusive total.
+ * - Shipping cost is taxable at `shippingTaxRate` and is included in taxable totals.
+ * - Deposit (advance already received) reduces the amount due, not the invoice value.
+ * - `zeroTax` (exports / bills of supply) forces every GST rate to 0.
+ *
+ * NOTE: frontend/src/utils/gstCalc.js mirrors this logic for the live preview;
+ * backend/tests/gstParity.test.js keeps both in sync.
  */
 export function calculateInvoiceTotals({
   companyStateCode = '27',
@@ -69,12 +95,55 @@ export function calculateInvoiceTotals({
   priceMode = 'EXCLUSIVE',
   autoRoundOff = true,
   isExport = false,
+  zeroTax = false,
+  invoiceDiscountType = 'PERCENT',
+  invoiceDiscountValue = 0,
+  discountBeforeTax = true,
+  shippingCost = 0,
+  shippingTaxRate = 0,
+  depositAmount = 0,
+  tdsRate = 0,
+  tcsRate = 0,
   items = [],
 }) {
   const compCode = String(companyStateCode || '27').padStart(2, '0');
   const posCode = String(placeOfSupplyCode || compCode).padStart(2, '0');
   const isInterState = isExport || compCode !== posCode;
   const supplyType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
+  const noTax = isExport || zeroTax;
+
+  // Pass 1: gross, line discount and pre-invoice-discount taxable value per line.
+  const base = items.map((line) => {
+    const qty = Number(line.qty || 0);
+    const rate = Number(line.rate || 0);
+    const discountPct = Number(line.discountPct ?? line.discount_pct ?? 0);
+    const gstRate = noTax ? 0 : Number(line.gstRate ?? line.gst_rate ?? 18);
+    const gross = round2(qty * rate);
+    const discAmt = round2((gross * discountPct) / 100);
+    const net = round2(gross - discAmt);
+    const taxable = priceMode === 'INCLUSIVE' && gstRate > 0 ? round2((net * 100) / (100 + gstRate)) : net;
+    return { line, qty, rate, discountPct, gstRate, gross, discAmt, net, taxable };
+  });
+
+  const baseTaxable = round2(base.reduce((s, b) => s + b.taxable, 0));
+  const discValue = Math.max(0, Number(invoiceDiscountValue || 0));
+
+  // Pass 2: allocate an invoice-level discount that applies before tax.
+  let invoiceDiscountAmount = 0;
+  if (discValue > 0 && discountBeforeTax && baseTaxable > 0) {
+    invoiceDiscountAmount = invoiceDiscountType === 'AMOUNT'
+      ? round2(Math.min(discValue, baseTaxable))
+      : round2((baseTaxable * Math.min(discValue, 100)) / 100);
+    let remaining = invoiceDiscountAmount;
+    const lastIdx = base.reduce((acc, b, i) => (b.taxable > 0 ? i : acc), -1);
+    base.forEach((b, i) => {
+      if (b.taxable <= 0) return;
+      const share = i === lastIdx ? remaining : round2((invoiceDiscountAmount * b.taxable) / baseTaxable);
+      const applied = Math.min(share, b.taxable);
+      b.taxable = round2(b.taxable - applied);
+      remaining = round2(remaining - applied);
+    });
+  }
 
   let subtotal = 0;
   let discountTotal = 0;
@@ -83,87 +152,90 @@ export function calculateInvoiceTotals({
   let sgstTotal = 0;
   let igstTotal = 0;
 
-  const computedItems = items.map((line) => {
-    const qty = Number(line.qty || 0);
-    const rate = Number(line.rate || 0);
-    const discountPct = Number(line.discountPct || line.discount_pct || 0);
-    const gstRate = isExport ? 0 : Number(line.gstRate ?? line.gst_rate ?? 18);
+  const computedItems = base.map((b, idx) => {
+    const totalTax = round2((b.taxable * b.gstRate) / 100);
+    const t = splitTax(totalTax, b.gstRate, isInterState);
+    const lineTotal = round2(b.taxable + t.cgstAmount + t.sgstAmount + t.igstAmount);
 
-    const gross = round2(qty * rate);
-    const discAmt = round2((gross * discountPct) / 100);
-    const netAmount = round2(gross - discAmt);
+    subtotal = round2(subtotal + b.gross);
+    discountTotal = round2(discountTotal + b.discAmt);
+    taxableTotal = round2(taxableTotal + b.taxable);
+    cgstTotal = round2(cgstTotal + t.cgstAmount);
+    sgstTotal = round2(sgstTotal + t.sgstAmount);
+    igstTotal = round2(igstTotal + t.igstAmount);
 
-    let taxableAmount = netAmount;
-    let totalTax = 0;
-
-    if (priceMode === 'INCLUSIVE' && gstRate > 0) {
-      taxableAmount = round2((netAmount * 100) / (100 + gstRate));
-      totalTax = round2(netAmount - taxableAmount);
-    } else {
-      taxableAmount = netAmount;
-      totalTax = round2((taxableAmount * gstRate) / 100);
-    }
-
-    let cgstRate = 0;
-    let sgstRate = 0;
-    let igstRate = 0;
-    let cgstAmount = 0;
-    let sgstAmount = 0;
-    let igstAmount = 0;
-
-    if (isInterState) {
-      igstRate = gstRate;
-      igstAmount = totalTax;
-    } else {
-      cgstRate = round2(gstRate / 2);
-      sgstRate = round2(gstRate / 2);
-      cgstAmount = round2(totalTax / 2);
-      sgstAmount = round2(totalTax - cgstAmount);
-    }
-
-    const lineTotal = round2(taxableAmount + cgstAmount + sgstAmount + igstAmount);
-
-    subtotal = round2(subtotal + gross);
-    discountTotal = round2(discountTotal + discAmt);
-    taxableTotal = round2(taxableTotal + taxableAmount);
-    cgstTotal = round2(cgstTotal + cgstAmount);
-    sgstTotal = round2(sgstTotal + sgstAmount);
-    igstTotal = round2(igstTotal + igstAmount);
-
+    const l = b.line;
     return {
-      itemId: line.itemId || line.item_id || null,
-      itemName: line.itemName || line.item_name || 'Item',
-      hsnSac: line.hsnSac || line.hsn_sac || '',
-      qty,
-      unit: line.unit || 'Nos',
-      rate,
-      discountPct,
-      gstRate,
-      taxableAmount,
-      cgstRate,
-      cgstAmount,
-      sgstRate,
-      sgstAmount,
-      igstRate,
-      igstAmount,
+      itemId: l.itemId || l.item_id || null,
+      itemName: l.itemName || l.item_name || 'Item',
+      hsnSac: l.hsnSac || l.hsn_sac || '',
+      lineType: (l.lineType || l.line_type || 'PRODUCT') === 'SERVICE' ? 'SERVICE' : 'PRODUCT',
+      description: l.description || '',
+      mrp: l.mrp === '' || l.mrp === undefined || l.mrp === null ? null : Number(l.mrp),
+      sortOrder: idx,
+      qty: b.qty,
+      unit: l.unit || 'Nos',
+      rate: b.rate,
+      discountPct: b.discountPct,
+      gstRate: b.gstRate,
+      taxableAmount: b.taxable,
+      ...t,
       lineTotal,
     };
   });
 
-  const rawGrand = round2(taxableTotal + cgstTotal + sgstTotal + igstTotal);
+  // Shipping charges (taxable supply).
+  const ship = round2(Math.max(0, Number(shippingCost || 0)));
+  const shipRate = noTax ? 0 : Math.max(0, Number(shippingTaxRate || 0));
+  const shippingTaxAmount = round2((ship * shipRate) / 100);
+  if (ship > 0) {
+    const st = splitTax(shippingTaxAmount, shipRate, isInterState);
+    taxableTotal = round2(taxableTotal + ship);
+    cgstTotal = round2(cgstTotal + st.cgstAmount);
+    sgstTotal = round2(sgstTotal + st.sgstAmount);
+    igstTotal = round2(igstTotal + st.igstAmount);
+  }
+
+  let rawGrand = round2(taxableTotal + cgstTotal + sgstTotal + igstTotal);
+
+  // Invoice-level discount after tax.
+  if (discValue > 0 && !discountBeforeTax && rawGrand > 0) {
+    invoiceDiscountAmount = invoiceDiscountType === 'AMOUNT'
+      ? round2(Math.min(discValue, rawGrand))
+      : round2((rawGrand * Math.min(discValue, 100)) / 100);
+    rawGrand = round2(rawGrand - invoiceDiscountAmount);
+  }
+
   const roundedGrand = autoRoundOff ? Math.round(rawGrand) : rawGrand;
   const roundOff = round2(roundedGrand - rawGrand);
+  const safeTdsRate = round2(Math.min(30, Math.max(0, Number(tdsRate || 0))));
+  const tdsAmount = safeTdsRate > 0 ? round2((taxableTotal * safeTdsRate) / 100) : 0;
+  const safeTcsRate = round2(Math.min(10, Math.max(0, Number(tcsRate || 0))));
+  const tcsAmount = safeTcsRate > 0 ? round2((roundedGrand * safeTcsRate) / 100) : 0;
+  const netPayable = round2(Math.max(0, roundedGrand + tcsAmount - tdsAmount));
+  const deposit = round2(Math.min(Math.max(0, Number(depositAmount || 0)), netPayable));
 
   return {
     supplyType,
     subtotal,
     discountTotal,
+    invoiceDiscountAmount,
+    shippingCost: ship,
+    shippingTaxRate: shipRate,
+    shippingTaxAmount,
     taxableTotal,
     cgstTotal,
     sgstTotal,
     igstTotal,
     roundOff,
     grandTotal: roundedGrand,
+    tdsRate: safeTdsRate,
+    tdsAmount,
+    tcsRate: safeTcsRate,
+    tcsAmount,
+    netPayable,
+    depositAmount: deposit,
+    amountDue: round2(netPayable - deposit),
     items: computedItems,
   };
 }
