@@ -85,7 +85,7 @@ export async function launchDirectRazorpay({ navigate, setBusy, setError, prefil
             },
           });
           setBusy?.(false);
-          navigate(`/activate?token=${encodeURIComponent(verified.activationToken)}`);
+          navigate(`/thank-you?token=${encodeURIComponent(verified.activationToken)}`);
         } catch (verifyErr) {
           setBusy?.(false);
           setError?.(verifyErr.message);

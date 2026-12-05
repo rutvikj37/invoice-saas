@@ -84,8 +84,8 @@ export function ActivateAccountPage() {
 
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-8 sm:py-10 flex flex-col gap-6">
         <div className="grid grid-cols-3 gap-2 text-center text-label-sm">
-          <div className="py-2 px-2 rounded-md bg-success-container text-on-success-container">1. Paid via Razorpay</div>
-          <div className="py-2 px-2 rounded-md bg-light-primary text-light-on-primary">2. Create Account</div>
+          <div className="py-2 px-2 rounded-md bg-success-container text-on-success-container">1. Thank You · Paid</div>
+          <div className="py-2 px-2 rounded-md bg-light-primary text-light-on-primary">2. Create Free Account</div>
           <div className="py-2 px-2 rounded-md bg-light-surface-container text-light-on-surface-variant">3. Setup &amp; Use</div>
         </div>
 
@@ -127,9 +127,9 @@ export function ActivateAccountPage() {
             </div>
 
             <div>
-              <h1 className="font-headline text-headline-md">Step 2: Create Your Account</h1>
+              <h1 className="font-headline text-headline-md">Create Your Free Account</h1>
               <p className="text-body-sm text-light-on-surface-variant mt-1">
-                Create your login with Email &amp; Password to access your GST billing workspace.
+                Set your Email &amp; Password to open your GST billing workspace. Account creation is free — your plan is already paid.
               </p>
             </div>
 
@@ -191,7 +191,7 @@ export function ActivateAccountPage() {
                 disabled={submitting}
                 className="h-11 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg"
               >
-                {submitting ? 'Creating Workspace Account...' : 'Create Account & Start Setup →'}
+                {submitting ? 'Creating Workspace Account...' : 'Create Free Account & Start Setup →'}
               </button>
             </form>
           </div>

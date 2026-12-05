@@ -9,6 +9,7 @@ const lazyNamed = (loader, exportName) =>
 
 const LandingPage = lazyNamed(() => import('./pages/LandingPage.jsx'), 'LandingPage');
 const PricingCheckoutPage = lazyNamed(() => import('./pages/PricingCheckoutPage.jsx'), 'PricingCheckoutPage');
+const ThankYouPage = lazyNamed(() => import('./pages/ThankYouPage.jsx'), 'ThankYouPage');
 const ActivateAccountPage = lazyNamed(() => import('./pages/ActivateAccountPage.jsx'), 'ActivateAccountPage');
 const LoginPage = lazyNamed(() => import('./pages/LoginPage.jsx'), 'LoginPage');
 const OnboardingPage = lazyNamed(() => import('./pages/OnboardingPage.jsx'), 'OnboardingPage');
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/pricing" element={<PricingCheckoutPage />} />
           <Route path="/checkout" element={<PricingCheckoutPage />} />
+          <Route path="/thank-you" element={<ThankYouPage />} />
           <Route path="/activate" element={<ActivateAccountPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/admin/login" element={<SuperAdminLoginPage />} />
