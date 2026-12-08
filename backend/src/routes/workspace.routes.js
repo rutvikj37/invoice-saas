@@ -3,7 +3,7 @@ import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
 import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
-import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts } from './billing.routes.js';
+import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normalizePlans } from './billing.routes.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -307,6 +307,7 @@ async function formatAdminConfig(row) {
     ...row,
     topup_packs: normalizeTopupPacks(row.topup_packs_json),
     promo_codes: promos,
+    plans: normalizePlans(row.plans_json ?? null),
   };
 }
 
@@ -329,6 +330,7 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
     const promosJson = Array.isArray(b.promo_codes)
       ? JSON.stringify(normalizePromoCodes(b.promo_codes, { strict: true }))
       : null;
+    const plans = Array.isArray(b.plans) ? normalizePlans(b.plans, { strict: true }) : null;
     await query(
       `INSERT INTO platform_config (id, annual_base_price, gst_rate, subscription_days, annual_invoice_limit, default_ai_pages, grace_period_days, primary_domain, public_url, support_email, require_auto_renew_consent, retain_readonly_after_expiry, send_renewal_reminders, topup_packs_json, promo_codes_json)
        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -364,10 +366,19 @@ router.put('/admin/config', requireSuperAdmin, async (req, res, next) => {
         promosJson,
       ]
     );
+    if (plans) {
+      // Keep the legacy yearly fields in sync for older screens/emails.
+      const yearly = plans.find((p) => p.months === 12 && p.enabled);
+      await query(
+        `UPDATE platform_config SET plans_json = ?${yearly ? ', annual_base_price = ?, subscription_days = ?' : ''} WHERE id = 1`,
+        yearly ? [JSON.stringify(plans), yearly.priceInr, yearly.days] : [JSON.stringify(plans)]
+      );
+    }
     const [cfg] = await query(`SELECT * FROM platform_config WHERE id = 1`);
     const config = await formatAdminConfig(cfg || null);
     res.json({ config });
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     next(err);
   }
 });

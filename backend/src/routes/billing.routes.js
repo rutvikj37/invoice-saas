@@ -122,40 +122,106 @@ async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
   return rzpData;
 }
 
-export async function getActivePlan() {
-  const rows = await query(
-    `SELECT annual_base_price, gst_rate, subscription_days, default_ai_pages FROM platform_config WHERE id = 1 LIMIT 1`
-  ).catch(() => []);
-  const cfg = rows[0] || {};
-  const priceInr = Number(cfg.annual_base_price ?? 1999);
-  const gstPct = Number(cfg.gst_rate ?? 18);
-  const aiCredits = Number(cfg.default_ai_pages ?? 100);
-  const days = Number(cfg.subscription_days ?? 365);
+export const DEFAULT_PLANS = [
+  { code: 'PLAN_1M', name: 'Monthly', months: 1, days: 30, priceInr: 999, aiCredits: 10, enabled: true, popular: false },
+  { code: 'PLAN_6M', name: '6 Months', months: 6, days: 182, priceInr: 2499, aiCredits: 50, enabled: true, popular: true },
+  { code: 'PLAN_12M', name: 'Yearly', months: 12, days: 365, priceInr: 3999, aiCredits: 100, enabled: true, popular: false },
+];
+
+// Subscriptions bought before multi-plan pricing used this code.
+const LEGACY_PLAN_CODES = { STARTER_ANNUAL: 'PLAN_12M', GROWTH_ANNUAL: 'PLAN_12M', ENTERPRISE_ANNUAL: 'PLAN_12M' };
+
+/** Validates the admin-editable plan list. strict = throw on bad input (admin save). */
+export function normalizePlans(raw, { strict = false } = {}) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = null;
+    }
+  }
+  if (!Array.isArray(list) || !list.length) {
+    if (strict) throw Object.assign(new Error('Add at least one plan.'), { status: 400 });
+    return DEFAULT_PLANS.map((p) => ({ ...p }));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const code = String(item?.code || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 32);
+    const months = Math.round(Number(item?.months));
+    const priceInr = Number(Number(item?.priceInr ?? item?.price_inr).toFixed(2));
+    const name = String(item?.name || '').trim().slice(0, 60) || `${months} Months`;
+    if (!code || seen.has(code) || !(months >= 1 && months <= 60) || !(priceInr > 0 && priceInr <= 1000000)) {
+      if (strict) throw Object.assign(new Error(`Invalid plan${code ? ` ${code}` : ''}: needs a unique code, 1–60 months and a price above ₹0.`), { status: 400 });
+      continue;
+    }
+    seen.add(code);
+    const days = Math.round(Number(item?.days)) || (months === 12 ? 365 : Math.round(months * 30.4));
+    out.push({
+      code,
+      name,
+      months,
+      days: Math.min(1900, Math.max(1, days)),
+      priceInr,
+      aiCredits: Math.max(0, Math.round(Number(item?.aiCredits ?? item?.ai_credits ?? 0))),
+      enabled: item?.enabled !== false && item?.enabled !== 0,
+      popular: Boolean(item?.popular),
+    });
+  }
+  if (!out.some((p) => p.enabled)) {
+    if (strict) throw Object.assign(new Error('At least one plan must be enabled.'), { status: 400 });
+    return DEFAULT_PLANS.map((p) => ({ ...p }));
+  }
+  return out.sort((a, b) => a.months - b.months);
+}
+
+function decoratePlan(p, gstPct, monthlyPrice) {
+  const perMonth = Math.round(p.priceInr / p.months);
+  const savingsPct = monthlyPrice && p.months > 1 ? Math.max(0, Math.round((1 - p.priceInr / (monthlyPrice * p.months)) * 100)) : 0;
   return {
-    code: 'STARTER_ANNUAL',
-    name: 'TechX Annual Plan',
-    priceInr,
+    ...p,
     gstPct,
-    aiCredits,
-    days,
-    badge: 'All-Inclusive Annual Plan',
-    dailyCostLabel: `₹${Math.round(priceInr / 12)} / month`,
+    gstInr: Number(((p.priceInr * gstPct) / 100).toFixed(2)),
+    totalInr: Number((p.priceInr * (1 + gstPct / 100)).toFixed(2)),
+    perMonthInr: perMonth,
+    savingsPct,
+    durationLabel: p.months === 1 ? '1 month' : p.months === 12 ? '1 year' : `${p.months} months`,
+    badge: p.popular ? 'Most popular' : savingsPct ? `Save ${savingsPct}%` : '',
+    dailyCostLabel: `₹${perMonth} / month`,
     features: [
       'Unlimited GST & Non-GST Invoices',
       'Quotations, Credit & Debit Notes',
       'Purchase Management & Inventory Tracking',
-      `${aiCredits} AI Bill Scan Credits / year (1 image = 1 credit)`,
+      `${p.aiCredits} AI Bill Scan Credits (1 image = 1 credit)`,
       'GSTR-1 Preparation, PDF & Excel/CSV Reports',
+      'Free migration from Tally & other software',
       'Cloud Access on Mobile & Desktop + Auto Backup',
     ],
   };
 }
 
+/** Enabled plans for customers (all plans when includeDisabled). */
+export async function getPlans({ includeDisabled = false } = {}) {
+  const rows = await query(`SELECT gst_rate, plans_json FROM platform_config WHERE id = 1 LIMIT 1`).catch(() => []);
+  const cfg = rows[0] || {};
+  const gstPct = Number(cfg.gst_rate ?? 18);
+  const all = normalizePlans(cfg.plans_json ?? null);
+  const monthly = all.find((p) => p.months === 1 && p.enabled)?.priceInr || null;
+  return all.filter((p) => includeDisabled || p.enabled).map((p) => decoratePlan(p, gstPct, monthly));
+}
+
+/** The plan for a code; falls back to the "most popular" (or first) enabled plan. */
+export async function getActivePlan(code = null) {
+  const plans = await getPlans();
+  const wanted = LEGACY_PLAN_CODES[String(code || '').toUpperCase()] || String(code || '').toUpperCase();
+  return plans.find((p) => p.code === wanted) || plans.find((p) => p.popular) || plans[0];
+}
+
 router.get('/plans', async (_req, res, next) => {
   try {
-    const plan = await getActivePlan();
     res.json({
-      plans: [plan],
+      plans: await getPlans(),
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
   } catch (err) {
@@ -368,9 +434,10 @@ router.get('/public-config', async (_req, res, next) => {
         };
       }
     }
-    const { promo_codes_json: _ignored, ...publicConfig } = cfg;
+    const { promo_codes_json: _ignored, plans_json: _plans, ...publicConfig } = cfg;
     res.json({
       config: publicConfig,
+      plans: await getPlans(),
       activePromo,
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
     });
@@ -385,7 +452,7 @@ router.post('/promo/validate', async (req, res, next) => {
     if (!code) {
       return res.status(400).json({ error: 'Please enter a promo code.' });
     }
-    const plan = await getActivePlan();
+    const plan = await getActivePlan(req.body?.planCode);
     const resolved = await resolvePromoForOrder({
       code,
       baseInr: plan.priceInr,
@@ -421,7 +488,7 @@ router.post('/checkout/create-order', async (req, res, next) => {
       });
     }
 
-    const plan = await getActivePlan();
+    const plan = await getActivePlan(req.body?.planCode);
     let appliedPromo = null;
     let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
     const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();
@@ -722,7 +789,7 @@ async function fetchRazorpayOrderNotes(orderId) {
   }
 }
 
-export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer = {} }) {
+export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer = {}, trustedPlanCode = null }) {
   let resolvedEmail = String(buyer.email || '').trim().toLowerCase();
   let resolvedPhone = String(buyer.phone || '').trim();
   if ((!resolvedEmail || !resolvedPhone) && paymentId && env.razorpayKeyId && env.razorpayKeySecret) {
@@ -741,9 +808,9 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
     }
   }
 
-  const plan = await getActivePlan();
-  const orderNotes =
-    buyer.discountInr == null || !buyer.promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+  // The plan always comes from the Razorpay order (created server-side), never from the browser.
+  const orderNotes = await fetchRazorpayOrderNotes(orderId);
+  const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
   const promoCode = String(buyer.promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
   let discountVal = Number(buyer.discountInr ?? orderNotes.discountInr ?? 0);
   if (promoCode && !(discountVal > 0)) {
@@ -901,9 +968,9 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
   return { alreadyProcessed: result.alreadyProcessed, topup: result.topup, subscription: result.subscription, invoiceNumber, invoiceEmailSent };
 }
 
-export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null }) {
-  const plan = await getActivePlan();
-  const orderNotes = discountInr == null || !promoCode ? await fetchRazorpayOrderNotes(orderId) : {};
+export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null, trustedPlanCode = null }) {
+  const orderNotes = await fetchRazorpayOrderNotes(orderId);
+  const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
   const resolvedPromoCode = String(promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
   let discountVal = Number(discountInr ?? orderNotes.discountInr ?? 0);
   if (resolvedPromoCode && !(discountVal > 0)) {
@@ -1039,6 +1106,7 @@ router.post('/razorpay/webhook', async (req, res, next) => {
             paymentId,
             promoCode: notes.promoCode || '',
             discountInr: notes.discountInr != null ? Number(notes.discountInr) : null,
+            trustedPlanCode: notes.planCode || null,
           });
           return res.json({ received: true, recovered: 'SUBSCRIPTION_RENEWAL', alreadyProcessed: Boolean(out.alreadyProcessed) });
         }
@@ -1048,6 +1116,7 @@ router.post('/razorpay/webhook', async (req, res, next) => {
             orderId,
             paymentId,
             signature: 'WEBHOOK',
+            trustedPlanCode: notes.planCode || null,
             buyer: {
               fullName: notes.buyerName || '',
               email: notes.buyerEmail || payEntity.email || '',
@@ -1072,13 +1141,14 @@ router.post('/razorpay/webhook', async (req, res, next) => {
 router.get('/subscription', requireAuth, async (req, res, next) => {
   try {
     const ownerId = req.company?.owner_user_id || req.user.id;
-    const [subs, plan, configuredPacks, topups] = await Promise.all([
+    const [subs, plans, configuredPacks, topups] = await Promise.all([
       query(`SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id DESC`, [ownerId]),
-      getActivePlan(),
+      getPlans(),
       getConfiguredTopupPacks(),
       query(`SELECT * FROM ai_credit_topups WHERE user_id = ? AND status = 'PAID' ORDER BY id DESC LIMIT 20`, [ownerId]).catch(() => []),
     ]);
-    const gstPct = Number(plan.gstPct ?? 18);
+    const plan = plans.find((p) => p.popular) || plans[0];
+    const gstPct = Number(plan?.gstPct ?? 18);
     const topupPacks = configuredPacks.map((p) => {
       const gstInr = Number(((p.priceInr * gstPct) / 100).toFixed(2));
       return { ...p, gstPct, gstInr, totalInr: Number((p.priceInr + gstInr).toFixed(2)) };
@@ -1093,7 +1163,7 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
     res.json({
       current: enrichSub(req.subscription || subs[0] || null),
       history: (subs || []).map(enrichSub),
-      plans: [plan],
+      plans,
       topupPacks,
       topups: (topups || []).map((t) => ({ ...t, invoice_number: formatTopupInvoiceNumber(t) })),
       razorpayConfigured: Boolean(env.razorpayKeyId && env.razorpayKeySecret),
@@ -1284,7 +1354,7 @@ router.post('/subscription/renew/create-order', requireAuth, requirePermission('
         error: 'Subscription renewal checkout is currently unavailable.',
       });
     }
-    const plan = await getActivePlan();
+    const plan = await getActivePlan(req.body?.planCode);
     let appliedPromo = null;
     let pricing = applyPromoDiscount({ baseInr: plan.priceInr, gstPct: plan.gstPct, discountInr: 0 });
     const rawCode = String(req.body?.promoCode || '').trim().toUpperCase();

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Download, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
@@ -152,6 +153,11 @@ export function PartiesPage() {
           <p className="text-body-md text-light-on-surface-variant">Manage GSTINs, billing states, party ledgers, receivables, and payables.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {can('settings.manage') && (
+            <Link to="/settings/migrate-tally" className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md">
+              Migrate from Tally
+            </Link>
+          )}
           {can('parties.write') && <ExcelImportButton entity="parties" onImported={load} />}
           {can('parties.write') && (
             <button

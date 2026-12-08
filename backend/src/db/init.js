@@ -34,6 +34,8 @@ async function initAndMigrate() {
   const { pool } = await import('./pool.js');
   await ensureOcrSchema();
   await ensureV2Schema();
+  const { ensureImportSchema } = await import('./migrateImports.js');
+  await ensureImportSchema();
   await pool.end();
   console.log('[db:init] Migrations applied');
 }

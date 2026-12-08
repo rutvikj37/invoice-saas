@@ -21,6 +21,9 @@ export function ExcelImportButton({
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  // Invoices / bills being imported usually describe past transactions.
+  const [historical, setHistorical] = useState(true);
+  const supportsHistorical = entity === 'sales_invoices' || entity === 'purchase_bills';
   const inputRef = useRef(null);
 
   useEffect(() => {
@@ -57,6 +60,7 @@ export function ExcelImportButton({
       Object.entries(queryParams).forEach(([k, v]) => {
         if (v !== undefined && v !== null) fd.append(k, String(v));
       });
+      if (supportsHistorical) fd.append('historical', historical ? 'true' : 'false');
       const res = await apiRequest(`/imports/${entity}${suffix}`, {
         method: 'POST',
         body: fd,
@@ -113,6 +117,15 @@ export function ExcelImportButton({
 
           <form onSubmit={handleImport} className="flex flex-col gap-3 p-4 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest">
             <div className="font-semibold text-[13.5px] text-light-on-surface">2. Upload Your Filled Excel (.xlsx) or CSV (.csv)</div>
+            {supportsHistorical && (
+              <label className="flex items-start gap-2 text-[12.5px] text-light-on-surface">
+                <input type="checkbox" checked={historical} onChange={(e) => setHistorical(e.target.checked)} className="mt-0.5" />
+                <span>
+                  <strong>These are past documents</strong> (e.g. moving from another software): keep their numbers under their own financial year and
+                  don’t change stock. Untick only for new {entity === 'purchase_bills' ? 'bills whose goods should be added to stock' : 'sales that should reduce stock now'}.
+                </span>
+              </label>
+            )}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <input
                 ref={inputRef}

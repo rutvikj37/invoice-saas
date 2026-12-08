@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../db/pool.js';
 import { calculateInvoiceTotals, getStateName, round2, validateGstin } from './gstEngine.js';
 import { ALL_DOC_TYPES, formatDocNumber } from './docTypes.js';
-import { insertSalesDocument, prepareSalesDocument } from './salesDocumentService.js';
+import { insertSalesDocument, prepareSalesDocument, financialYearForDate } from './salesDocumentService.js';
 import { insertPurchaseBill } from './purchaseBillService.js';
 import { logAudit } from './auditService.js';
 
@@ -577,6 +577,8 @@ export async function importEntityRows({ entity, company, user, rows, defaults =
 
   const errors = [];
   let importedCount = 0;
+  // "Historical" (default): documents describe past transactions — don't move stock again.
+  const historical = !(defaults.historical === false || defaults.historical === 'false' || defaults.historical === '0');
 
   if (entity === 'parties') {
     for (const r of rows) {
@@ -692,6 +694,8 @@ export async function importEntityRows({ entity, company, user, rows, defaults =
           const rawDoc = String(head.doc_type || 'TAX_INVOICE').toUpperCase();
           const docType = ALL_DOC_TYPES.includes(rawDoc) ? rawDoc : 'TAX_INVOICE';
           const status = String(head.status || 'FINALIZED').toUpperCase() === 'DRAFT' ? 'DRAFT' : 'FINALIZED';
+          const docDate = toYmd(head.invoice_date);
+          const fy = financialYearForDate(docDate);
           const prep = await prepareSalesDocument(
             company,
             {
@@ -707,10 +711,17 @@ export async function importEntityRows({ entity, company, user, rows, defaults =
               terms: head.terms || '',
               items: lineItems,
             },
-            { requireNumber: false }
+            { requireNumber: false, financialYear: g.docNumber ? fy : null }
           );
           if (!prep.ok) throw new Error(prep.error);
-          await insertSalesDocument(conn, company, prep, user.id);
+          // Past documents (default): file under their own financial year, leave stock and the
+          // numbering counter alone. Auto-numbered rows still take the next number in the series.
+          await insertSalesDocument(conn, company, prep, user.id, {
+            financialYear: g.docNumber ? fy : null,
+            moveStock: !historical,
+            advanceSeries: !g.docNumber,
+            importSource: 'EXCEL',
+          });
         });
         importedCount++;
       } catch (err) {
@@ -754,6 +765,9 @@ export async function importEntityRows({ entity, company, user, rows, defaults =
             items: lineItems,
           });
           await insertPurchaseBill(conn, company, {
+            financialYear: financialYearForDate(toYmd(head.bill_date)),
+            moveStock: !historical,
+            importSource: 'EXCEL',
             vendorId: vendor.id,
             vendorInvoiceNo: vendorInvNo,
             billDate: toYmd(head.bill_date),

@@ -16,10 +16,18 @@ export async function insertPurchaseBill(conn, company, {
   aiScanId = null,
   notes = '',
   userId,
+  // Migration options (Tally / historical imports)
+  billNumber: billNumberOverride = null,
+  financialYear = null,
+  moveStock = true,
+  advanceSeries = true,
+  externalRef = null,
+  importSource = null,
+  billRef = null,
 }) {
   const [compRows] = await conn.execute(`SELECT purchase_prefix, next_purchase_seq, financial_year FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
   const fresh = compRows[0] || company;
-  const billNumber = `${fresh.purchase_prefix || 'PUR-'}${fresh.next_purchase_seq || 1}`;
+  const billNumber = billNumberOverride || `${fresh.purchase_prefix || 'PUR-'}${fresh.next_purchase_seq || 1}`;
   const today = new Date().toISOString().slice(0, 10);
 
   const [ins] = await conn.execute(
@@ -31,7 +39,7 @@ export async function insertPurchaseBill(conn, company, {
       paid_amount, balance_due, status, payment_status, entry_source, ai_scan_id, notes, created_by
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'UNPAID', ?, ?, ?, ?)`,
     [
-      company.id, vendorId, billNumber, vendorInvoiceNo, fresh.financial_year,
+      company.id, vendorId, billNumber, vendorInvoiceNo, financialYear || fresh.financial_year,
       billDate || today, dueDate || billDate || today,
       posCode, posName, calc.supplyType,
       calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal, calc.roundOff, calc.grandTotal,
@@ -45,14 +53,19 @@ export async function insertPurchaseBill(conn, company, {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
     );
-    if (status === 'APPROVED' && l.itemId) {
+    if (moveStock && status === 'APPROVED' && l.itemId) {
       await conn.execute(
         `UPDATE items SET stock_qty = stock_qty + ? WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
         [l.qty, l.itemId, company.id]
       );
     }
   }
-  await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [company.id]);
+  if (externalRef || importSource || billRef) {
+    await conn.execute(`UPDATE purchase_bills SET external_ref = ?, import_source = ?, bill_ref = ? WHERE id = ?`, [externalRef, importSource, billRef, ins.insertId]);
+  }
+  if (advanceSeries) {
+    await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [company.id]);
+  }
   if (aiScanId) {
     await conn.execute(
       `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ?, matched_vendor_id = ? WHERE id = ? AND company_id = ?`,

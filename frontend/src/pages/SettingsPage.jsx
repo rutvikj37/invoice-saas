@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
+  FileInput,
   Coins,
   Palette,
   PenLine,
@@ -21,6 +22,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
@@ -341,6 +343,15 @@ export function SettingsPage() {
               </button>
             );
           })}
+          {canManage && (
+            <Link
+              to="/settings/migrate-tally"
+              className="flex items-center gap-2 px-3 py-2 rounded-lg text-[12.5px] text-left whitespace-nowrap text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container font-medium md:mt-2 md:border-t md:border-light-outline-variant md:pt-3"
+            >
+              <FileInput className="w-4 h-4 shrink-0 text-light-outline" />
+              <span>Migrate from Tally</span>
+            </Link>
+          )}
         </nav>
 
         {/* Main Settings Canvas */}

@@ -17,6 +17,15 @@ function str(v, max = 255) {
   return s ? s.slice(0, max) : null;
 }
 
+/** Indian financial year label (April–March) for a YYYY-MM-DD date, e.g. 'FY 2025-26'. */
+export function financialYearForDate(ymd) {
+  const m = /^(\d{4})-(\d{2})/.exec(String(ymd || ''));
+  if (!m) return null;
+  const y = Number(m[1]);
+  const start = Number(m[2]) >= 4 ? y : y - 1;
+  return `FY ${start}-${String((start + 1) % 100).padStart(2, '0')}`;
+}
+
 function dateOrNull(v) {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
   const s = String(v || '').slice(0, 10);
@@ -27,7 +36,11 @@ function dateOrNull(v) {
  * Validates a sales document payload and computes GST totals.
  * Returns `{ ok: true, ...fields, calc }` or `{ ok: false, statusCode, error }`.
  */
-export async function prepareSalesDocument(company, body, { excludeInvoiceId = null, requireNumber = true } = {}) {
+export async function prepareSalesDocument(
+  company,
+  body,
+  { excludeInvoiceId = null, requireNumber = true, financialYear = null, skipGstinCheck = false } = {}
+) {
   const docType = ALL_DOC_TYPES.includes(body.docType) ? body.docType : 'TAX_INVOICE';
   const {
     partyId,
@@ -48,13 +61,15 @@ export async function prepareSalesDocument(company, body, { excludeInvoiceId = n
   if (!parties.length) return { ok: false, statusCode: 404, error: 'Selected customer not found.' };
   const party = parties[0];
 
-  if (status === 'FINALIZED' && docType === 'TAX_INVOICE' && party.gstin) {
+  if (!skipGstinCheck && status === 'FINALIZED' && docType === 'TAX_INVOICE' && party.gstin) {
     const g = validateGstin(party.gstin);
     if (!g.valid) return { ok: false, statusCode: 400, error: g.error };
   }
 
+  // Historical imports are checked against the financial year of their own date.
+  const dupYear = financialYear || company.financial_year;
   if (invoiceNumber) {
-    const dupParams = [company.id, company.financial_year, invoiceNumber];
+    const dupParams = [company.id, dupYear, invoiceNumber];
     let dupSql = `SELECT id FROM sales_invoices WHERE company_id = ? AND financial_year = ? AND invoice_number = ?`;
     if (excludeInvoiceId) {
       dupSql += ` AND id != ?`;
@@ -62,7 +77,7 @@ export async function prepareSalesDocument(company, body, { excludeInvoiceId = n
     }
     const dup = await query(`${dupSql} LIMIT 1`, dupParams);
     if (dup.length) {
-      return { ok: false, statusCode: 400, error: `Document number ${invoiceNumber} already exists in ${company.financial_year}.` };
+      return { ok: false, statusCode: 400, error: `Document number ${invoiceNumber} already exists in ${dupYear}.`, duplicate: true };
     }
   }
 
@@ -208,8 +223,15 @@ async function recordReceiptPayment(conn, companyId, invoiceId, prep, userId, in
  * Inserts a prepared sales document inside an open transaction.
  * When prep.invoiceNumber is empty the next number in the series is allocated
  * (company row locked FOR UPDATE so concurrent generators never collide).
+ *
+ * Migration options (used by Tally / historical Excel imports):
+ * - financialYear: store under this FY instead of the company's current FY
+ * - moveStock:     false = do not deduct stock (past sales already happened)
+ * - advanceSeries: false = leave the company's numbering counter untouched
+ * - externalRef / importSource / billRef: traceability for re-imports & payment linking
  */
-export async function insertSalesDocument(conn, company, prep, userId) {
+export async function insertSalesDocument(conn, company, prep, userId, opts = {}) {
+  const { financialYear = null, moveStock = true, advanceSeries = true, externalRef = null, importSource = null, billRef = null } = opts;
   const series = DOC_SERIES[prep.docType] || DOC_SERIES.TAX_INVOICE;
   const [compRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
   const fresh = compRows[0] || company;
@@ -228,15 +250,18 @@ export async function insertSalesDocument(conn, company, prep, userId) {
        paid_amount, balance_due, payment_status, source_doc_id, recurring_schedule_id, public_token, created_by, finalized_at)
      VALUES (?, ?, ${HEADER_COLUMNS.split(',').map(() => '?').join(', ')}, 0, ?, 'UNPAID', ?, ?, ?, ?, ?)`,
     [
-      company.id, fresh.financial_year, ...headerValues(prep, invoiceNumber),
+      company.id, financialYear || fresh.financial_year, ...headerValues(prep, invoiceNumber),
       netPayable, prep.sourceDocId, prep.recurringScheduleId, token, userId, finalized ? new Date() : null,
     ]
   );
   const invoiceId = ins.insertId;
   await insertLines(conn, invoiceId, prep.calc.items);
+  if (externalRef || importSource || billRef) {
+    await conn.execute(`UPDATE sales_invoices SET external_ref = ?, import_source = ?, bill_ref = ? WHERE id = ?`, [externalRef, importSource, billRef, invoiceId]);
+  }
 
   if (finalized) {
-    await applyStock(conn, company.id, prep.docType, prep.calc.items, -1);
+    if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1);
     let paid = prep.calc.depositAmount;
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, invoiceId, prep, userId, invoiceNumber)));
@@ -248,7 +273,9 @@ export async function insertSalesDocument(conn, company, prep, userId) {
     await conn.execute(`UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [prep.calc.depositAmount, ps.balance, ps.status, invoiceId]);
   }
 
-  await conn.execute(`UPDATE companies SET ${series.seqCol} = ${series.seqCol} + 1 WHERE id = ?`, [company.id]);
+  if (advanceSeries) {
+    await conn.execute(`UPDATE companies SET ${series.seqCol} = ${series.seqCol} + 1 WHERE id = ?`, [company.id]);
+  }
   return { invoiceId, invoiceNumber };
 }
 

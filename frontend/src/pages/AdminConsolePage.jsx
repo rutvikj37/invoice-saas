@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
+import { DEFAULT_PLANS, PlansEditor } from '../components/admin/PlansEditor.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
@@ -133,7 +134,7 @@ export function AdminConsolePage() {
         : DEFAULT_PROMO_CODES;
       const res = await apiRequest('/workspace/admin/config', {
         method: 'PUT',
-        body: { ...config, topup_packs: packs, promo_codes: promos },
+        body: { ...config, topup_packs: packs, promo_codes: promos, plans: Array.isArray(config?.plans) && config.plans.length ? config.plans : DEFAULT_PLANS },
       });
       setConfig(res.config);
       setConfigSaved('Commercial plan, promo codes, AI top-up packs & domain configuration saved.');
@@ -254,7 +255,8 @@ export function AdminConsolePage() {
   const totalPurchaseVal = Number(aiSource.total_amount || 0) + Number(manualSource.total_amount || 0);
   const aiPct = totalPurchaseVal > 0 ? Math.round((Number(aiSource.total_amount || 0) / totalPurchaseVal) * 100) : 0;
 
-  const liveCheckoutTotal = Number(config?.annual_base_price || 1999) * (1 + Number(config?.gst_rate || 18) / 100);
+  const featuredPlan = (config?.plans || []).find((p) => p.popular && p.enabled !== false) || (config?.plans || [])[0];
+  const liveCheckoutTotal = Number(featuredPlan?.priceInr ?? config?.annual_base_price ?? 1999) * (1 + Number(config?.gst_rate || 18) / 100);
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
@@ -669,7 +671,7 @@ export function AdminConsolePage() {
                 <p className="text-body-sm text-light-on-surface-variant">Synced dynamically to MySQL `platform_config`.</p>
               </div>
               <div className="px-4 py-2 rounded-lg bg-light-primary-container text-light-on-primary-container">
-                <div className="text-[11px] font-label uppercase">Live Checkout Total</div>
+                <div className="text-[11px] font-label uppercase">{featuredPlan ? `${featuredPlan.name} plan total` : 'Live Checkout Total'}</div>
                 <div className="font-headline text-headline-md tabular-nums">{formatINR(liveCheckoutTotal)}</div>
               </div>
             </div>
@@ -686,21 +688,15 @@ export function AdminConsolePage() {
               </div>
             )}
 
+            <PlansEditor plans={config.plans} gstRate={config.gst_rate || 18} onChange={(plans) => setConfig({ ...config, plans })} />
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md">Annual Base Price (₹)</span>
-                <input type="number" value={config.annual_base_price || 1999} onChange={(e) => setConfig({ ...config, annual_base_price: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
-              </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">GST Rate (%)</span>
                 <input type="number" value={config.gst_rate || 18} onChange={(e) => setConfig({ ...config, gst_rate: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md">Subscription Duration (Days)</span>
-                <input type="number" value={config.subscription_days || 365} onChange={(e) => setConfig({ ...config, subscription_days: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md">Default Annual AI Credits</span>
+                <span className="font-label text-label-md">Default AI Credits (manual grants)</span>
                 <input type="number" value={config.default_ai_pages || 100} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
