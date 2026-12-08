@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRightLeft, Ban, CheckCircle2, Copy, Download, ExternalLink, FileJson, IndianRupee, Lock, Mail, MessageCircle, Pencil, PenLine, Printer, Send, Trash2,
-} from 'lucide-react';
+  ArrowLeft, ArrowRightLeft, Ban, CheckCircle2, Copy, Download, ExternalLink, FileJson, IndianRupee, Lock, Mail, MessageCircle, Pencil, PenLine, Printer, Send, Trash2, Undo2 } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
@@ -85,8 +84,8 @@ export function InvoiceDetailPage() {
 
   const handleFinalize = () => run(() => apiRequest(`/sales/${id}/finalize`, { method: 'POST' }), 'Document finalized.').then(load);
 
-  const handleConvert = async () => {
-    const r = await run(() => apiRequest(`/sales/${id}/convert-to-invoice`, { method: 'POST', body: { targetDocType: 'TAX_INVOICE' } }));
+  const handleConvert = async (targetDocType = 'TAX_INVOICE') => {
+    const r = await run(() => apiRequest(`/sales/${id}/convert-to-invoice`, { method: 'POST', body: { targetDocType } }));
     if (r?.invoiceId) navigate(`/sales/${r.invoiceId}`);
   };
 
@@ -251,9 +250,26 @@ export function InvoiceDetailPage() {
             </>
           )}
           {meta.convertible && !['CONVERTED', 'CANCELLED'].includes(invoice.status) && can('sales.write') && (
-            <button type="button" disabled={busy} onClick={handleConvert} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
-              <ArrowRightLeft className="w-4 h-4" /> Convert to Invoice
-            </button>
+            <>
+              {['QUOTATION', 'PROFORMA'].includes(invoice.doc_type) && (
+                <button type="button" disabled={busy} onClick={() => handleConvert('SALES_ORDER')} className={btn}>
+                  <ArrowRightLeft className="w-3.5 h-3.5" /> To Sales Order
+                </button>
+              )}
+              {['QUOTATION', 'PROFORMA', 'SALES_ORDER'].includes(invoice.doc_type) && (
+                <button type="button" disabled={busy} onClick={() => handleConvert('DELIVERY_CHALLAN')} className={btn}>
+                  <ArrowRightLeft className="w-3.5 h-3.5" /> To Delivery Challan
+                </button>
+              )}
+              <button type="button" disabled={busy} onClick={() => handleConvert('TAX_INVOICE')} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
+                <ArrowRightLeft className="w-4 h-4" /> Convert to Invoice
+              </button>
+            </>
+          )}
+          {invoice.status === 'FINALIZED' && isRevenue && can('sales.write') && (
+            <Link to={`/sales/new?docType=CREDIT_NOTE&returnFrom=${invoice.id}`} className={btn}>
+              <Undo2 className="w-3.5 h-3.5" /> Sales Return
+            </Link>
           )}
           {invoice.status === 'FINALIZED' && isRevenue && Number(invoice.balance_due) > 0 && can('payments.write') && (
             <button type="button" onClick={() => setShowPayForm((s) => !s)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
@@ -404,12 +420,26 @@ export function InvoiceDetailPage() {
                 <span className="tabular-nums">{formatMoney(invoice.deposit_amount, invoice.currency_code)}</span>
               </div>
             )}
+            {invoice.doc_type === 'CREDIT_NOTE' && (Number(invoice.returns_stock) === 1 || invoice.against_invoice_id) && (
+              <div className="flex flex-col gap-1 pt-2 border-t border-light-outline-variant text-[12px] text-light-on-surface-variant">
+                {Number(invoice.returns_stock) === 1 && <span>Sales return — goods added back to stock.</span>}
+                {invoice.against_invoice_id && (
+                  <Link to={`/sales/${invoice.against_invoice_id}`} className="text-light-primary hover:underline">View original invoice</Link>
+                )}
+              </div>
+            )}
             {isRevenue && (
               <>
                 <div className="flex justify-between text-success">
                   <span>Paid</span>
                   <span className="font-medium tabular-nums">{formatMoney(invoice.paid_amount, invoice.currency_code)}</span>
                 </div>
+                {Number(invoice.credited_amount) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-light-on-surface-variant">Credit notes / returns</span>
+                    <span className="tabular-nums">{formatMoney(invoice.credited_amount, invoice.currency_code)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-2 border-t border-light-outline-variant font-title text-title-md">
                   <span>Balance due</span>
                   <span className="tabular-nums text-light-primary">{formatMoney(invoice.balance_due, invoice.currency_code)}</span>

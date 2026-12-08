@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { sanitizeCustomFields } from '../services/customFields.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
@@ -48,6 +49,8 @@ router.post('/', async (req, res, next) => {
   try {
     const { type = 'CUSTOMER', name, gstin = '', stateCode = '27', email = '', phone = '', billingAddress = '', shippingAddress = '', openingBalance = 0 } = req.body;
     if (!name) return res.status(400).json({ error: 'Party name is required.' });
+    const cf = await sanitizeCustomFields(req.company.id, 'PARTY', req.body.customFields);
+    if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
 
     let resolvedStateCode = String(stateCode || '27').padStart(2, '0');
     if (gstin) {
@@ -62,6 +65,7 @@ router.post('/', async (req, res, next) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [req.company.id, type, name, gstin.toUpperCase(), resolvedStateCode, stateName, email, phone, billingAddress, shippingAddress || billingAddress, Number(openingBalance || 0)]
     );
+    if (cf.json) await query(`UPDATE parties SET custom_fields_json = ? WHERE id = ?`, [cf.json, ins.insertId]);
     const rows = await query(`SELECT * FROM parties WHERE id = ?`, [ins.insertId]);
     await logAudit({
       companyId: req.company.id,
@@ -88,6 +92,11 @@ router.put('/:id', async (req, res, next) => {
       if (v.stateCode) resolvedStateCode = v.stateCode;
     }
     const stateName = resolvedStateCode ? getStateName(resolvedStateCode) : null;
+    if (req.body.customFields !== undefined) {
+      const cf = await sanitizeCustomFields(req.company.id, 'PARTY', req.body.customFields);
+      if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
+      await query(`UPDATE parties SET custom_fields_json = ? WHERE id = ? AND company_id = ?`, [cf.json, req.params.id, req.company.id]);
+    }
 
     await query(
       `UPDATE parties SET
@@ -111,25 +120,51 @@ router.put('/:id', async (req, res, next) => {
   }
 });
 
-export function buildPartyLedgerEntries(party, salesRows = [], purchaseRows = [], paymentRows = []) {
+function ymd(v) {
+  if (!v) return '';
+  // The pool reads DATE columns as UTC-midnight Date objects (timezone '+00:00').
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10);
+  return String(v).slice(0, 10);
+}
+
+export function buildPartyLedgerEntries(party, salesRows = [], purchaseRows = [], paymentRows = [], purchaseReturnRows = []) {
   const opening = round2(Number(party?.opening_balance || 0));
   const raw = [];
 
   for (const s of salesRows) {
+    const amt = round2(Number(s.grand_total || 0));
+    const isCredit = s.doc_type === 'CREDIT_NOTE';
+    const isDebitNote = s.doc_type === 'DEBIT_NOTE';
     raw.push({
-      date: String(s.invoice_date || '').slice(0, 10),
+      date: ymd(s.invoice_date),
       sortOrder: 1,
       id: `sale-${s.id}`,
       voucherNo: s.invoice_number,
-      type: 'SALES_INVOICE',
-      particulars: `Sales Invoice (${s.payment_status || 'UNPAID'})`,
-      debit: round2(Number(s.grand_total || 0)),
+      type: isCredit ? 'CREDIT_NOTE' : isDebitNote ? 'DEBIT_NOTE' : 'SALES_INVOICE',
+      particulars: isCredit
+        ? (s.returns_stock ? 'Sales Return (Credit Note)' : 'Credit Note')
+        : isDebitNote
+          ? 'Debit Note'
+          : `Sales Invoice (${s.payment_status || 'UNPAID'})`,
+      debit: isCredit ? 0 : amt,
+      credit: isCredit ? amt : 0,
+    });
+  }
+  for (const r of purchaseReturnRows) {
+    raw.push({
+      date: ymd(r.return_date),
+      sortOrder: 2,
+      id: `pret-${r.id}`,
+      voucherNo: r.return_number,
+      type: 'PURCHASE_RETURN',
+      particulars: 'Purchase Return',
+      debit: round2(Number(r.grand_total || 0)),
       credit: 0,
     });
   }
   for (const b of purchaseRows) {
     raw.push({
-      date: String(b.bill_date || '').slice(0, 10),
+      date: ymd(b.bill_date),
       sortOrder: 2,
       id: `bill-${b.id}`,
       voucherNo: b.bill_number,
@@ -143,7 +178,7 @@ export function buildPartyLedgerEntries(party, salesRows = [], purchaseRows = []
     const amt = round2(Number(p.amount || 0));
     const isIncoming = p.direction === 'INCOMING';
     raw.push({
-      date: String(p.payment_date || '').slice(0, 10),
+      date: ymd(p.payment_date),
       sortOrder: 3,
       id: `pay-${p.id}`,
       voucherNo: p.reference_no || `PAY-${p.id}`,
@@ -186,11 +221,11 @@ router.get('/:id/ledger', async (req, res, next) => {
     if (!parties.length) return res.status(404).json({ error: 'Party not found.' });
     const party = parties[0];
 
-    const [salesRows, purchaseRows, paymentRows] = await Promise.all([
+    const [salesRows, purchaseRows, paymentRows, purchaseReturnRows] = await Promise.all([
       query(
-        `SELECT id, invoice_number, invoice_date, grand_total, payment_status
+        `SELECT id, doc_type, returns_stock, invoice_number, invoice_date, grand_total, payment_status
          FROM sales_invoices
-         WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})
+         WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE')
          ORDER BY invoice_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
@@ -208,9 +243,14 @@ router.get('/:id/ledger', async (req, res, next) => {
          ORDER BY payment_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
+      query(
+        `SELECT id, return_number, return_date, grand_total FROM purchase_returns
+         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED' ORDER BY return_date ASC, id ASC`,
+        [req.company.id, party.id]
+      ),
     ]);
 
-    const { entries, totals } = buildPartyLedgerEntries(party, salesRows, purchaseRows, paymentRows);
+    const { entries, totals } = buildPartyLedgerEntries(party, salesRows, purchaseRows, paymentRows, purchaseReturnRows);
     res.json({ party, entries, totals });
   } catch (err) {
     next(err);

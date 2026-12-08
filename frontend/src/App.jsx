@@ -36,6 +36,10 @@ const SuperAdminLoginPage = lazyNamed(() => import('./pages/SuperAdminLoginPage.
 const PublicPreviewPage = lazyNamed(() => import('./pages/PublicPreviewPage.jsx'), 'PublicPreviewPage');
 const LegalPage = lazyNamed(() => import('./pages/LegalPage.jsx'), 'LegalPage');
 const PurchaseOrdersPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrdersPage');
+const PurchaseReturnsPage = lazyNamed(() => import('./pages/PurchaseReturnsPage.jsx'), 'PurchaseReturnsPage');
+const ItemMastersPage = lazyNamed(() => import('./pages/ItemMastersPage.jsx'), 'ItemMastersPage');
+const StockAdjustmentsPage = lazyNamed(() => import('./pages/StockAdjustmentsPage.jsx'), 'StockAdjustmentsPage');
+const CustomFieldsPage = lazyNamed(() => import('./pages/CustomFieldsPage.jsx'), 'CustomFieldsPage');
 const PurchaseOrderEditorPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrderEditorPage');
 const PurchaseOrderDetailPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.jsx'), 'PurchaseOrderDetailPage');
 
@@ -121,6 +125,7 @@ export default function App() {
           <Route path="/sales/credit-notes" element={<ProtectedApp><SalesListPage mode="NOTES" /></ProtectedApp>} />
           <Route path="/sales/receipts" element={<ProtectedApp><SalesListPage mode="RECEIPT" /></ProtectedApp>} />
           <Route path="/sales/proforma" element={<ProtectedApp><SalesListPage mode="PROFORMA" /></ProtectedApp>} />
+          <Route path="/sales/orders" element={<ProtectedApp><SalesListPage mode="ORDER" /></ProtectedApp>} />
           <Route path="/sales/challans" element={<ProtectedApp><SalesListPage mode="CHALLAN" /></ProtectedApp>} />
           <Route path="/sales/recurring" element={<ProtectedApp><RecurringInvoicesPage /></ProtectedApp>} />
           <Route path="/sales/new" element={<ProtectedApp><CreateInvoicePage /></ProtectedApp>} />
@@ -128,6 +133,10 @@ export default function App() {
           <Route path="/sales/:id" element={<ProtectedApp><InvoiceDetailPage /></ProtectedApp>} />
 
           <Route path="/purchases/bills" element={<ProtectedApp><PurchaseBillsPage /></ProtectedApp>} />
+          <Route path="/purchases/returns" element={<ProtectedApp><PurchaseReturnsPage /></ProtectedApp>} />
+          <Route path="/items/masters" element={<ProtectedApp><ItemMastersPage /></ProtectedApp>} />
+          <Route path="/items/adjustments" element={<ProtectedApp><StockAdjustmentsPage /></ProtectedApp>} />
+          <Route path="/settings/custom-fields" element={<ProtectedApp><CustomFieldsPage /></ProtectedApp>} />
           <Route path="/purchases/manual" element={<ProtectedApp><ManualPurchasePage /></ProtectedApp>} />
           <Route path="/purchases/scanner" element={<ProtectedApp><PurchaseScannerPage /></ProtectedApp>} />
           <Route path="/purchases/orders" element={<ProtectedApp><PurchaseOrdersPage /></ProtectedApp>} />

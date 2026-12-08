@@ -7,10 +7,10 @@
 export const SALES_DOC_TYPES = ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY', 'SALES_RECEIPT'];
 
 /** Non-accounting documents that can be converted into a tax invoice. */
-export const CONVERTIBLE_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN'];
+export const CONVERTIBLE_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_CHALLAN'];
 
 /** Documents excluded from GST returns. */
-export const NON_GST_RETURN_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN'];
+export const NON_GST_RETURN_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_CHALLAN'];
 
 export const ALL_DOC_TYPES = [
   'TAX_INVOICE',
@@ -20,6 +20,7 @@ export const ALL_DOC_TYPES = [
   'SALES_RECEIPT',
   'QUOTATION',
   'PROFORMA',
+  'SALES_ORDER',
   'DELIVERY_CHALLAN',
   'CREDIT_NOTE',
   'DEBIT_NOTE',
@@ -40,6 +41,7 @@ export const DOC_SERIES = {
   BILL_OF_SUPPLY: { prefixCol: 'bos_prefix', seqCol: 'next_bos_seq', defaultPrefix: 'BOS/{FY}/' },
   SALES_RECEIPT: { prefixCol: 'receipt_prefix', seqCol: 'next_receipt_seq', defaultPrefix: 'SR/{FY}/' },
   PROFORMA: { prefixCol: 'proforma_prefix', seqCol: 'next_proforma_seq', defaultPrefix: 'PI/{FY}/' },
+  SALES_ORDER: { prefixCol: 'so_prefix', seqCol: 'next_so_seq', defaultPrefix: 'SO/{FY}/' },
   DELIVERY_CHALLAN: { prefixCol: 'challan_prefix', seqCol: 'next_challan_seq', defaultPrefix: 'DC/{FY}/' },
   CREDIT_NOTE: { prefixCol: 'credit_note_prefix', seqCol: 'next_credit_note_seq', defaultPrefix: 'CN/{FY}/' },
   DEBIT_NOTE: { prefixCol: 'debit_note_prefix', seqCol: 'next_debit_note_seq', defaultPrefix: 'DN/{FY}/' },
@@ -53,8 +55,11 @@ export const DOC_TITLES = {
   SALES_RECEIPT: 'Sales Receipt',
   QUOTATION: 'Quotation',
   PROFORMA: 'Proforma Invoice',
+  SALES_ORDER: 'Sales Order',
   DELIVERY_CHALLAN: 'Delivery Challan',
   CREDIT_NOTE: 'Credit Note',
+  SALES_RETURN: 'Sales Return',
+  PURCHASE_RETURN: 'Purchase Return',
   DEBIT_NOTE: 'Debit Note',
   PURCHASE_ORDER: 'Purchase Order',
 };

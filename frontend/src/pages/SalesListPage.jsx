@@ -15,6 +15,7 @@ const MODES = {
   RECEIPT: { docType: 'SALES_RECEIPT', title: 'Sales Receipts', description: 'Cash / counter sales paid at the time of sale. Each receipt is recorded as fully paid.', createLabel: 'New Sales Receipt' },
   QUOTATION: { docType: 'QUOTATION', title: 'Quotations & Estimates', description: 'Send estimates, collect customer e-signatures and convert them to invoices in one click.', createLabel: 'New Estimate', convertible: true },
   PROFORMA: { docType: 'PROFORMA', title: 'Proforma Invoices', description: 'Advance / pre-shipment invoices. Not counted in GST returns until converted to a tax invoice.', createLabel: 'New Proforma', convertible: true },
+  ORDER: { docType: 'SALES_ORDER', title: 'Sales Orders', description: 'Confirmed customer orders. Not counted in GST or stock until you convert them to a delivery challan or invoice.', createLabel: 'New Sales Order', convertible: true },
   CHALLAN: { docType: 'DELIVERY_CHALLAN', title: 'Delivery Challans', description: 'Goods movement documents. Convert a challan to a tax invoice once billed.', createLabel: 'New Delivery Challan', convertible: true },
   NOTES: { title: 'Credit & Debit Notes', description: 'Adjust already-issued invoices for returns, rate changes and short supply.', createLabel: 'New Note' },
 };

@@ -7,6 +7,8 @@ import { Modal } from '../components/common/Modal.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatINR } from '../utils/format.js';
+import { Link } from 'react-router-dom';
+import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
 const SERVICE_UNITS = ['Hrs', 'Days', 'Months', 'Job', 'Visit', 'Nos'];
@@ -25,6 +27,8 @@ const emptyForm = (type) => ({
   stockQty: 0,
   lowStockAlert: 5,
   category: '',
+  groupName: '',
+  customFields: {},
   description: '',
   defaultQty: 1,
 });
@@ -49,6 +53,19 @@ export function ItemsPage({ mode = 'GOODS' }) {
   const [editing, setEditing] = useState(null); // null | 'new' | item
   const [form, setForm] = useState(emptyForm(mode));
   const [error, setError] = useState('');
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [masters, setMasters] = useState({ GROUP: [], CATEGORY: [], UNIT: [] });
+  const customFieldDefs = useCustomFields('ITEM');
+
+  useEffect(() => {
+    apiRequest('/inventory/masters')
+      .then((d) => {
+        const by = { GROUP: [], CATEGORY: [], UNIT: [] };
+        for (const m of [...(d.masters || []), ...(d.unlisted || [])]) if (by[m.kind] && !by[m.kind].includes(m.name)) by[m.kind].push(m.name);
+        setMasters(by);
+      })
+      .catch(() => {});
+  }, []);
 
   const load = () => {
     const p = new URLSearchParams({ type: mode });
@@ -82,6 +99,8 @@ export function ItemsPage({ mode = 'GOODS' }) {
       stockQty: Number(it.stock_qty),
       lowStockAlert: Number(it.low_stock_alert),
       category: it.category || '',
+      groupName: it.group_name || '',
+      customFields: parseCustomValues(it.custom_fields_json),
       description: it.description || '',
       defaultQty: Number(it.default_qty || 1),
     });
@@ -120,11 +139,12 @@ export function ItemsPage({ mode = 'GOODS' }) {
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
       if (gstFilter !== 'ALL' && Number(it.gst_rate) !== Number(gstFilter)) return false;
+      if (groupFilter !== 'ALL' && (it.group_name || '') !== groupFilter) return false;
       if (!isService && stockFilter === 'LOW' && Number(it.stock_qty) > Number(it.low_stock_alert)) return false;
       if (!isService && stockFilter === 'IN_STOCK' && Number(it.stock_qty) <= 0) return false;
       return true;
     });
-  }, [items, gstFilter, stockFilter, isService]);
+  }, [items, gstFilter, stockFilter, groupFilter, isService]);
 
   const listCtrl = useListControls(filteredItems, { defaultPageSize: 15 });
 
@@ -182,6 +202,12 @@ export function ItemsPage({ mode = 'GOODS' }) {
           <option value="ALL">GST: All</option>
           {GST_RATES.map((r) => <option key={r} value={String(r)}>{r}% GST</option>)}
         </select>
+        {masters.GROUP.length > 0 && (
+          <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} aria-label="Group filter" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+            <option value="ALL">Group: All</option>
+            {masters.GROUP.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+        )}
         {!isService && (
           <select value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} aria-label="Stock filter" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
             <option value="ALL">Stock: All</option>
@@ -252,7 +278,10 @@ export function ItemsPage({ mode = 'GOODS' }) {
                     <div className="font-mono text-mono-sm text-light-outline">{it.sku || '—'}</div>
                   </td>
                   <td className="px-4 py-3 font-mono text-mono-sm">{it.hsn_sac || '—'}</td>
-                  <td className="px-4 py-3 text-body-sm">{it.category || '—'}</td>
+                  <td className="px-4 py-3 text-body-sm">
+                    {it.category || '—'}
+                    {it.group_name && <div className="text-[11px] text-light-outline">{it.group_name}</div>}
+                  </td>
                   {!isService && <td className="px-4 py-3 text-right tabular-nums text-body-sm">{it.mrp ? formatINR(it.mrp) : '—'}</td>}
                   <td className="px-4 py-3 text-right tabular-nums font-medium">{formatINR(it.sale_price)}{isService ? <span className="text-light-outline font-normal"> /{it.unit}</span> : ''}</td>
                   {!isService && <td className="px-4 py-3 text-right tabular-nums text-body-sm">{formatINR(it.purchase_price)}</td>}
@@ -315,11 +344,19 @@ export function ItemsPage({ mode = 'GOODS' }) {
                 {SERVICE_UNITS.map((u) => <option key={u}>{u}</option>)}
               </select>
             ) : (
-              <input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className={inputCls} />
+              <>
+                <input list="unit-master" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className={inputCls} />
+                <datalist id="unit-master">{masters.UNIT.map((u) => <option key={u} value={u} />)}</datalist>
+              </>
             )}
           </Field>
           <Field label="Category">
-            <input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder={isService ? 'Installation' : 'Hardware'} className={inputCls} />
+            <input list="category-master" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder={isService ? 'Installation' : 'Hardware'} className={inputCls} />
+            <datalist id="category-master">{masters.CATEGORY.map((c) => <option key={c} value={c} />)}</datalist>
+          </Field>
+          <Field label="Group">
+            <input list="group-master" value={form.groupName} onChange={(e) => setForm({ ...form, groupName: e.target.value })} placeholder="e.g. Electricals" className={inputCls} />
+            <datalist id="group-master">{masters.GROUP.map((g) => <option key={g} value={g} />)}</datalist>
           </Field>
           <Field label={isService ? 'Rate *' : 'Sale price *'}>
             <input type="number" min="0" step="0.01" required value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} className={inputCls} />
@@ -342,13 +379,19 @@ export function ItemsPage({ mode = 'GOODS' }) {
                 <input type="number" min="0" step="0.01" value={form.mrp} onChange={(e) => setForm({ ...form, mrp: e.target.value })} className={inputCls} />
               </Field>
               <Field label={editing === 'new' ? 'Opening stock' : 'Stock on hand'}>
-                <input type="number" step="1" value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: Number(e.target.value) })} className={inputCls} />
+                <input type="number" step="any" value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: Number(e.target.value) })} className={inputCls} />
+                {editing !== 'new' && (
+                  <span className="text-[11px] text-light-outline">
+                    A change is saved as a stock-count correction. For damage, expiry etc. use <Link to="/items/adjustments" className="text-light-primary">Stock Adjustments</Link>.
+                  </span>
+                )}
               </Field>
               <Field label="Low-stock alert at">
                 <input type="number" min="0" value={form.lowStockAlert} onChange={(e) => setForm({ ...form, lowStockAlert: Number(e.target.value) })} className={inputCls} />
               </Field>
             </>
           )}
+          <CustomFieldsInputs fields={customFieldDefs} values={form.customFields} onChange={(v) => setForm({ ...form, customFields: v })} inputCls={inputCls} />
           <Field label="Description (shown in suggestions & optional on invoices)" className="sm:col-span-3">
             <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="p-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
           </Field>

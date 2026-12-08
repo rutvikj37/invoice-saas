@@ -17,6 +17,7 @@ import {
 } from '../services/docTypes.js';
 import {
   applyStock,
+  applyCreditToInvoice,
   insertSalesDocument,
   loadRenderableInvoice,
   payloadFromStored,
@@ -33,7 +34,7 @@ const LIST_GROUPS = {
   REVENUE: SALES_DOC_TYPES,
 };
 
-const SIGNABLE_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN', 'TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY'];
+const SIGNABLE_DOC_TYPES = ['QUOTATION', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_CHALLAN', 'TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY'];
 
 function publicView(invoice) {
   const { internal_notes, created_by, ...rest } = invoice;
@@ -559,7 +560,8 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
     await withTransaction(async (conn) => {
       if (inv.status === 'FINALIZED') {
         const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ?`, [inv.id]);
-        await applyStock(conn, req.company.id, inv.doc_type, lines, +1);
+        await applyStock(conn, req.company.id, inv.doc_type, lines, +1, { returnsStock: Boolean(inv.returns_stock) });
+        if (inv.doc_type === 'CREDIT_NOTE') await applyCreditToInvoice(conn, req.company.id, inv.against_invoice_id, inv.grand_total, -1);
       }
       await conn.execute(`UPDATE sales_invoices SET status = 'CANCELLED' WHERE id = ?`, [inv.id]);
     });
@@ -570,7 +572,7 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
       entityType: 'SALES_INVOICE',
       entityId: String(inv.id),
       action: 'INVOICE_CANCELLED',
-      details: { stockRestored: inv.status === 'FINALIZED' && SALES_DOC_TYPES.includes(inv.doc_type) },
+      details: { stockReversed: inv.status === 'FINALIZED' && (SALES_DOC_TYPES.includes(inv.doc_type) || Boolean(inv.returns_stock)) },
     });
     res.json({ success: true });
   } catch (err) {
@@ -595,14 +597,16 @@ router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (
   try {
     const src = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
     if (!src || !CONVERTIBLE_DOC_TYPES.includes(src.invoice.doc_type)) {
-      return res.status(404).json({ error: 'Only quotations, proforma invoices and delivery challans can be converted.' });
+      return res.status(404).json({ error: 'Only quotations, proforma invoices, sales orders and delivery challans can be converted.' });
     }
     if (src.invoice.status === 'CONVERTED') return res.status(409).json({ error: 'This document was already converted.' });
     if (src.invoice.status === 'CANCELLED') return res.status(409).json({ error: 'Cancelled documents cannot be converted.' });
 
-    const target = ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY', 'SALES_RECEIPT'].includes(req.body?.targetDocType)
-      ? req.body.targetDocType
-      : 'TAX_INVOICE';
+    const targets = ['TAX_INVOICE', 'B2C_RETAIL', 'EXPORT', 'BILL_OF_SUPPLY', 'SALES_RECEIPT'];
+    // Quotations / proformas can become a sales order; orders can become a delivery challan.
+    if (['QUOTATION', 'PROFORMA'].includes(src.invoice.doc_type)) targets.push('SALES_ORDER');
+    if (['QUOTATION', 'PROFORMA', 'SALES_ORDER'].includes(src.invoice.doc_type)) targets.push('DELIVERY_CHALLAN');
+    const target = targets.includes(req.body?.targetDocType) ? req.body.targetDocType : 'TAX_INVOICE';
     const today = new Date().toISOString().slice(0, 10);
     const due = new Date(Date.now() + Number(req.company.invoice_due_days ?? 15) * 86400000).toISOString().slice(0, 10);
     const prep = await prepareSalesDocument(

@@ -8,6 +8,7 @@ import { TaxInvoiceSheet } from '../components/invoice/TaxInvoiceSheet.jsx';
 import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
+import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { CURRENCIES, formatMoney, INDIAN_STATES } from '../utils/format.js';
 import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import {
@@ -94,6 +95,12 @@ export function CreateInvoicePage() {
   const [saving, setSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lines, setLines] = useState([blankLine('PRODUCT', defaultGst)]);
+  const [returnsStock, setReturnsStock] = useState(false);
+  const [againstInvoiceId, setAgainstInvoiceId] = useState('');
+  const [partyInvoices, setPartyInvoices] = useState([]);
+  const [customValues, setCustomValues] = useState({});
+  const customFieldDefs = useCustomFields('SALES');
+  const returnFrom = !isEditing ? searchParams.get('returnFrom') : null;
   const dragFrom = useRef(null);
   const [dragOver, setDragOver] = useState(null);
   const draftReady = useRef(false);
@@ -156,6 +163,9 @@ export function CreateInvoicePage() {
           setCurrencyCode(inv.currency_code || 'INR');
           setExchangeRate(Number(inv.exchange_rate || 1));
           setReceiptPaymentMode(inv.receipt_payment_mode || 'CASH');
+          setReturnsStock(Boolean(inv.returns_stock));
+          setAgainstInvoiceId(inv.against_invoice_id ? String(inv.against_invoice_id) : '');
+          setCustomValues(parseCustomValues(inv.custom_fields_json));
           if (Array.isArray(docOrNumRes.items) && docOrNumRes.items.length) {
             setLines(
               docOrNumRes.items.map((it) => ({
@@ -220,9 +230,47 @@ export function CreateInvoicePage() {
         }
         draftReady.current = true;
       })
+      .then(async () => {
+        // "Sales return" from an invoice: copy its customer and lines into a stock-returning credit note.
+        if (!returnFrom || docType !== 'CREDIT_NOTE') return;
+        const src = await apiRequest(`/sales/${returnFrom}`);
+        const inv = src.invoice;
+        setPartyId(String(inv.party_id));
+        setPlaceOfSupplyCode(String(inv.place_of_supply_code || company?.state_code || '27').padStart(2, '0'));
+        setPriceMode(inv.price_mode || 'EXCLUSIVE');
+        setAgainstInvoiceId(String(inv.id));
+        setReturnsStock(true);
+        setNotes(`Goods returned against invoice ${inv.invoice_number}.`);
+        setLines(
+          (src.items || []).map((it) => ({
+            ...blankLine(it.line_type || 'PRODUCT', defaultGst),
+            itemId: it.item_id || '',
+            itemName: it.item_name || '',
+            description: it.description || '',
+            hsnSac: it.hsn_sac || '',
+            qty: Number(it.qty || 1),
+            unit: it.unit || 'Nos',
+            rate: Number(it.rate || 0),
+            mrp: it.mrp ?? '',
+            discountPct: Number(it.discount_pct || 0),
+            gstRate: Number(it.gst_rate ?? 18),
+          }))
+        );
+      })
       .catch((err) => setError(err.message || 'Unable to load document.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docType, editId, draftKey]);
+
+  // Invoices of the selected customer, for "credit note against invoice".
+  useEffect(() => {
+    if (!['CREDIT_NOTE', 'DEBIT_NOTE'].includes(docType) || !partyId) {
+      setPartyInvoices([]);
+      return;
+    }
+    apiRequest(`/sales?docType=REVENUE&status=FINALIZED&partyId=${partyId}`)
+      .then((r) => setPartyInvoices(r.invoices || []))
+      .catch(() => setPartyInvoices([]));
+  }, [docType, partyId]);
 
   useEffect(() => {
     if (isEditing || !draftKey || !draftReady.current) return undefined;
@@ -380,6 +428,9 @@ export function CreateInvoicePage() {
           receiptPaymentMode,
           templateStyle: pdfSettingsOverride?.template || company?.invoice_template || 'MODERN',
           pdfSettingsJson: pdfSettingsOverride,
+          returnsStock: docType === 'CREDIT_NOTE' && returnsStock,
+          againstInvoiceId: ['CREDIT_NOTE', 'DEBIT_NOTE'].includes(docType) && againstInvoiceId ? Number(againstInvoiceId) : null,
+          customFields: customValues,
           items: lines.map(({ key, ...l }) => l),
         },
       });
@@ -408,7 +459,7 @@ export function CreateInvoicePage() {
   const f = fs.fields;
   const c = fs.columns;
   const showDue = f.dueDate && !isReceipt && docType !== 'DELIVERY_CHALLAN';
-  const dueLabel = docType === 'QUOTATION' || docType === 'PROFORMA' ? 'Valid Till' : 'Due Date';
+  const dueLabel = docType === 'QUOTATION' || docType === 'PROFORMA' ? 'Valid Till' : docType === 'SALES_ORDER' ? 'Expected Delivery' : 'Due Date';
 
   return (
     <div className="flex flex-col gap-5">
@@ -601,6 +652,28 @@ export function CreateInvoicePage() {
                   <textarea rows={2} value={header.shippingAddress} onChange={(e) => setHeader({ ...header, shippingAddress: e.target.value })} placeholder="Leave empty if same as billing address" className="p-2.5 rounded-md bg-light-surface border border-light-outline-variant text-body-sm" />
                 </Field>
               )}
+              {['CREDIT_NOTE', 'DEBIT_NOTE'].includes(docType) && (
+                <Field label="Against invoice" className="sm:col-span-2">
+                  <select value={againstInvoiceId} onChange={(e) => setAgainstInvoiceId(e.target.value)} className={inputCls}>
+                    <option value="">— Not linked to an invoice —</option>
+                    {partyInvoices.map((inv) => (
+                      <option key={inv.id} value={inv.id}>
+                        {inv.invoice_number} · {String(inv.invoice_date).slice(0, 10)} · balance {Number(inv.balance_due || 0).toFixed(2)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {docType === 'CREDIT_NOTE' && (
+                <label className="flex items-start gap-2 pt-6 text-body-sm">
+                  <input type="checkbox" checked={returnsStock} onChange={(e) => setReturnsStock(e.target.checked)} className="mt-0.5" />
+                  <span>
+                    <span className="font-medium">Sales return — goods back in stock</span>
+                    <span className="block text-[11px] text-light-outline">Adds the quantities back to inventory when finalized.</span>
+                  </span>
+                </label>
+              )}
+              <CustomFieldsInputs fields={customFieldDefs} values={customValues} onChange={setCustomValues} inputCls={inputCls} />
             </div>
           </section>
 
@@ -956,6 +1029,10 @@ export function CreateInvoicePage() {
                 salesperson: f.salesperson ? header.salesperson : '',
                 recipient_name: f.recipientName ? header.recipientName : '',
                 shipping_address: f.shippingAddress ? header.shippingAddress : '',
+                against_invoice_number: partyInvoices.find((x) => String(x.id) === String(againstInvoiceId))?.invoice_number || '',
+                custom_fields_print: customFieldDefs
+                  .filter((d) => d.show_on_pdf && customValues[d.field_key] !== undefined && customValues[d.field_key] !== '' && customValues[d.field_key] !== false)
+                  .map((d) => ({ label: d.label, value: d.field_type === 'CHECKBOX' ? 'Yes' : String(customValues[d.field_key]) })),
                 party_id: selectedParty?.id,
                 party_name: selectedParty?.name || 'Select a customer',
                 party_gstin: selectedParty?.gstin || '',

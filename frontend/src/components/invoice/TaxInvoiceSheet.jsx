@@ -225,6 +225,8 @@ export function TaxInvoiceSheet({
             <KVRow label={L.shippingMethod} value={invoice.shipping_method} />
             <KVRow label={L.paymentMode} value={docType === 'SALES_RECEIPT' ? String(invoice.receipt_payment_mode || '').replace('_', ' / ') : ''} />
             {sec.contactDetails && <KVRow label={L.contactPerson} value={invoice.created_by_name || ''} />}
+            <KVRow label="Against Invoice" value={invoice.against_invoice_number} />
+            {(invoice.custom_fields_print || []).map((f) => <KVRow key={f.label} label={f.label} value={f.value} />)}
             {currency !== 'INR' && <KVRow label="Currency" value={`${currency}${Number(invoice.exchange_rate) && Number(invoice.exchange_rate) !== 1 ? ` (1 ${currency} = ₹${Number(invoice.exchange_rate)})` : ''}`} />}
           </div>
         </div>

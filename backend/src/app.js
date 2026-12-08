@@ -11,6 +11,9 @@ import partiesRoutes from './routes/parties.routes.js';
 import itemsRoutes from './routes/items.routes.js';
 import salesRoutes from './routes/sales.routes.js';
 import purchasesRoutes from './routes/purchases.routes.js';
+import purchaseReturnsRoutes from './routes/purchaseReturns.routes.js';
+import inventoryRoutes from './routes/inventory.routes.js';
+import customFieldsRoutes from './routes/customFields.routes.js';
 import paymentsRoutes from './routes/payments.routes.js';
 import expensesRoutes from './routes/expenses.routes.js';
 import reportsRoutes from './routes/reports.routes.js';
@@ -53,6 +56,9 @@ app.use('/api/workspace', workspaceRoutes);
 app.use('/api/purchase-orders', purchaseOrdersRoutes);
 app.use('/api/attachments', attachmentsRoutes);
 app.use('/api/imports', importsRoutes);
+app.use('/api/purchase-returns', purchaseReturnsRoutes);
+app.use('/api/inventory', inventoryRoutes);
+app.use('/api/custom-fields', customFieldsRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error('[API Error]', err);

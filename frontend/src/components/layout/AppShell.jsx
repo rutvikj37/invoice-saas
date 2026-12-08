@@ -195,6 +195,7 @@ export function AppShell({ children }) {
               <NavLink to="/sales/receipts" className={() => subLinkClass({ isActive: salesDocActive('/sales/receipts', ['SALES_RECEIPT']) })}>Sales Receipts</NavLink>
               <NavLink to="/sales/quotations" className={() => subLinkClass({ isActive: salesDocActive('/sales/quotations', ['QUOTATION']) })}>Estimates</NavLink>
               <NavLink to="/sales/proforma" className={() => subLinkClass({ isActive: salesDocActive('/sales/proforma', ['PROFORMA']) })}>Proforma Invoices</NavLink>
+              <NavLink to="/sales/orders" className={() => subLinkClass({ isActive: salesDocActive('/sales/orders', ['SALES_ORDER']) })}>Sales Orders</NavLink>
               <NavLink to="/sales/challans" className={() => subLinkClass({ isActive: salesDocActive('/sales/challans', ['DELIVERY_CHALLAN']) })}>Delivery Challans</NavLink>
               <NavLink to="/sales/credit-notes" className={() => subLinkClass({ isActive: salesDocActive('/sales/credit-notes', ['CREDIT_NOTE', 'DEBIT_NOTE']) })}>Credit & Debit Notes</NavLink>
               <NavLink to="/sales/recurring" className={subLinkClass}>Recurring Invoices</NavLink>
@@ -219,6 +220,7 @@ export function AppShell({ children }) {
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
               <NavLink to="/purchases/orders" className={subLinkClass}>Purchase Orders</NavLink>
               <NavLink to="/purchases/bills" className={subLinkClass}>Purchase Bills</NavLink>
+              <NavLink to="/purchases/returns" className={subLinkClass}>Purchase Returns</NavLink>
               {can('purchases.write') && <NavLink to="/purchases/manual" className={subLinkClass}>Manual Entry (0 cr)</NavLink>}
             </div>
           )}
@@ -243,8 +245,10 @@ export function AppShell({ children }) {
           </button>
           {!collapsed && itemsOpen && (
             <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
-              <NavLink to="/items" className={subLinkClass}>Products & Stock</NavLink>
+              <NavLink to="/items" end className={subLinkClass}>Products & Stock</NavLink>
               <NavLink to="/services" className={subLinkClass}>Services</NavLink>
+              <NavLink to="/items/adjustments" className={subLinkClass}>Stock Adjustments</NavLink>
+              <NavLink to="/items/masters" className={subLinkClass}>Groups, Categories & Units</NavLink>
             </div>
           )}
         </div>

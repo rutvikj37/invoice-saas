@@ -228,6 +228,8 @@ export function renderInvoicePdf({ invoice, items }) {
       invoice.salesperson ? ['Salesperson', invoice.salesperson] : null,
       invoice.shipping_method ? ['Shipping', invoice.shipping_method] : null,
       currency !== 'INR' ? ['Currency', currency] : null,
+      invoice.against_invoice_number ? ['Against Invoice', invoice.against_invoice_number] : null,
+      ...(invoice.custom_fields_print || []).map((f) => [f.label, f.value]),
     ].filter(Boolean);
     const metaColW = W / 3;
     for (let i = 0; i < meta.length; i += 3) {

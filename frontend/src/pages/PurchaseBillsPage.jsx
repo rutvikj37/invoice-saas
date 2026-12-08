@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { apiRequest } from '../api/client.js';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
@@ -540,10 +541,21 @@ export function PurchaseBillsPage() {
                     <span>Paid Amount</span>
                     <span className="tabular-nums">{formatINR(detailData.bill.paid_amount)}</span>
                   </div>
+                  {Number(detailData.bill.returned_amount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>Returned to vendor</span>
+                      <span className="tabular-nums">{formatINR(detailData.bill.returned_amount)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-semibold text-warning">
                     <span>Balance Due</span>
                     <span className="tabular-nums">{formatINR(detailData.bill.balance_due)}</span>
                   </div>
+                  {detailData.bill.status === 'APPROVED' && can('purchases.write') && (
+                    <Link to={`/purchases/returns?billId=${detailData.bill.id}`} className="self-end mt-1 text-label-md text-light-primary hover:underline">
+                      Return goods to vendor →
+                    </Link>
+                  )}
                 </div>
 
                 <div>
@@ -697,6 +709,8 @@ export function ManualPurchasePage() {
   const [dueDate, setDueDate] = useState('');
   const [stateCode, setStateCode] = useState('27');
   const [notes, setNotes] = useState('');
+  const [customValues, setCustomValues] = useState({});
+  const customFieldDefs = useCustomFields('PURCHASE_BILL');
   const [tdsSection, setTdsSection] = useState('');
   const [tdsRate, setTdsRate] = useState(0);
   const [tcsRate, setTcsRate] = useState(0);
@@ -766,6 +780,7 @@ export function ManualPurchasePage() {
           placeOfSupplyCode: stateCode,
           entrySource: 'MANUAL',
           notes,
+          customFields: customValues,
           tdsSection: Number(tdsRate || 0) > 0 && tdsSection ? tdsSection : null,
           tdsRate: Number(tdsRate || 0),
           tcsRate: Number(tcsRate || 0),
@@ -834,6 +849,7 @@ export function ManualPurchasePage() {
             <span className="font-label text-label-md">Notes</span>
             <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional remarks" className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
           </label>
+          <CustomFieldsInputs fields={customFieldDefs} values={customValues} onChange={setCustomValues} inputCls="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface w-full" />
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">TDS Section (optional)</span>
             <select

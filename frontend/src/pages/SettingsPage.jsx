@@ -20,8 +20,7 @@ import {
   Trash2,
   Upload,
   UserPlus,
-  Users,
-} from 'lucide-react';
+  Users, SlidersHorizontal } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -350,6 +349,15 @@ export function SettingsPage() {
             >
               <FileInput className="w-4 h-4 shrink-0 text-light-outline" />
               <span>Migrate from Tally</span>
+            </Link>
+          )}
+          {canManage && (
+            <Link
+              to="/settings/custom-fields"
+              className="flex items-center gap-2 px-3 py-2 rounded-lg text-[12.5px] text-left whitespace-nowrap text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container font-medium"
+            >
+              <SlidersHorizontal className="w-4 h-4 shrink-0 text-light-outline" />
+              <span>Custom Fields</span>
             </Link>
           )}
         </nav>

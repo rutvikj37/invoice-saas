@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRightLeft, Ban, Download, FilePlus2, Mail, Package, Pencil, Printer, Search, Send, Trash2, Wrench } from 'lucide-react';
+import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { apiRequest, openBlob } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
@@ -213,6 +214,7 @@ export function PurchaseOrderEditorPage() {
           setForm({
             vendorId: String(po.vendor_id), poNumber: po.po_number, poDate: String(po.po_date).slice(0, 10), expectedDate: po.expected_date ? String(po.expected_date).slice(0, 10) : '',
             placeOfSupplyCode: po.place_of_supply_code, notes: po.notes || '', terms: po.terms || '', shippingAddress: po.shipping_address || '',
+            customFields: parseCustomValues(po.custom_fields_json),
           });
           setLines(third.items.map((it) => ({ ...line(), itemId: it.item_id || '', itemName: it.item_name, description: it.description || '', hsnSac: it.hsn_sac || '', qty: Number(it.qty), unit: it.unit, rate: Number(it.rate), gstRate: Number(it.gst_rate) })));
         } else {
@@ -225,6 +227,7 @@ export function PurchaseOrderEditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const customFieldDefs = useCustomFields('PURCHASE_ORDER');
   const calc = useMemo(() => computeGstPreview({ companyStateCode: company?.state_code || '27', placeOfSupplyCode: form.placeOfSupplyCode, autoRoundOff: Boolean(company?.auto_round_off ?? true), items: lines }), [company, form.placeOfSupplyCode, lines]);
   const update = (idx, patch) => setLines((p) => p.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   const vendor = vendors.find((v) => String(v.id) === String(form.vendorId));
@@ -323,6 +326,7 @@ export function PurchaseOrderEditorPage() {
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1"><span className="font-label text-label-md">Notes to vendor</span><textarea rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="p-2.5 rounded-md bg-light-surface border border-light-outline-variant text-body-sm" /></label>
             <label className="flex flex-col gap-1"><span className="font-label text-label-md">Terms</span><textarea rows={3} value={form.terms} onChange={(e) => setForm({ ...form, terms: e.target.value })} className="p-2.5 rounded-md bg-light-surface border border-light-outline-variant text-body-sm" /></label>
+            <CustomFieldsInputs fields={customFieldDefs} values={form.customFields || {}} onChange={(v) => setForm({ ...form, customFields: v })} inputCls={inputCls} />
           </section>
           <AttachmentsPanel entityType="PURCHASE_ORDER" entityId={isEdit ? id : null} pending={pending} onPendingChange={setPending} />
         </div>
@@ -334,6 +338,8 @@ export function PurchaseOrderEditorPage() {
               supply_type: calc.supplyType, taxable_total: calc.taxableTotal, cgst_total: calc.cgstTotal, sgst_total: calc.sgstTotal, igst_total: calc.igstTotal, round_off: calc.roundOff,
               grand_total: calc.grandTotal, notes: form.notes, terms: form.terms, shipping_address: form.shippingAddress, party_name: vendor?.name || 'Select a vendor', party_gstin: vendor?.gstin,
               party_address: vendor?.billing_address, party_state_code: vendor?.state_code, party_state_name: vendor?.state_name, upi_id: '',
+              custom_fields_print: customFieldDefs.filter((d) => d.show_on_pdf && (form.customFields || {})[d.field_key] !== undefined && (form.customFields || {})[d.field_key] !== '' && (form.customFields || {})[d.field_key] !== false)
+                .map((d) => ({ label: d.label, value: d.field_type === 'CHECKBOX' ? 'Yes' : String(form.customFields[d.field_key]) })),
             }} items={calc.lines.map((l) => ({ ...l, item_sku: catalog.find((c) => String(c.id) === String(l.itemId))?.sku }))} />
           </div>
         </div>

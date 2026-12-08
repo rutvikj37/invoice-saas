@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Download, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
@@ -17,6 +18,7 @@ const blankForm = () => ({
   phone: '',
   billingAddress: '',
   openingBalance: 0,
+  customFields: {},
 });
 
 export function PartiesPage() {
@@ -30,6 +32,7 @@ export function PartiesPage() {
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState(blankForm());
+  const customFieldDefs = useCustomFields('PARTY');
 
   const [ledgerData, setLedgerData] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -78,6 +81,7 @@ export function PartiesPage() {
       phone: p.phone || '',
       billingAddress: p.billing_address || '',
       openingBalance: Number(p.opening_balance || 0),
+      customFields: parseCustomValues(p.custom_fields_json),
     });
     setError('');
     setShowForm(true);
@@ -231,6 +235,7 @@ export function PartiesPage() {
               <span className="font-label text-label-md">Billing Address</span>
               <input type="text" value={form.billingAddress} onChange={(e) => setForm({ ...form, billingAddress: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
             </label>
+            <CustomFieldsInputs fields={customFieldDefs} values={form.customFields} onChange={(v) => setForm({ ...form, customFields: v })} inputCls="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowForm(false)} className="h-9 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Cancel</button>

@@ -118,7 +118,7 @@ router.post('/', async (req, res, next) => {
         const [invRows] = await conn.execute(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? FOR UPDATE`, [salesInvoiceId, req.company.id]);
         if (invRows.length) {
           const inv = invRows[0];
-          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0)));
+          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0) - Number(inv.credited_amount || 0)));
           const openBal = Math.max(0, round2(netTarget - Number(inv.paid_amount || 0)));
           if (payAmount - openBal > 0.009) {
             const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
@@ -139,7 +139,7 @@ router.post('/', async (req, res, next) => {
         const [billRows] = await conn.execute(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`, [purchaseBillId, req.company.id]);
         if (billRows.length) {
           const bill = billRows[0];
-          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
+          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0) - Number(bill.returned_amount || 0)));
           const openBal = Math.max(0, round2(netTarget - Number(bill.paid_amount || 0)));
           if (payAmount - openBal > 0.009) {
             const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
@@ -202,7 +202,7 @@ router.delete('/:id', async (req, res, next) => {
         );
         if (invRows.length) {
           const inv = invRows[0];
-          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0)));
+          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0) - Number(inv.credited_amount || 0)));
           const newPaid = Math.max(0, round2(Number(inv.paid_amount || 0) - payAmt));
           const newBal = Math.min(netTarget, round2(netTarget - newPaid));
           const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 ? 'PARTIAL' : 'UNPAID';
@@ -220,7 +220,7 @@ router.delete('/:id', async (req, res, next) => {
         );
         if (billRows.length) {
           const bill = billRows[0];
-          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
+          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0) - Number(bill.returned_amount || 0)));
           const newPaid = Math.max(0, round2(Number(bill.paid_amount || 0) - payAmt));
           const newBal = Math.min(netTarget, round2(netTarget - newPaid));
           const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 ? 'PARTIAL' : 'UNPAID';

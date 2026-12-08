@@ -172,7 +172,7 @@ const SETTINGS_FIELDS = {
   financial_year: 'str', number_digits: 'digits',
   invoice_prefix: 'str', next_invoice_seq: 'seq', quotation_prefix: 'str', next_quotation_seq: 'seq',
   bos_prefix: 'str', next_bos_seq: 'seq', receipt_prefix: 'str', next_receipt_seq: 'seq',
-  proforma_prefix: 'str', next_proforma_seq: 'seq', challan_prefix: 'str', next_challan_seq: 'seq',
+  proforma_prefix: 'str', next_proforma_seq: 'seq', challan_prefix: 'str', next_challan_seq: 'seq', so_prefix: 'str', next_so_seq: 'seq',
   credit_note_prefix: 'str', next_credit_note_seq: 'seq', debit_note_prefix: 'str', next_debit_note_seq: 'seq',
   po_prefix: 'str', next_po_seq: 'seq', purchase_prefix: 'str', next_purchase_seq: 'seq',
   invoice_due_days: 'int0', quotation_valid_days: 'int1', default_place_of_supply: 'str',

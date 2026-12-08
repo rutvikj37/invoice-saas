@@ -2,6 +2,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { Router } from 'express';
 import { insertPurchaseBill } from '../services/purchaseBillService.js';
+import { sanitizeCustomFields } from '../services/customFields.js';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
@@ -384,6 +385,8 @@ router.post('/bills', async (req, res, next) => {
 
     const vendors = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [vendorId, req.company.id]);
     if (!vendors.length) return res.status(404).json({ error: 'Vendor not found.' });
+    const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_BILL', req.body.customFields, { enforceRequired: status === 'APPROVED' });
+    if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
 
     const { billId } = await createPurchaseBillFromPayload({
       company: req.company,
@@ -405,6 +408,7 @@ router.post('/bills', async (req, res, next) => {
       items,
     });
 
+    if (cf.json) await query(`UPDATE purchase_bills SET custom_fields_json = ? WHERE id = ?`, [cf.json, billId]);
     const rows = await query(`SELECT pb.*, p.name AS vendor_name FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id WHERE pb.id = ?`, [billId]);
     res.status(201).json({ bill: rows[0] });
   } catch (err) {

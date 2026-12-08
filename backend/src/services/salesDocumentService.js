@@ -8,6 +8,7 @@ import {
   ZERO_TAX_DOC_TYPES,
   formatDocNumber,
 } from './docTypes.js';
+import { printableCustomFields, sanitizeCustomFields } from './customFields.js';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
@@ -100,6 +101,26 @@ export async function prepareSalesDocument(
     items,
   });
 
+  // Credit / debit notes can be raised against a specific revenue invoice of the same customer.
+  let againstInvoiceId = null;
+  if (['CREDIT_NOTE', 'DEBIT_NOTE'].includes(docType) && body.againstInvoiceId) {
+    const ref = await query(
+      `SELECT id, party_id, doc_type, status FROM sales_invoices WHERE id = ? AND company_id = ? LIMIT 1`,
+      [body.againstInvoiceId, company.id]
+    );
+    if (!ref.length || !SALES_DOC_TYPES.includes(ref[0].doc_type)) {
+      return { ok: false, statusCode: 400, error: 'The original invoice was not found.' };
+    }
+    if (Number(ref[0].party_id) !== Number(party.id)) {
+      return { ok: false, statusCode: 400, error: 'The original invoice belongs to a different customer.' };
+    }
+    if (ref[0].status === 'CANCELLED') return { ok: false, statusCode: 400, error: 'The original invoice is cancelled.' };
+    againstInvoiceId = ref[0].id;
+  }
+
+  const cf = await sanitizeCustomFields(company.id, 'SALES', body.customFields, { enforceRequired: status === 'FINALIZED' || docType === 'SALES_RECEIPT' });
+  if (!cf.ok) return cf;
+
   const today = new Date().toISOString().slice(0, 10);
   const invoiceDate = dateOrNull(body.invoiceDate) || today;
   const receiptPaymentMode = PAYMENT_MODES.includes(body.receiptPaymentMode) ? body.receiptPaymentMode : 'CASH';
@@ -141,6 +162,9 @@ export async function prepareSalesDocument(
         ? JSON.stringify(typeof body.pdfSettingsJson === 'string' ? JSON.parse(body.pdfSettingsJson) : body.pdfSettingsJson)
         : null,
     sourceDocId: body.sourceDocId || null,
+    returnsStock: docType === 'CREDIT_NOTE' && (body.returnsStock === true || body.returnsStock === 1 || body.returnsStock === '1') ? 1 : 0,
+    againstInvoiceId,
+    customFieldsJson: cf.json,
     recurringScheduleId: body.recurringScheduleId || null,
     calc,
   };
@@ -160,7 +184,8 @@ const HEADER_COLUMNS = `
   sub_title, po_number, po_date, shipping_method, salesperson, recipient_name, shipping_address, internal_notes,
   invoice_discount_type, invoice_discount_value, discount_before_tax, invoice_discount_amount,
   shipping_cost, shipping_tax_rate, shipping_tax_amount, deposit_amount, currency_code, exchange_rate, receipt_payment_mode, pdf_settings_json,
-  tds_section, tds_rate, tds_amount, tcs_rate, tcs_amount`;
+  tds_section, tds_rate, tds_amount, tcs_rate, tcs_amount,
+  returns_stock, against_invoice_id, custom_fields_json`;
 
 function headerValues(prep, invoiceNumber) {
   const c = prep.calc;
@@ -173,6 +198,7 @@ function headerValues(prep, invoiceNumber) {
     prep.invoiceDiscountType, prep.invoiceDiscountValue, prep.discountBeforeTax, c.invoiceDiscountAmount,
     c.shippingCost, c.shippingTaxRate, c.shippingTaxAmount, c.depositAmount, prep.currencyCode, prep.exchangeRate, prep.receiptPaymentMode, prep.pdfSettingsJson,
     prep.tdsSection, c.tdsRate, c.tdsAmount, c.tcsRate, c.tcsAmount,
+    prep.returnsStock || 0, prep.againstInvoiceId || null, prep.customFieldsJson || null,
   ];
 }
 
@@ -192,9 +218,14 @@ async function insertLines(conn, invoiceId, lines) {
   }
 }
 
-/** Moves stock for a finalized revenue document. direction -1 = out (sale), +1 = back in (cancel). */
-export async function applyStock(conn, companyId, docType, lines, direction = -1) {
-  if (!SALES_DOC_TYPES.includes(docType)) return;
+/**
+ * Moves stock for a finalized document. direction -1 = finalize, +1 = cancel (reverse).
+ * Revenue documents move stock out; a credit note marked "goods returned" (sales return)
+ * moves it back in, so its effect is the mirror image.
+ */
+export async function applyStock(conn, companyId, docType, lines, direction = -1, { returnsStock = false } = {}) {
+  if (docType === 'CREDIT_NOTE' && returnsStock) direction = -direction;
+  else if (!SALES_DOC_TYPES.includes(docType)) return;
   for (const l of lines) {
     const itemId = l.itemId ?? l.item_id;
     if (!itemId) continue;
@@ -204,6 +235,23 @@ export async function applyStock(conn, companyId, docType, lines, direction = -1
       [direction * qty, itemId, companyId]
     );
   }
+}
+
+/**
+ * Applies (sign +1) or reverses (sign -1) a credit note's value against the invoice it was raised for,
+ * lowering that invoice's balance due.
+ */
+export async function applyCreditToInvoice(conn, companyId, invoiceId, amount, sign = 1) {
+  if (!invoiceId || !(Number(amount) > 0)) return;
+  const [rows] = await conn.execute(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? FOR UPDATE`, [invoiceId, companyId]);
+  if (!rows.length) return;
+  const inv = rows[0];
+  const credited = Math.max(0, round2(Number(inv.credited_amount || 0) + sign * Number(amount)));
+  const net = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0)));
+  const paid = Number(inv.paid_amount || 0);
+  const balance = Math.max(0, round2(net - paid - credited));
+  const status = balance <= 0.01 ? 'PAID' : paid + credited > 0.01 ? 'PARTIAL' : 'UNPAID';
+  await conn.execute(`UPDATE sales_invoices SET credited_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [credited, balance, status, inv.id]);
 }
 
 /** Records the automatic full payment that makes a sales receipt "paid". */
@@ -261,7 +309,8 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   }
 
   if (finalized) {
-    if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1);
+    if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
+    if (prep.docType === 'CREDIT_NOTE') await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
     let paid = prep.calc.depositAmount;
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, invoiceId, prep, userId, invoiceNumber)));
@@ -293,7 +342,8 @@ export async function updateSalesDocument(conn, company, existing, prep, userId)
   const [payRows] = await conn.execute(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE sales_invoice_id = ?`, [existing.id]);
   let paid = round2(Number(payRows[0].total || 0) + prep.calc.depositAmount);
   if (prep.status === 'FINALIZED') {
-    await applyStock(conn, company.id, prep.docType, prep.calc.items, -1);
+    await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
+    if (prep.docType === 'CREDIT_NOTE') await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, existing.id, prep, userId, invoiceNumber)));
     }
@@ -332,6 +382,9 @@ export function payloadFromStored(inv, items, overrides = {}) {
     currencyCode: inv.currency_code,
     exchangeRate: inv.exchange_rate,
     templateStyle: inv.template_style,
+    returnsStock: Boolean(inv.returns_stock),
+    againstInvoiceId: inv.against_invoice_id || null,
+    customFields: inv.custom_fields_json || null,
     items: items.map((it) => ({
       itemId: it.item_id,
       itemName: it.item_name,
@@ -369,7 +422,8 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
             c.invoice_field_settings_json,
             c.currency_code AS company_currency_code, c.decimal_places, c.number_system, c.date_format, c.document_language,
             c.show_currency_symbol, c.show_currency_code,
-            u.full_name AS created_by_name
+            u.full_name AS created_by_name,
+            (SELECT ai.invoice_number FROM sales_invoices ai WHERE ai.id = si.against_invoice_id) AS against_invoice_number
      FROM sales_invoices si
      JOIN parties p ON p.id = si.party_id
      JOIN companies c ON c.id = si.company_id
@@ -385,5 +439,6 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
      WHERE sii.invoice_id = ? ORDER BY sii.sort_order ASC, sii.id ASC`,
     [rows[0].id]
   );
+  rows[0].custom_fields_print = await printableCustomFields(rows[0].company_id, 'SALES', rows[0].custom_fields_json);
   return { invoice: rows[0], items };
 }

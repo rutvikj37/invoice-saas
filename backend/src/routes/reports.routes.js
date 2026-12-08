@@ -496,7 +496,7 @@ router.get('/export/einvoice', async (req, res, next) => {
 const ZIP_ALLOWED_DOC_TYPES = new Set([
   'TAX_INVOICE', 'RETAIL_INVOICE', 'BILL_OF_SUPPLY', 'EXPORT',
   'SALES_RECEIPT', 'CREDIT_NOTE', 'DEBIT_NOTE',
-  'QUOTATION', 'PROFORMA', 'DELIVERY_CHALLAN',
+  'QUOTATION', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_CHALLAN',
 ]);
 
 router.get('/export/invoices-zip', async (req, res, next) => {

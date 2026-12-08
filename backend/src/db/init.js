@@ -36,6 +36,8 @@ async function initAndMigrate() {
   await ensureV2Schema();
   const { ensureImportSchema } = await import('./migrateImports.js');
   await ensureImportSchema();
+  const { ensureModulesSchema } = await import('./migrateModules.js');
+  await ensureModulesSchema();
   await pool.end();
   console.log('[db:init] Migrations applied');
 }

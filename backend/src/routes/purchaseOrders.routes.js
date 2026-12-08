@@ -5,6 +5,7 @@ import { requireActiveSubscription, requireAuth, requireCompany, requirePermissi
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
 import { formatDocNumber } from '../services/docTypes.js';
 import { insertPurchaseBill } from '../services/purchaseBillService.js';
+import { printableCustomFields, sanitizeCustomFields } from '../services/customFields.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
 import { getMailStatus, sendMail } from '../services/mailService.js';
@@ -83,6 +84,7 @@ async function loadPo(companyId, id) {
     `SELECT poi.*, it.sku AS item_sku FROM purchase_order_items poi LEFT JOIN items it ON it.id = poi.item_id WHERE poi.po_id = ? ORDER BY poi.sort_order, poi.id`,
     [id]
   );
+  rows[0].custom_fields_print = await printableCustomFields(companyId, 'PURCHASE_ORDER', rows[0].custom_fields_json);
   return { po: rows[0], items };
 }
 
@@ -186,6 +188,8 @@ router.post('/', async (req, res, next) => {
   try {
     const prep = await preparePo(req.company, req.body);
     if (!prep.ok) return res.status(prep.status).json({ error: prep.error });
+    const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_ORDER', req.body.customFields);
+    if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
     const created = await withTransaction(async (conn) => {
       const [c] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [req.company.id]);
       const poNumber = String(req.body.poNumber || '').trim() || nextPoNumber(c[0]);
@@ -201,6 +205,7 @@ router.post('/', async (req, res, next) => {
           crypto.randomBytes(12).toString('hex'), req.user.id]
       );
       await writeLines(conn, ins.insertId, k.items);
+      await conn.execute(`UPDATE purchase_orders SET custom_fields_json = ? WHERE id = ?`, [cf.json, ins.insertId]);
       await conn.execute(`UPDATE companies SET next_po_seq = next_po_seq + 1 WHERE id = ?`, [req.company.id]);
       return { id: ins.insertId, poNumber };
     });
@@ -219,6 +224,8 @@ router.put('/:id', async (req, res, next) => {
     if (['CONVERTED', 'CANCELLED'].includes(data.po.status)) return res.status(409).json({ error: `A ${data.po.status.toLowerCase()} purchase order cannot be edited.` });
     const prep = await preparePo(req.company, req.body);
     if (!prep.ok) return res.status(prep.status).json({ error: prep.error });
+    const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_ORDER', req.body.customFields);
+    if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
     const k = prep.calc;
     await withTransaction(async (conn) => {
       await conn.execute(
@@ -229,6 +236,7 @@ router.put('/:id', async (req, res, next) => {
           k.roundOff, k.grandTotal, prep.status, prep.notes, prep.terms, prep.shippingAddress, data.po.id, req.company.id]
       );
       await writeLines(conn, data.po.id, k.items);
+      await conn.execute(`UPDATE purchase_orders SET custom_fields_json = ? WHERE id = ?`, [cf.json, data.po.id]);
     });
     res.json({ order: (await loadPo(req.company.id, data.po.id)).po });
   } catch (err) {

@@ -79,6 +79,7 @@ const SERIES = [
   ['bos', 'Bill of Supply'],
   ['receipt', 'Sales Receipt'],
   ['proforma', 'Proforma Invoice'],
+  ['so', 'Sales Order'],
   ['challan', 'Delivery Challan'],
   ['credit_note', 'Credit Note'],
   ['debit_note', 'Debit Note'],

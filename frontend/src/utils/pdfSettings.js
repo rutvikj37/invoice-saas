@@ -92,7 +92,7 @@ export function resolvePdfSettings(raw) {
 const LABELS = {
   en: {
     TAX_INVOICE: 'Tax Invoice', B2C_RETAIL: 'Retail Invoice', EXPORT: 'Export Invoice', BILL_OF_SUPPLY: 'Bill of Supply', SALES_RECEIPT: 'Sales Receipt',
-    QUOTATION: 'Quotation', PROFORMA: 'Proforma Invoice', DELIVERY_CHALLAN: 'Delivery Challan', CREDIT_NOTE: 'Credit Note', DEBIT_NOTE: 'Debit Note', PURCHASE_ORDER: 'Purchase Order',
+    QUOTATION: 'Quotation', PROFORMA: 'Proforma Invoice', SALES_ORDER: 'Sales Order', DELIVERY_CHALLAN: 'Delivery Challan', CREDIT_NOTE: 'Credit Note', DEBIT_NOTE: 'Debit Note', PURCHASE_ORDER: 'Purchase Order',
     number: 'Number', date: 'Date', dueDate: 'Due Date', validTill: 'Valid Till', expected: 'Expected By', state: 'State', stateCode: 'State Code', placeOfSupply: 'Place of Supply',
     contactPerson: 'Contact Person', phone: 'Phone No', email: 'Email', customer: 'Details of Customer', vendor: 'Details of Vendor', shipTo: 'Ship To',
     name: 'Name', address: 'Address', gstNo: 'GST No.', customerCode: 'Customer Code', paymentTerms: 'Payment Terms', srNo: 'Sr No.', itemCode: 'Item Code',
@@ -104,7 +104,7 @@ const LABELS = {
   },
   hi: {
     TAX_INVOICE: 'कर बीजक', B2C_RETAIL: 'खुदरा बीजक', EXPORT: 'निर्यात बीजक', BILL_OF_SUPPLY: 'आपूर्ति बिल', SALES_RECEIPT: 'बिक्री रसीद',
-    QUOTATION: 'कोटेशन', PROFORMA: 'प्रोफ़ॉर्मा बीजक', DELIVERY_CHALLAN: 'डिलीवरी चालान', CREDIT_NOTE: 'क्रेडिट नोट', DEBIT_NOTE: 'डेबिट नोट', PURCHASE_ORDER: 'क्रय आदेश',
+    QUOTATION: 'कोटेशन', PROFORMA: 'प्रोफ़ॉर्मा बीजक', SALES_ORDER: 'बिक्री आदेश', DELIVERY_CHALLAN: 'डिलीवरी चालान', CREDIT_NOTE: 'क्रेडिट नोट', DEBIT_NOTE: 'डेबिट नोट', PURCHASE_ORDER: 'क्रय आदेश',
     number: 'संख्या', date: 'दिनांक', dueDate: 'देय तिथि', validTill: 'मान्य तिथि', expected: 'अपेक्षित तिथि', state: 'राज्य', stateCode: 'राज्य कोड', placeOfSupply: 'आपूर्ति का स्थान',
     contactPerson: 'संपर्क व्यक्ति', phone: 'फ़ोन', email: 'ईमेल', customer: 'ग्राहक का विवरण', vendor: 'विक्रेता का विवरण', shipTo: 'भेजने का पता',
     name: 'नाम', address: 'पता', gstNo: 'जीएसटी नं.', customerCode: 'ग्राहक कोड', paymentTerms: 'भुगतान शर्तें', srNo: 'क्र.', itemCode: 'आइटम कोड',
@@ -116,7 +116,7 @@ const LABELS = {
   },
   gu: {
     TAX_INVOICE: 'ટેક્સ ઇન્વૉઇસ', B2C_RETAIL: 'રિટેલ ઇન્વૉઇસ', EXPORT: 'નિકાસ ઇન્વૉઇસ', BILL_OF_SUPPLY: 'બિલ ઑફ સપ્લાય', SALES_RECEIPT: 'વેચાણ રસીદ',
-    QUOTATION: 'ભાવપત્રક', PROFORMA: 'પ્રોફોર્મા ઇન્વૉઇસ', DELIVERY_CHALLAN: 'ડિલિવરી ચલણ', CREDIT_NOTE: 'ક્રેડિટ નોટ', DEBIT_NOTE: 'ડેબિટ નોટ', PURCHASE_ORDER: 'ખરીદ ઓર્ડર',
+    QUOTATION: 'ભાવપત્રક', PROFORMA: 'પ્રોફોર્મા ઇન્વૉઇસ', SALES_ORDER: 'વેચાણ ઓર્ડર', DELIVERY_CHALLAN: 'ડિલિવરી ચલણ', CREDIT_NOTE: 'ક્રેડિટ નોટ', DEBIT_NOTE: 'ડેબિટ નોટ', PURCHASE_ORDER: 'ખરીદ ઓર્ડર',
     number: 'નંબર', date: 'તારીખ', dueDate: 'ચુકવણી તારીખ', validTill: 'માન્ય તારીખ', expected: 'અપેક્ષિત તારીખ', state: 'રાજ્ય', stateCode: 'રાજ્ય કોડ', placeOfSupply: 'પુરવઠાનું સ્થળ',
     contactPerson: 'સંપર્ક વ્યક્તિ', phone: 'ફોન', email: 'ઈમેલ', customer: 'ગ્રાહકની વિગતો', vendor: 'વેન્ડરની વિગતો', shipTo: 'મોકલવાનું સરનામું',
     name: 'નામ', address: 'સરનામું', gstNo: 'જીએસટી નં.', customerCode: 'ગ્રાહક કોડ', paymentTerms: 'ચુકવણી શરતો', srNo: 'ક્રમ', itemCode: 'આઇટમ કોડ',
@@ -128,7 +128,7 @@ const LABELS = {
   },
   mr: {
     TAX_INVOICE: 'कर बीजक', B2C_RETAIL: 'किरकोळ बीजक', EXPORT: 'निर्यात बीजक', BILL_OF_SUPPLY: 'पुरवठा बिल', SALES_RECEIPT: 'विक्री पावती',
-    QUOTATION: 'दरपत्रक', PROFORMA: 'प्रोफॉर्मा बीजक', DELIVERY_CHALLAN: 'डिलिव्हरी चलन', CREDIT_NOTE: 'क्रेडिट नोट', DEBIT_NOTE: 'डेबिट नोट', PURCHASE_ORDER: 'खरेदी आदेश',
+    QUOTATION: 'दरपत्रक', PROFORMA: 'प्रोफॉर्मा बीजक', SALES_ORDER: 'विक्री ऑर्डर', DELIVERY_CHALLAN: 'डिलिव्हरी चलन', CREDIT_NOTE: 'क्रेडिट नोट', DEBIT_NOTE: 'डेबिट नोट', PURCHASE_ORDER: 'खरेदी आदेश',
     number: 'क्रमांक', date: 'दिनांक', dueDate: 'देय दिनांक', validTill: 'वैध दिनांक', expected: 'अपेक्षित दिनांक', state: 'राज्य', stateCode: 'राज्य कोड', placeOfSupply: 'पुरवठ्याचे ठिकाण',
     contactPerson: 'संपर्क व्यक्ती', phone: 'फोन', email: 'ईमेल', customer: 'ग्राहकाचा तपशील', vendor: 'विक्रेत्याचा तपशील', shipTo: 'पाठवण्याचा पत्ता',
     name: 'नाव', address: 'पत्ता', gstNo: 'जीएसटी क्र.', customerCode: 'ग्राहक कोड', paymentTerms: 'देय अटी', srNo: 'अ.क्र.', itemCode: 'आयटम कोड',
