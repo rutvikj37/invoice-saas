@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, CreditCard, Lock, ReceiptIndianRupee, Sparkles } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { formatINR } from '../utils/format.js';
 import { launchDirectRazorpay } from '../utils/razorpayCheckout.js';
+import { PlanPicker } from '../components/billing/PlanPicker.jsx';
 
 export function PricingCheckoutPage() {
   const navigate = useNavigate();
@@ -14,24 +15,19 @@ export function PricingCheckoutPage() {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState('');
-  const [plan, setPlan] = useState({
-    code: 'STARTER_ANNUAL',
-    name: 'TechX Annual Plan',
-    priceInr: 1999,
-    gstPct: 18,
-    aiCredits: 100,
-    features: [
-      'Unlimited GST & Non-GST Invoices',
-      'Purchase Management & Inventory Tracking',
-      '100 AI Bill Scan Credits / year (1 image = 1 credit)',
-      'GSTR-1 Preparation, PDF & Excel/CSV Reports',
-    ],
-  });
+  const [searchParams] = useSearchParams();
+  const [plans, setPlans] = useState([]);
+  const [planCode, setPlanCode] = useState(searchParams.get('plan') || '');
+  const plan = plans.find((p) => p.code === planCode) || plans.find((p) => p.popular) || plans[0] || {
+    code: '', name: 'Plan', priceInr: 0, gstPct: 18, aiCredits: 0, durationLabel: '', features: [],
+  };
 
   useEffect(() => {
     apiRequest('/billing/plans')
       .then((d) => {
-        if (d.plans?.[0]) setPlan(d.plans[0]);
+        const list = d.plans || [];
+        setPlans(list);
+        setPlanCode((cur) => (list.some((p) => p.code === cur) ? cur : (list.find((p) => p.popular) || list[0])?.code || ''));
       })
       .catch(() => {});
     apiRequest('/billing/public-config')
@@ -40,6 +36,12 @@ export function PricingCheckoutPage() {
       })
       .catch(() => {});
   }, []);
+
+  const choosePlan = (code) => {
+    setPlanCode(code);
+    setAppliedPromo(null);
+    setPromoError('');
+  };
 
   const handleApplyPromo = async (codeOverride) => {
     const code = String(codeOverride ?? promoInput).trim().toUpperCase();
@@ -52,7 +54,7 @@ export function PricingCheckoutPage() {
     try {
       const res = await apiRequest('/billing/promo/validate', {
         method: 'POST',
-        body: { code },
+        body: { code, planCode: plan.code },
       });
       setAppliedPromo({
         ...res.promo,
@@ -70,14 +72,14 @@ export function PricingCheckoutPage() {
     }
   };
 
-  const baseSubtotal = Number(plan.priceInr || 1999);
+  const baseSubtotal = Number(plan.priceInr || 0);
   const gstPct = Number(plan.gstPct || 18);
   const subtotal = appliedPromo ? Number(appliedPromo.subtotal) : baseSubtotal;
   const gst = appliedPromo ? Number(appliedPromo.gstAmount) : Number(((subtotal * gstPct) / 100).toFixed(2));
   const total = appliedPromo ? Number(appliedPromo.totalAmount) : Number((subtotal + gst).toFixed(2));
 
   const startPay = () =>
-    launchDirectRazorpay({ navigate, setBusy, setError, promoCode: appliedPromo?.code || '' });
+    launchDirectRazorpay({ navigate, setBusy, setError, promoCode: appliedPromo?.code || '', planCode: plan.code });
 
   return (
     <div className="min-h-screen bg-light-surface flex flex-col">
@@ -101,7 +103,7 @@ export function PricingCheckoutPage() {
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 sm:p-8 flex flex-col gap-5">
           <div className="flex items-center justify-between">
             <div>
-              <h1 className="font-headline text-headline-md">{plan.name}</h1>
+              <h1 className="font-headline text-headline-md">Choose your plan</h1>
               <p className="text-body-sm text-light-on-surface-variant">Pay with Razorpay, then create your account with Email &amp; Password.</p>
             </div>
             <CreditCard className="w-6 h-6 text-light-primary shrink-0" />
@@ -111,9 +113,11 @@ export function PricingCheckoutPage() {
             <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>
           )}
 
+          <PlanPicker plans={plans} value={plan.code} onChange={choosePlan} compact />
+
           <div className="p-4 rounded-lg bg-light-surface border border-light-outline-variant flex items-center justify-between">
             <div className="text-body-sm text-light-on-surface-variant inline-flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-light-primary" /> {plan.aiCredits} AI Scan Credits / year included
+              <Sparkles className="w-4 h-4 text-light-primary" /> {plan.aiCredits} AI scan credits included · {plan.durationLabel}
             </div>
             <span className="font-title text-title-md tabular-nums">{formatINR(total)}</span>
           </div>
@@ -129,7 +133,7 @@ export function PricingCheckoutPage() {
 
           <div className="border-t border-light-outline-variant pt-4 flex flex-col gap-1.5 text-body-md">
             <div className="flex justify-between">
-              <span className="text-light-on-surface-variant">Annual Plan</span>
+              <span className="text-light-on-surface-variant">{plan.name} plan ({plan.durationLabel})</span>
               <span className="tabular-nums">{formatINR(baseSubtotal)}</span>
             </div>
             {appliedPromo && (

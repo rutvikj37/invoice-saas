@@ -3,7 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { launchDirectRazorpay, loadRazorpayScript } from '../utils/razorpayCheckout.js';
 
-const OFFER_END = new Date('2026-12-07T23:59:00+05:30').getTime();
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+const DAY_MS = 86400 * 1000;
+/** Seconds until the next midnight in India (offer resets every day). */
+function secondsToMidnightIST(now = Date.now()) {
+  const istNow = now + IST_OFFSET_MS;
+  return Math.max(0, Math.floor((Math.floor(istNow / DAY_MS) * DAY_MS + DAY_MS - istNow) / 1000));
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -96,7 +102,7 @@ export function LandingPage() {
     try {
       const res = await apiRequest('/billing/promo/validate', {
         method: 'POST',
-        body: { code },
+        body: { code, planCode: selPlan?.code },
       });
       setAppliedPromo({
         ...res.promo,
@@ -139,7 +145,14 @@ export function LandingPage() {
       setBusy: setRzpBusy,
       setError: setRzpError,
       promoCode: appliedPromo?.code || '',
+      planCode: selPlan?.code || '',
     });
+  };
+
+  const choosePlan = (code) => {
+    setSelectedPlanCode(code);
+    setAppliedPromo(null);
+    setPromoError('');
   };
 
   // Interactive GST Calculator state
@@ -150,16 +163,23 @@ export function LandingPage() {
 
   const [openFaq, setOpenFaq] = useState(0);
   const [pubConfig, setPubConfig] = useState({
-    annual_base_price: 1999,
+    annual_base_price: 3999,
     gst_rate: 18,
     default_ai_pages: 100,
   });
+  const [plans, setPlans] = useState([
+    { code: 'PLAN_1M', name: 'Monthly', months: 1, priceInr: 999, aiCredits: 10, popular: false, gstPct: 18, durationLabel: '1 month', perMonthInr: 999, savingsPct: 0 },
+    { code: 'PLAN_6M', name: '6 Months', months: 6, priceInr: 2499, aiCredits: 50, popular: true, gstPct: 18, durationLabel: '6 months', perMonthInr: 417, savingsPct: 58, badge: 'Most popular' },
+    { code: 'PLAN_12M', name: 'Yearly', months: 12, priceInr: 3999, aiCredits: 100, popular: false, gstPct: 18, durationLabel: '1 year', perMonthInr: 333, savingsPct: 67, badge: 'Save 67%' },
+  ]);
+  const [selectedPlanCode, setSelectedPlanCode] = useState('');
 
   useEffect(() => {
     loadRazorpayScript();
     apiRequest('/billing/public-config')
       .then((d) => {
         if (d.config) setPubConfig(d.config);
+        if (Array.isArray(d.plans) && d.plans.length) setPlans(d.plans);
         if (d.activePromo) setActivePromo(d.activePromo);
       })
       .catch(() => { });
@@ -306,7 +326,7 @@ export function LandingPage() {
 
   useEffect(() => {
     const tick = () => {
-      const left = Math.max(0, Math.floor((OFFER_END - Date.now()) / 1000));
+      const left = secondsToMidnightIST();
       setCountdown({
         d: pad2(Math.floor(left / 86400)),
         h: pad2(Math.floor((left % 86400) / 3600)),
@@ -327,12 +347,20 @@ export function LandingPage() {
   const igst = supplyMode === 'INTER' ? totalTax : 0;
   const calcTotal = taxableBase + totalTax;
 
-  const basePrice = Number(pubConfig.annual_base_price || 1999);
+  const selPlan = plans.find((p) => p.code === selectedPlanCode) || plans.find((p) => p.popular) || plans[0];
+  const monthlyPlanPrice = plans.find((p) => p.months === 1)?.priceInr || 999;
+  const minPlanPrice = Math.min(...plans.map((p) => Number(p.priceInr)));
+  const perShort = selPlan.months === 12 ? 'yr' : selPlan.months === 1 ? 'mo' : `${selPlan.months} mo`;
+  const perLong = selPlan.months === 12 ? 'year' : selPlan.months === 1 ? 'month' : `${selPlan.months} months`;
+  const regularPrice = Math.round(monthlyPlanPrice * selPlan.months);
+  const regularLabel = regularPrice.toLocaleString('en-IN');
+  const savePct = selPlan.savingsPct || 0;
+  const basePrice = Number(selPlan.priceInr);
   const effectiveBasePrice = appliedPromo ? Number(appliedPromo.subtotal) : basePrice;
   const basePriceLabel = basePrice.toLocaleString('en-IN');
   const effectivePriceLabel = effectiveBasePrice.toLocaleString('en-IN');
   const gstPct = Number(pubConfig.gst_rate || 18);
-  const monthlyEq = Math.round(effectiveBasePrice / 12);
+  const monthlyEq = Math.round(effectiveBasePrice / Math.max(1, selPlan.months));
 
   const features = [
     {
@@ -466,7 +494,11 @@ export function LandingPage() {
     },
     {
       q: 'How much does it cost?',
-      a: `₹${effectivePriceLabel} per year + ${gstPct}% GST. All core features included with a 7-day money-back guarantee.`,
+      a: `${plans.map((p) => `${p.name}: ₹${Number(p.priceInr).toLocaleString('en-IN')}`).join(' · ')} (+ ${gstPct}% GST). Every plan includes all features, with a 7-day money-back guarantee.`,
+    },
+    {
+      q: 'I already use Tally or another billing software. What happens to my old data?',
+      a: "Don't worry about your old data. Export it from Tally as XML (or as Excel from any other software) and import it under Settings → Migrate from Tally. Customers, items, invoices, bills and payments come across with their original numbers and dates — and our team helps you for free.",
     },
     {
       q: 'Do I get a GST Tax Invoice to claim 18% Input Tax Credit (ITC)?',
@@ -556,7 +588,7 @@ export function LandingPage() {
               onClick={handleBuyNow}
               className="bg-[#FACC15] hover:bg-[#EAB308] text-[#0B1B3F] font-extrabold text-xs sm:text-sm px-3.5 sm:px-4 py-2 rounded-[10px] transition-colors whitespace-nowrap"
             >
-              {rzpBusy ? 'Opening...' : `Buy ₹${basePrice}/yr`}
+              {rzpBusy ? 'Opening...' : `Plans from ₹${minPlanPrice.toLocaleString('en-IN')}`}
             </button>
           </div>
         </nav>
@@ -599,7 +631,7 @@ export function LandingPage() {
                 </li>
                 <li className="flex gap-1.5 sm:gap-2.5 items-center">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
-                  <span>{pubConfig.default_ai_pages || 100} AI bill scans/yr</span>
+                  <span>Free migration from Tally</span>
                 </li>
                 <li className="flex gap-1.5 sm:gap-2.5 items-center">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" strokeWidth="3" aria-hidden="true" className="shrink-0 sm:w-5 sm:h-5"><path d="M5 12l5 5 9-10" /></svg>
@@ -609,7 +641,7 @@ export function LandingPage() {
 
               <div className="mb-2.5 sm:mb-3 inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5">
                 <span className="text-xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
-                  ₹5,000
+                  ₹{regularLabel}
                 </span>
                 <div className="flex items-baseline gap-1">
                   <span
@@ -618,10 +650,10 @@ export function LandingPage() {
                   >
                     ₹{effectivePriceLabel}
                   </span>
-                  <span className="text-sm sm:text-lg font-bold text-white">/year</span>
+                  <span className="text-sm sm:text-lg font-bold text-white">/{perLong}</span>
                 </div>
                 <span className="bg-[#DC2626] text-white text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider px-2 sm:px-2.5 py-1 rounded-full">
-                  {appliedPromo ? `Save ₹${3001 + Math.round(appliedPromo.discountInr)}` : 'Save 60%'}
+                  {appliedPromo ? `Save ₹${regularPrice - effectiveBasePrice}` : savePct ? `Save ${savePct}%` : 'Best price'}
                 </span>
               </div>
 
@@ -633,7 +665,7 @@ export function LandingPage() {
                     <strong className="text-white tabular-nums">
                       {countdown.d}d : {countdown.h}h : {countdown.m}m : {countdown.s}s
                     </strong>{' '}
-                    — then ₹5,000/yr
+                    — resets at midnight
                   </span>
                 </span>
               </div>
@@ -645,7 +677,7 @@ export function LandingPage() {
                   onClick={handleBuyNow}
                   className="cta-pulse w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-7 sm:px-9 py-3.5 sm:py-4 rounded-[14px] cursor-pointer"
                 >
-                  <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
+                  <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/${perShort}`}</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
                 <button
@@ -1103,7 +1135,7 @@ export function LandingPage() {
                     <th scope="row" className="text-left px-4 py-3.5 font-semibold">Annual cost</th>
                     <td className="px-4 py-3.5 text-[#9F1239]">Daily wasted hours</td>
                     <td className="px-4 py-3.5 text-[#64748B]">₹3,500 – ₹22,500+/yr</td>
-                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">₹{effectivePriceLabel}/yr (₹{monthlyEq}/mo)</td>
+                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">From ₹{minPlanPrice.toLocaleString('en-IN')}/mo · ₹{plans.find((p) => p.months === 12)?.perMonthInr || monthlyEq}/mo yearly</td>
                   </tr>
                 </tbody>
               </table>
@@ -1188,7 +1220,23 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Single ₹999/Year Pricing Launch Offer Card */}
+        {/* Plans: 1 / 6 / 12 months */}
+        {/* Old data reassurance — migration from Tally & other software */}
+        <section aria-labelledby="migrate-h" className="bg-white px-4 sm:px-5 py-10 sm:py-14">
+          <div className="max-w-[900px] mx-auto rounded-[24px] border-2 border-[#BBF7D0] bg-[#F0FDF4] p-6 sm:p-9 flex flex-col sm:flex-row gap-5 sm:gap-8 items-start sm:items-center">
+            <div className="text-[40px] leading-none" aria-hidden="true">📦</div>
+            <div className="flex-1">
+              <h2 id="migrate-h" className="text-[22px] sm:text-[30px] font-extrabold text-[#0B1B3F] leading-tight" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                Don&apos;t worry about your old data.
+              </h2>
+              <p className="text-[15px] sm:text-[17px] text-[#14532D] mt-2 mb-0">
+                Switching from <b>Tally</b>, Vyapar, Zoho, Busy or Excel? Bring your customers, items, invoices, bills and payments with their
+                original numbers and dates — in minutes. Our team helps you migrate for free.
+              </p>
+            </div>
+          </div>
+        </section>
+
         <section id="pricing" aria-labelledby="price-h" className="bg-[#F5F8FF] px-4 sm:px-5 py-12 sm:py-[72px]">
           <div className="max-w-[820px] mx-auto">
             <Reveal>
@@ -1197,7 +1245,7 @@ export function LandingPage() {
                 className="text-[27px] sm:text-[40px] leading-[1.15] font-extrabold text-center mb-2"
                 style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
               >
-                One simple plan. Everything included.
+                Simple plans. Everything included.
               </h2>
               <div className="flex justify-center mb-8">
                 <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#991B1B] shadow-xs">
@@ -1214,7 +1262,7 @@ export function LandingPage() {
                     <span>:</span>
                     <span className="bg-[#DC2626] text-white px-2 py-0.5 rounded-md">{countdown.s}s</span>
                   </span>
-                  <span className="text-[#7F1D1D] font-semibold">· Then resets to ₹5,000/yr</span>
+                  <span className="text-[#7F1D1D] font-semibold">· Today's price ends at midnight</span>
                 </div>
               </div>
             </Reveal>
@@ -1228,10 +1276,35 @@ export function LandingPage() {
                   LAUNCH OFFER
                 </div>
 
+                <div role="radiogroup" aria-label="Choose a plan" className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 mt-2">
+                  {plans.map((p) => {
+                    const on = p.code === selPlan.code;
+                    return (
+                      <button
+                        key={p.code}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => choosePlan(p.code)}
+                        className={`relative rounded-2xl border-2 px-2 sm:px-4 pt-4 pb-3 text-center transition-colors cursor-pointer ${on ? 'border-[#1D4ED8] bg-[#EFF6FF]' : 'border-[#DCE6FF] bg-white hover:border-[#93C5FD]'}`}
+                      >
+                        {p.badge && (
+                          <span className={`absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase ${p.popular ? 'bg-[#FACC15] text-[#0B1B3F]' : 'bg-[#16A34A] text-white'}`}>
+                            {p.badge}
+                          </span>
+                        )}
+                        <div className="text-[13px] sm:text-base font-bold text-[#0B1B3F]">{p.name}</div>
+                        <div className="text-[20px] sm:text-[28px] font-extrabold text-[#1D4ED8] tabular-nums leading-tight">₹{Number(p.priceInr).toLocaleString('en-IN')}</div>
+                        <div className="text-[11px] sm:text-xs text-[#4B5875]">{p.durationLabel}{p.months > 1 ? ` · ₹${p.perMonthInr}/mo` : ''}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <ul className="list-none p-0 m-0 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[15px] sm:text-base">
                   {[
                     'Unlimited GST & non-GST invoices',
-                    'AI bill scanning (100 credits/yr · 1 image = 1 credit)',
+                    'AI bill scanning (1 image = 1 credit)',
                     'Tally Prime XML, e-Invoice IRN & E-Way Bill JSON',
                     'Bulk finalized invoice PDFs (ZIP download)',
                     'Dynamic UPI Scan-to-Pay QR & WhatsApp share',
@@ -1241,13 +1314,13 @@ export function LandingPage() {
                   ].map((item, idx) => (
                     <li key={idx} className="flex gap-2.5 items-center">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="3" aria-hidden="true" className="shrink-0"><path d="M5 12l5 5 9-10" /></svg>
-                      <span>{idx === 1 ? `AI bill scanning (${pubConfig.default_ai_pages || 100} credits/yr · 1 image = 1 credit)` : item}</span>
+                      <span>{idx === 1 ? `AI bill scanning (${selPlan.aiCredits} credits · 1 image = 1 credit)` : item}</span>
                     </li>
                   ))}
                 </ul>
 
                 <div className="mt-4 bg-[#FEF9C3] rounded-xl px-3.5 py-3 text-[15px]">
-                  <b className="text-[#854D0E]">BONUS</b> Free onboarding setup &amp; WhatsApp support included
+                  <b className="text-[#854D0E]">BONUS</b> Free onboarding, WhatsApp support &amp; <b>free data migration from Tally or your old software</b> — don&apos;t worry about your old data.
                 </div>
 
                 <div className="border-t border-dashed border-[#C9D6F2] my-6" />
@@ -1256,11 +1329,13 @@ export function LandingPage() {
                   <div>
                     <div className="flex items-center gap-3 mb-2">
                       <span className="text-2xl sm:text-3xl font-extrabold text-[#64748B] line-through decoration-[#DC2626] decoration-[3px] tabular-nums">
-                        ₹5,000/yr
+                        {savePct ? `₹${regularLabel}` : ''}
                       </span>
-                      <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-3 py-1 rounded-full">
-                        Save 60%
-                      </span>
+                      {savePct > 0 && (
+                        <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-3 py-1 rounded-full">
+                          Save {savePct}%
+                        </span>
+                      )}
                     </div>
                     <div className="inline-flex items-baseline gap-2 bg-[#FEF08A]/70 border border-[#FACC15] rounded-xl px-3.5 py-2">
                       {appliedPromo && (
@@ -1271,7 +1346,7 @@ export function LandingPage() {
                       <span className="text-[44px] sm:text-[56px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                         ₹{effectivePriceLabel}
                       </span>
-                      <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/year</span>
+                      <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/{perLong}</span>
                     </div>
                     <div className="text-sm sm:text-[15px] text-[#4B5875] mt-2 tabular-nums font-medium">
                       + {gstPct}% GST · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
@@ -1280,7 +1355,7 @@ export function LandingPage() {
                   <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-4 py-2.5 text-sm sm:text-[15px] border border-[#BBF7D0]">
                     {appliedPromo
                       ? `Promo ${appliedPromo.code} Active · Extra ₹${appliedPromo.discountInr} Off`
-                      : 'Limited Launch Offer · Flat ₹3,001 Off'}
+                      : `${selPlan.name} plan · ${selPlan.aiCredits} AI credits`}
                   </div>
                 </div>
 
@@ -1339,7 +1414,7 @@ export function LandingPage() {
                   onClick={handleBuyNow}
                   className="cta-pulse w-full mt-5 flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl p-4 sm:p-5 rounded-[14px] text-center cursor-pointer"
                 >
-                  <span>{rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now – ₹${effectivePriceLabel}/yr + ${gstPct}% GST`}</span>
+                  <span>{rzpBusy ? 'Opening Razorpay Checkout...' : `Buy Now – ₹${effectivePriceLabel}/${perShort} + ${gstPct}% GST`}</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
 
@@ -1446,14 +1521,14 @@ export function LandingPage() {
           >
             Your next GST invoice could take 30 seconds.
           </h2>
-          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">₹{effectivePriceLabel}/year · Cloud-based · Instant activation</p>
+          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">Plans from ₹{minPlanPrice.toLocaleString('en-IN')}/month · Free migration from Tally · Instant activation</p>
           <button
             type="button"
             disabled={rzpBusy}
             onClick={handleBuyNow}
             className="cta-pulse w-full sm:w-auto inline-flex justify-center items-center gap-2.5 bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] hover:from-[#FDE047] hover:to-[#EAB308] text-[#0B1B3F] font-extrabold text-lg sm:text-xl px-8 py-4 rounded-[14px] cursor-pointer"
           >
-            <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
+            <span>{rzpBusy ? 'Opening Razorpay...' : `Buy Now – ₹${effectivePriceLabel}/${perShort}`}</span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
           </button>
         </section>
@@ -1463,7 +1538,7 @@ export function LandingPage() {
       <footer className="bg-[#0B1B3F] text-[#A9B5CF] px-5 pt-7 pb-24 sm:pb-10 text-center text-sm">
         <p className="m-0 mb-2 text-white font-bold">TechX Invoice AI — Cloud GST Billing &amp; Invoice Software</p>
         <p className="m-0 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-          <Link to="/pricing" className="text-[#A9B5CF] hover:text-white">Buy ₹{basePriceLabel}/yr</Link> ·{' '}
+          <Link to="/pricing" className="text-[#A9B5CF] hover:text-white">Plans from ₹{minPlanPrice.toLocaleString('en-IN')}</Link> ·{' '}
           <Link to="/login" className="text-[#A9B5CF] hover:text-white">Client Login</Link> ·{' '}
           <Link to="/privacy" className="text-[#A9B5CF] hover:text-white">Privacy Policy</Link> ·{' '}
           <Link to="/terms" className="text-[#A9B5CF] hover:text-white">Terms of Service</Link> ·{' '}
@@ -1478,8 +1553,8 @@ export function LandingPage() {
       >
         <div className="text-[13px] leading-tight">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-xs font-bold text-[#94A3B8] line-through decoration-[#EF4444]">₹5,000</span>
-            <b className="text-lg text-[#0B1B3F]">₹{effectivePriceLabel}/yr</b>
+            {savePct > 0 && <span className="text-xs font-bold text-[#94A3B8] line-through decoration-[#EF4444]">₹{regularLabel}</span>}
+            <b className="text-lg text-[#0B1B3F]">₹{effectivePriceLabel}/{perShort}</b>
           </div>
           <span className="text-[#4B5875]">+GST · ₹{monthlyEq}/month</span>
         </div>
@@ -1610,7 +1685,7 @@ export function LandingPage() {
                   }}
                   className="cta-pulse bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#FACC15] text-[#0B1B3F] font-extrabold text-sm px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5"
                 >
-                  <span>{rzpBusy ? 'Opening...' : `Buy Now – ₹${effectivePriceLabel}/yr`}</span>
+                  <span>{rzpBusy ? 'Opening...' : `Buy Now – ₹${effectivePriceLabel}/${perShort}`}</span>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
                 </button>
               </div>
@@ -1655,9 +1730,9 @@ export function LandingPage() {
               <p className="text-sm text-[#DCE6FF] mt-2 mb-0">
                 Get TechX Invoice AI Annual Plan at just{' '}
                 <strong className="text-[#FACC15]">
-                  ₹{Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/year
+                  ₹{Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/{perLong}
                 </strong>{' '}
-                (instead of ₹{basePriceLabel}/year) + GST.
+                (instead of ₹{basePriceLabel}/{perLong}) + GST.
               </p>
             </div>
 
@@ -1684,7 +1759,7 @@ export function LandingPage() {
                 <span>
                   {promoBusy || rzpBusy
                     ? 'Applying & Opening Checkout...'
-                    : `Claim ₹${activePromo.discountInr} Off & Buy Now – ₹${Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/yr`}
+                    : `Claim ₹${activePromo.discountInr} Off & Buy Now – ₹${Math.max(1, Math.round(basePrice - activePromo.discountInr)).toLocaleString('en-IN')}/${perShort}`}
                 </span>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
               </button>
