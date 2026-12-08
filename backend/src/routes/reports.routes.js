@@ -16,6 +16,33 @@ import { buildZipBuffer } from '../services/zipArchive.js';
 const uploadGstr2b = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const router = Router();
+
+/** B2C inter-state invoices above this value are reported invoice-wise (GSTR-1 Table 5, B2CL). */
+const B2CL_LIMIT = 100000;
+
+/**
+ * GST return period. ?month=YYYY-MM (default: current month) or explicit ?from=&to= (YYYY-MM-DD).
+ * Returns { from, to, fp } where fp is the GSTN return period MMYYYY.
+ */
+function gstPeriod(req) {
+  const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  let from = ymd(req.query.from);
+  let to = ymd(req.query.to);
+  if (!from || !to) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || ''));
+    const now = new Date();
+    const y = m ? Number(m[1]) : now.getFullYear();
+    const mo = m ? Number(m[2]) : now.getMonth() + 1;
+    const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    from = `${y}-${String(mo).padStart(2, '0')}-01`;
+    to = `${y}-${String(mo).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+  }
+  const fp = `${to.slice(5, 7)}${to.slice(0, 4)}`;
+  return { from, to, fp };
+}
+
+const isB2cl = (r) => !r.party_gstin && r.supply_type === 'INTER_STATE' && Number(r.grand_total || 0) > B2CL_LIMIT
+  && ['TAX_INVOICE', 'SALES_RECEIPT', 'B2C_RETAIL'].includes(r.doc_type);
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => (req.path === '/dashboard' ? next() : requirePermission('reports.view')(req, res, next)));
 
@@ -33,8 +60,11 @@ router.get('/dashboard', async (req, res, next) => {
       `SELECT
          COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
          COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' AND payment_status = 'OVERDUE' THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS output_gst,
+         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' AND balance_due > 0 AND COALESCE(due_date, invoice_date) < CURDATE() THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
+         COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND doc_type = 'CREDIT_NOTE' THEN grand_total ELSE 0 END), 0) AS credit_notes,
+         COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND doc_type = 'DEBIT_NOTE' THEN grand_total ELSE 0 END), 0) AS debit_notes,
+         COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND (doc_type IN (${SALES_DOC_SQL}) OR doc_type = 'DEBIT_NOTE') THEN cgst_total + sgst_total + igst_total
+                           WHEN status = 'FINALIZED' AND doc_type = 'CREDIT_NOTE' THEN -(cgst_total + sgst_total + igst_total) ELSE 0 END), 0) AS output_gst,
          COUNT(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN 1 END) AS finalized_invoice_count,
          COUNT(CASE WHEN status = 'DRAFT' THEN 1 END) AS draft_count
        FROM sales_invoices WHERE company_id = ?`,
@@ -77,15 +107,20 @@ router.get('/dashboard', async (req, res, next) => {
       [cid]
     );
 
+    const [returnKpi] = await query(
+      `SELECT COALESCE(SUM(grand_total), 0) AS total, COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) AS tax
+       FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED'`,
+      [cid]
+    );
     const outputGst = Number(salesKpi.output_gst || 0);
-    const totalItc = Number(purchaseKpi.input_gst || 0) + Number(expenseKpi.expense_itc || 0);
+    const totalItc = Number(purchaseKpi.input_gst || 0) + Number(expenseKpi.expense_itc || 0) - Number(returnKpi.tax || 0);
 
     res.json({
       kpis: {
-        totalSales: Number(salesKpi.total_sales || 0),
+        totalSales: Number(salesKpi.total_sales || 0) - Number(salesKpi.credit_notes || 0) + Number(salesKpi.debit_notes || 0),
         totalReceivables: Number(salesKpi.total_receivables || 0),
         overdueReceivables: Number(salesKpi.overdue_receivables || 0),
-        totalPurchases: Number(purchaseKpi.total_purchases || 0),
+        totalPurchases: Number(purchaseKpi.total_purchases || 0) - Number(returnKpi.total || 0),
         totalPayables: Number(purchaseKpi.total_payables || 0),
         totalExpenses: Number(expenseKpi.total_expenses || 0),
         outputGst,
@@ -107,17 +142,20 @@ router.get('/dashboard', async (req, res, next) => {
 router.get('/gstr1', async (req, res, next) => {
   try {
     const cid = req.company.id;
+    const period = gstPeriod(req);
     const rows = await query(
       `SELECT si.*, p.name AS party_name, p.gstin AS party_gstin
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
        WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+         AND si.invoice_date BETWEEN ? AND ?
        ORDER BY si.invoice_date DESC`,
-      [cid]
+      [cid, period.from, period.to]
     );
 
     const isRegular = (r) => r.doc_type === 'TAX_INVOICE' || r.doc_type === 'SALES_RECEIPT';
     const b2b = rows.filter((r) => isRegular(r) && r.party_gstin);
-    const b2c = rows.filter((r) => r.doc_type === 'B2C_RETAIL' || (isRegular(r) && !r.party_gstin));
+    const b2cl = rows.filter(isB2cl);
+    const b2c = rows.filter((r) => (r.doc_type === 'B2C_RETAIL' || (isRegular(r) && !r.party_gstin)) && !isB2cl(r));
     const exemptList = rows.filter((r) => r.doc_type === 'BILL_OF_SUPPLY');
     const cdnr = rows.filter((r) => r.doc_type === 'CREDIT_NOTE' || r.doc_type === 'DEBIT_NOTE');
     const exportsList = rows.filter((r) => r.doc_type === 'EXPORT');
@@ -148,6 +186,7 @@ router.get('/gstr1', async (req, res, next) => {
 
     const categories = [
       { table: '4A — B2B Regular Invoices', ...b2bSum },
+      { table: '5 — B2C Large (inter-state > ₹1 lakh)', ...sumCols(b2cl, 1) },
       { table: '6A — Export Invoices', ...expSum },
       { table: '7 — B2C Others (Consolidated)', ...b2cSum },
       { table: '9B — Credit / Debit Notes', ...netCdnr },
@@ -175,30 +214,64 @@ router.get('/gstr1', async (req, res, next) => {
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
        WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+         AND si.invoice_date BETWEEN ? AND ?
        GROUP BY COALESCE(NULLIF(TRIM(sii.hsn_sac), ''), 'UNSPECIFIED'), sii.unit, sii.gst_rate
        ORDER BY taxable_value DESC`,
-      [cid]
+      [cid, period.from, period.to]
     );
 
     const purchaseRegister = await query(
       `SELECT pb.*, p.name AS vendor_name, p.gstin AS vendor_gstin
        FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-       WHERE pb.company_id = ? AND pb.status = 'APPROVED'
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?
        ORDER BY pb.bill_date DESC`,
-      [cid]
+      [cid, period.from, period.to]
     );
 
     const [expenseItc] = await query(
       `SELECT COALESCE(SUM(cgst_amount), 0) AS cgst, COALESCE(SUM(sgst_amount), 0) AS sgst, COALESCE(SUM(igst_amount), 0) AS igst
-       FROM expenses WHERE company_id = ? AND itc_eligible = 1`,
-      [cid]
+       FROM expenses WHERE company_id = ? AND itc_eligible = 1 AND expense_date BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
+    );
+    // Goods returned to suppliers reverse the ITC taken on them.
+    const [returnItc] = await query(
+      `SELECT COALESCE(SUM(cgst_total), 0) AS cgst, COALESCE(SUM(sgst_total), 0) AS sgst, COALESCE(SUM(igst_total), 0) AS igst, COUNT(*) AS cnt
+       FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED' AND return_date BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
     );
 
-    const itcCgst = purchaseRegister.reduce((a, p) => a + Number(p.cgst_total || 0), 0) + Number(expenseItc.cgst || 0);
-    const itcSgst = purchaseRegister.reduce((a, p) => a + Number(p.sgst_total || 0), 0) + Number(expenseItc.sgst || 0);
-    const itcIgst = purchaseRegister.reduce((a, p) => a + Number(p.igst_total || 0), 0) + Number(expenseItc.igst || 0);
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const itcCgst = r2(purchaseRegister.reduce((a, p) => a + Number(p.cgst_total || 0), 0) + Number(expenseItc.cgst || 0) - Number(returnItc.cgst || 0));
+    const itcSgst = r2(purchaseRegister.reduce((a, p) => a + Number(p.sgst_total || 0), 0) + Number(expenseItc.sgst || 0) - Number(returnItc.sgst || 0));
+    const itcIgst = r2(purchaseRegister.reduce((a, p) => a + Number(p.igst_total || 0), 0) + Number(expenseItc.igst || 0) - Number(returnItc.igst || 0));
+
+    // GSTR-3B Table 3.1: (a) taxable outward, (b) zero-rated (exports), (c) nil / exempt.
+    const zeroRated = sumCols(exportsList, 1);
+    const exempt = sumCols(exemptList, 1);
+    const set31a = {
+      taxable: r2(summary.taxableOutward - zeroRated.taxable - exempt.taxable),
+      cgst: r2(summary.cgst), sgst: r2(summary.sgst), igst: r2(summary.igst - zeroRated.igst),
+    };
+
+    // Set-off as per Sec 49: IGST credit first against IGST, then CGST, then SGST;
+    // CGST credit against CGST then IGST; SGST credit against SGST then IGST.
+    const due = { igst: Math.max(0, set31a.igst), cgst: Math.max(0, set31a.cgst), sgst: Math.max(0, set31a.sgst) };
+    let ci = Math.max(0, itcIgst); let cc = Math.max(0, itcCgst); let cs = Math.max(0, itcSgst);
+    const use = (credit, head) => { const u = Math.min(credit, due[head]); due[head] = r2(due[head] - u); return r2(credit - u); };
+    ci = use(ci, 'igst'); ci = use(ci, 'cgst'); ci = use(ci, 'sgst');
+    cc = use(cc, 'cgst'); cc = use(cc, 'igst');
+    cs = use(cs, 'sgst'); cs = use(cs, 'igst');
 
     const gstr3b = {
+      period,
+      table31: {
+        a_taxable: set31a,
+        b_zeroRated: { taxable: zeroRated.taxable, igst: zeroRated.igst },
+        c_nilExempt: { taxable: exempt.taxable },
+      },
+      itcReversedOnPurchaseReturns: r2(Number(returnItc.cgst || 0) + Number(returnItc.sgst || 0) + Number(returnItc.igst || 0)),
+      cashPayable: { ...due, total: r2(due.igst + due.cgst + due.sgst) },
+      creditCarriedForward: { igst: ci, cgst: cc, sgst: cs, total: r2(ci + cc + cs) },
       outward: {
         taxable: summary.taxableOutward,
         cgst: summary.cgst,
@@ -213,14 +286,15 @@ router.get('/gstr1', async (req, res, next) => {
         totalItc: itcCgst + itcSgst + itcIgst,
       },
       netPayable: {
-        cgst: Math.max(0, summary.cgst - itcCgst),
-        sgst: Math.max(0, summary.sgst - itcSgst),
-        igst: Math.max(0, summary.igst - itcIgst),
-        totalPayable: Math.max(0, summary.cgst + summary.sgst + summary.igst - (itcCgst + itcSgst + itcIgst)),
+        cgst: due.cgst,
+        sgst: due.sgst,
+        igst: due.igst,
+        totalPayable: r2(due.igst + due.cgst + due.sgst),
       },
     };
 
     res.json({
+      period,
       summary,
       categories,
       hsnSummary: hsnRows,
@@ -236,19 +310,22 @@ router.get('/gstr1', async (req, res, next) => {
 router.get('/gstr1/json', async (req, res, next) => {
   try {
     const cid = req.company.id;
+    const period = gstPeriod(req);
     const invoices = await query(
       `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
        WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+         AND si.invoice_date BETWEEN ? AND ?
        ORDER BY si.invoice_date ASC`,
-      [cid]
+      [cid, period.from, period.to]
     );
     const allItems = await query(
       `SELECT sii.*, si.invoice_number
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})`,
-      [cid]
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+         AND si.invoice_date BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
     );
     const itemsByInv = new Map();
     for (const it of allItems) {
@@ -262,6 +339,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     const nilMap = new Map();
     const cdnrMap = new Map();
     const hsnMap = new Map();
+    const b2clMap = new Map();
 
     for (const inv of invoices) {
       const invItems = itemsByInv.get(inv.id) || [];
@@ -322,6 +400,10 @@ router.get('/gstr1/json', async (req, res, next) => {
           pos: String(inv.place_of_supply_code || '27').padStart(2, '0'),
           itms: itemPayload,
         });
+      } else if (isB2cl(inv)) {
+        const pos = String(inv.place_of_supply_code || '27').padStart(2, '0');
+        if (!b2clMap.has(pos)) b2clMap.set(pos, []);
+        b2clMap.get(pos).push({ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload });
       } else if (inv.party_gstin) {
         const ctin = inv.party_gstin;
         if (!b2bMap.has(ctin)) b2bMap.set(ctin, []);
@@ -335,6 +417,8 @@ router.get('/gstr1/json', async (req, res, next) => {
           itms: itemPayload,
         });
       } else {
+        // B2C others; credit / debit notes to unregistered customers adjust the same B2CS rows.
+        const sgn = inv.doc_type === 'CREDIT_NOTE' ? -1 : 1;
         for (const it of invItems) {
           const pos = String(inv.place_of_supply_code || '27').padStart(2, '0');
           const rt = Number(it.gst_rate || 0);
@@ -350,22 +434,22 @@ router.get('/gstr1/json', async (req, res, next) => {
             samt: 0,
             csamt: 0,
           };
-          prev.txval += Number(it.taxable_amount || 0);
-          prev.iamt += Number(it.igst_amount || 0);
-          prev.camt += Number(it.cgst_amount || 0);
-          prev.samt += Number(it.sgst_amount || 0);
+          prev.txval = Math.round((prev.txval + sgn * Number(it.taxable_amount || 0)) * 100) / 100;
+          prev.iamt = Math.round((prev.iamt + sgn * Number(it.igst_amount || 0)) * 100) / 100;
+          prev.camt = Math.round((prev.camt + sgn * Number(it.cgst_amount || 0)) * 100) / 100;
+          prev.samt = Math.round((prev.samt + sgn * Number(it.sgst_amount || 0)) * 100) / 100;
           b2csMap.set(k, prev);
         }
       }
     }
 
-    const now = new Date();
-    const fp = `${String(now.getMonth() + 1).padStart(2, '0')}${now.getFullYear()}`;
+    const { fp } = period;
     const payload = {
       gstin: req.company.gstin || '',
       fp,
       version: 'GST3.0.4',
       b2b: Array.from(b2bMap.entries()).map(([ctin, inv]) => ({ ctin, inv })),
+      ...(b2clMap.size ? { b2cl: Array.from(b2clMap.entries()).map(([pos, inv]) => ({ pos, inv })) } : {}),
       b2cs: Array.from(b2csMap.values()),
       exp: expList,
       cdnr: Array.from(cdnrMap.entries()).map(([ctin, nt]) => ({ ctin, nt })),
@@ -376,7 +460,7 @@ router.get('/gstr1/json', async (req, res, next) => {
     };
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="techx-gstr1-export.json"');
+    res.setHeader('Content-Disposition', `attachment; filename="gstr1-${fp}.json"`);
     res.send(JSON.stringify(payload, null, 2));
   } catch (err) {
     next(err);
@@ -447,12 +531,21 @@ router.get('/export/tally-xml', async (req, res, next) => {
     if (to) { purSql += ` AND pb.bill_date <= ?`; purParams.push(to); }
     purSql += ` ORDER BY pb.bill_date ASC, pb.id ASC`;
 
-    const [sales, purchases] = await Promise.all([
+    const retParams = [cid];
+    let retSql = `SELECT pr.*, p.name AS vendor_name, p.gstin AS vendor_gstin, pb.bill_number, pb.vendor_invoice_no
+       FROM purchase_returns pr JOIN parties p ON p.id = pr.vendor_id LEFT JOIN purchase_bills pb ON pb.id = pr.bill_id
+       WHERE pr.company_id = ? AND pr.status = 'APPROVED'`;
+    if (from) { retSql += ` AND pr.return_date >= ?`; retParams.push(from); }
+    if (to) { retSql += ` AND pr.return_date <= ?`; retParams.push(to); }
+    retSql += ` ORDER BY pr.return_date ASC, pr.id ASC`;
+
+    const [sales, purchases, purchaseReturns] = await Promise.all([
       type === 'purchases' ? Promise.resolve([]) : query(salesSql, salesParams),
       type === 'sales' ? Promise.resolve([]) : query(purSql, purParams),
+      type === 'sales' ? Promise.resolve([]) : query(retSql, retParams),
     ]);
 
-    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases });
+    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases, purchaseReturns });
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="techx-tally-prime-${type}.xml"`);
     res.send(xml);

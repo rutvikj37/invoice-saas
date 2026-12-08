@@ -143,13 +143,54 @@ function purchaseVoucherXml(p) {
       </TALLYMESSAGE>`;
 }
 
+/** Purchase return → Tally "Debit Note": supplier debited, purchases and input GST reversed. */
+function purchaseReturnVoucherXml(r) {
+  const taxable = Number(r.taxable_total || 0);
+  const cgst = Number(r.cgst_total || 0);
+  const sgst = Number(r.sgst_total || 0);
+  const igst = Number(r.igst_total || 0);
+  const roundOff = Number(r.round_off || 0);
+  const total = Number(r.grand_total || 0);
+  const credit = (ledger, amt) => (amt > 0
+    ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${ledger}</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>${amt.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`
+    : '');
+  return `
+      <TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <VOUCHER VCHTYPE="Debit Note" ACTION="Create" OBJVIEW="Invoice Voucher View">
+          <DATE>${fmtTallyDate(r.return_date)}</DATE>
+          <EFFECTIVEDATE>${fmtTallyDate(r.return_date)}</EFFECTIVEDATE>
+          <VOUCHERTYPENAME>Debit Note</VOUCHERTYPENAME>
+          <VOUCHERNUMBER>${escapeXml(r.return_number)}</VOUCHERNUMBER>
+          ${r.vendor_invoice_no ? `<REFERENCE>${escapeXml(r.vendor_invoice_no)}</REFERENCE>` : ''}
+          <PARTYNAME>${escapeXml(r.vendor_name)}</PARTYNAME>
+          <PARTYLEDGERNAME>${escapeXml(r.vendor_name)}</PARTYLEDGERNAME>
+          ${r.vendor_gstin ? `<PARTYGSTIN>${escapeXml(r.vendor_gstin)}</PARTYGSTIN>` : ''}
+          <GSTREGISTRATIONTYPE>${gstRegType(r.vendor_gstin)}</GSTREGISTRATIONTYPE>
+          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>
+          <NARRATION>${escapeXml(`Purchase return ${r.return_number}${r.bill_number ? ` against ${r.bill_number}` : ''}${r.reason ? ` — ${r.reason}` : ''}`)}</NARRATION>
+          <ALLLEDGERENTRIES.LIST>
+            <LEDGERNAME>${escapeXml(r.vendor_name)}</LEDGERNAME>
+            <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+            <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
+            <AMOUNT>-${total.toFixed(2)}</AMOUNT>
+          </ALLLEDGERENTRIES.LIST>
+          ${credit('Purchase GST Account', taxable)}
+          ${credit('Input CGST', cgst)}
+          ${credit('Input SGST', sgst)}
+          ${credit('Input IGST', igst)}
+          ${Math.abs(roundOff) >= 0.01 ? `<ALLLEDGERENTRIES.LIST><LEDGERNAME>Round Off</LEDGERNAME><ISDEEMEDPOSITIVE>${roundOff < 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${roundOff.toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>` : ''}
+        </VOUCHER>
+      </TALLYMESSAGE>`;
+}
+
 /**
- * Generates Tally Prime XML voucher import envelope for Sales, Credit/Debit Notes, and Purchases.
+ * Generates Tally Prime XML voucher import envelope for Sales, Credit/Debit Notes, Purchases and Purchase Returns.
  */
-export function buildTallyPrimeXml({ company = {}, sales = [], purchases = [] }) {
+export function buildTallyPrimeXml({ company = {}, sales = [], purchases = [], purchaseReturns = [] }) {
   const vouchers = [
     ...(sales || []).map(salesVoucherXml),
     ...(purchases || []).map(purchaseVoucherXml),
+    ...(purchaseReturns || []).map(purchaseReturnVoucherXml),
   ];
 
   return `<?xml version="1.0" encoding="UTF-8"?>

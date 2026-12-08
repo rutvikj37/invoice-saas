@@ -557,7 +557,28 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
     if (!rows.length) return res.status(404).json({ error: 'Document not found.' });
     const inv = rows[0];
     if (inv.status === 'CANCELLED') return res.json({ success: true });
+    if (inv.status === 'FINALIZED') {
+      // Keep the books consistent: money received and returns must be dealt with first.
+      const notes = await query(
+        `SELECT invoice_number FROM sales_invoices WHERE company_id = ? AND against_invoice_id = ? AND status = 'FINALIZED' AND doc_type IN ('CREDIT_NOTE', 'DEBIT_NOTE')`,
+        [req.company.id, inv.id]
+      );
+      if (notes.length) {
+        return res.status(409).json({ error: `Cancel the credit / debit notes raised against this invoice first (${notes.map((n) => n.invoice_number).join(', ')}).` });
+      }
+      if (inv.doc_type !== 'SALES_RECEIPT') {
+        const pays = await query(`SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amt FROM payments WHERE company_id = ? AND sales_invoice_id = ?`, [req.company.id, inv.id]);
+        if (Number(pays[0].n) > 0) {
+          return res.status(409).json({ error: `₹${Number(pays[0].amt).toFixed(2)} has been received against this invoice. Delete those payments (or issue a credit note) before cancelling.` });
+        }
+      }
+    }
     await withTransaction(async (conn) => {
+      if (inv.status === 'FINALIZED' && inv.doc_type === 'SALES_RECEIPT') {
+        // A cancelled cash sale is refunded: remove its automatic receipt.
+        await conn.execute(`DELETE FROM payments WHERE company_id = ? AND sales_invoice_id = ?`, [req.company.id, inv.id]);
+        await conn.execute(`UPDATE sales_invoices SET paid_amount = 0, balance_due = 0 WHERE id = ?`, [inv.id]);
+      }
       if (inv.status === 'FINALIZED') {
         const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ?`, [inv.id]);
         await applyStock(conn, req.company.id, inv.doc_type, lines, +1, { returnsStock: Boolean(inv.returns_stock) });

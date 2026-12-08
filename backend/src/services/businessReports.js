@@ -88,6 +88,17 @@ async function purchaseTotals(cid, from, to) {
      FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date BETWEEN ? AND ?`,
     [cid, from, to]
   );
+  // Purchase returns reduce purchases and the input tax claimed on them.
+  const [pr] = await query(
+    `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax, COALESCE(SUM(grand_total),0) AS total
+     FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED' AND return_date BETWEEN ? AND ?`,
+    [cid, from, to]
+  );
+  b.gross_taxable = Number(b.taxable);
+  b.returns_taxable = Number(pr.taxable);
+  b.taxable = round2(Number(b.taxable) - Number(pr.taxable));
+  b.tax = round2(Number(b.tax) - Number(pr.tax));
+  b.total = round2(Number(b.total) - Number(pr.total));
   const [e] = await query(
     `SELECT COALESCE(SUM(taxable_amount),0) AS taxable, COALESCE(SUM(total_amount),0) AS total,
             COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount+sgst_amount+igst_amount ELSE 0 END),0) AS itc
@@ -114,7 +125,9 @@ const REPORTS = {
       { metric: 'Less: credit notes', value: -Number(cn.taxable) },
       { metric: 'Add: debit notes', value: Number(dn.taxable) },
       { metric: 'Net sales', value: netSales },
-      { metric: 'Purchases (taxable value)', value: Number(b.taxable) },
+      { metric: 'Purchases (taxable value)', value: b.gross_taxable },
+      { metric: 'Less: purchase returns', value: -b.returns_taxable },
+      { metric: 'Net purchases', value: Number(b.taxable) },
       { metric: 'Gross profit', value: gross },
       { metric: 'Operating expenses', value: Number(e.taxable) },
       { metric: 'Net profit', value: net },
@@ -188,14 +201,20 @@ const REPORTS = {
       { particulars: 'Less: returns (credit notes)', amount: -Number(cn.taxable) },
       { particulars: 'Net income', amount: netIncome, bold: true },
       { particulars: 'COST OF SALES', amount: null, section: true },
-      { particulars: 'Purchases', amount: Number(b.taxable) },
+      { particulars: 'Purchases', amount: b.gross_taxable },
+      { particulars: 'Less: purchase returns', amount: -b.returns_taxable },
+      { particulars: 'Net purchases', amount: Number(b.taxable) },
       { particulars: 'Gross profit', amount: gross, bold: true },
       { particulars: 'OPERATING EXPENSES', amount: null, section: true },
       ...cats.map((c) => ({ particulars: c.category, amount: round2(c.amt) })),
       { particulars: 'Total operating expenses', amount: opex, bold: true },
       { particulars: 'NET PROFIT', amount: round2(gross - opex), bold: true },
     ];
-    return { columns: [col('particulars', 'Particulars'), col('amount', 'Amount', 'money')], rows };
+    return {
+      columns: [col('particulars', 'Particulars'), col('amount', 'Amount', 'money')],
+      rows,
+      note: 'Cash-style P&L: purchases are charged in the period bought, not adjusted for opening and closing stock. Figures exclude GST.',
+    };
   },
 
   async 'invoice-aging'(cid, from, to) {
@@ -467,6 +486,12 @@ const REPORTS = {
        WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ? GROUP BY pbi.gst_rate`,
       [cid, from, to]
     );
+    const inRet = await query(
+      `SELECT pri.gst_rate AS rate, -SUM(pri.taxable_amount) AS taxable, -SUM(pri.cgst_amount + pri.sgst_amount + pri.igst_amount) AS tax
+       FROM purchase_return_items pri JOIN purchase_returns pr ON pr.id = pri.return_id
+       WHERE pr.company_id = ? AND pr.status = 'APPROVED' AND pr.return_date BETWEEN ? AND ? GROUP BY pri.gst_rate`,
+      [cid, from, to]
+    );
     const inExp = await query(
       `SELECT gst_rate AS rate, SUM(taxable_amount) AS taxable, SUM(cgst_amount + sgst_amount + igst_amount) AS tax
        FROM expenses WHERE company_id = ? AND itc_eligible = 1 AND expense_date BETWEEN ? AND ? GROUP BY gst_rate`,
@@ -483,6 +508,7 @@ const REPORTS = {
     add(out, 'out');
     add(shipping, 'out');
     add(inBills, 'in');
+    add(inRet, 'in');
     add(inExp, 'in');
     const rows = Array.from(map.values()).sort((a, b) => a.sort - b.sort).map(({ sort, ...r }) => ({ ...r, net: round2(r.out_tax - r.in_tax) }));
     return {

@@ -108,9 +108,11 @@ function GstReports() {
     triggerDownload(header + body, 'techx-gstr2b-reconciliation.csv', 'text/csv;charset=utf-8;');
   };
 
+  const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
   useEffect(() => {
-    apiRequest('/reports/gstr1').then(setData).catch(() => {});
-  }, []);
+    setData(null);
+    apiRequest(`/reports/gstr1?month=${gstMonth}`).then(setData).catch(() => {});
+  }, [gstMonth]);
 
   const exportCsv = async (type) => {
     const csv = await apiRequest(`/reports/export/csv?type=${type}`, { rawText: true });
@@ -118,8 +120,8 @@ function GstReports() {
   };
 
   const exportGstr1Json = async () => {
-    const jsonText = await apiRequest('/reports/gstr1/json', { rawText: true });
-    triggerDownload(jsonText, 'techx-gstr1-export.json', 'application/json;charset=utf-8;');
+    const jsonText = await apiRequest(`/reports/gstr1/json?month=${gstMonth}`, { rawText: true });
+    triggerDownload(jsonText, `gstr1-${gstMonth}.json`, 'application/json;charset=utf-8;');
   };
 
   const exportEinvoiceJson = async () => {
@@ -186,6 +188,14 @@ function GstReports() {
             <Download className="w-4 h-4 text-light-primary" /> {zipBusy ? 'Zipping PDFs...' : 'All PDFs (ZIP)'}
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 font-label text-label-md">
+          Return period
+          <input type="month" value={gstMonth} onChange={(e) => e.target.value && setGstMonth(e.target.value)} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+        </label>
+        <span className="text-body-sm text-light-on-surface-variant">GSTR-1, GSTR-3B, HSN and the JSON export cover only documents dated in this month.</span>
       </div>
 
       <div className="p-4 rounded-lg bg-info-container text-on-info-container flex items-start gap-3 text-body-sm">
@@ -276,6 +286,15 @@ function GstReports() {
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
+              {g3b.table31 && (
+                <>
+                  <tr>
+                    <td className="px-4 py-3.5 text-body-sm text-light-on-surface-variant" colSpan={5}>
+                      3.1(a) taxable value {formatINR(g3b.table31.a_taxable.taxable)} · 3.1(b) zero-rated (exports) {formatINR(g3b.table31.b_zeroRated.taxable)} · 3.1(c) nil / exempt {formatINR(g3b.table31.c_nilExempt.taxable)}
+                    </td>
+                  </tr>
+                </>
+              )}
               <tr>
                 <td className="px-4 py-3.5 font-medium">3.1(a) Outward Taxable Supplies (Output GST)</td>
                 <td className="px-4 py-3.5 text-right tabular-nums">{formatINR(g3b.outward.cgst)}</td>
@@ -284,19 +303,30 @@ function GstReports() {
                 <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatINR(g3b.outward.totalTax)}</td>
               </tr>
               <tr>
-                <td className="px-4 py-3.5 font-medium text-success">4(A) Eligible ITC (Purchase Bills &amp; ITC Expenses)</td>
+                <td className="px-4 py-3.5 font-medium text-success">
+                  4(C) Net ITC (bills &amp; eligible expenses{Number(g3b.itcReversedOnPurchaseReturns || 0) > 0 ? `, less ${formatINR(g3b.itcReversedOnPurchaseReturns)} reversed on purchase returns` : ''})
+                </td>
                 <td className="px-4 py-3.5 text-right tabular-nums text-success">{formatINR(g3b.itc.cgst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums text-success">{formatINR(g3b.itc.sgst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums text-success">{formatINR(g3b.itc.igst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums font-semibold text-success">{formatINR(g3b.itc.totalItc)}</td>
               </tr>
               <tr className="bg-light-surface-container/60">
-                <td className="px-4 py-3.5 font-semibold">6.1 Net Tax Payable (After ITC Offset)</td>
+                <td className="px-4 py-3.5 font-semibold">6.1 Tax payable in cash (after Sec 49 set-off)</td>
                 <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatINR(g3b.netPayable.cgst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatINR(g3b.netPayable.sgst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatINR(g3b.netPayable.igst)}</td>
                 <td className="px-4 py-3.5 text-right tabular-nums font-bold text-light-primary">{formatINR(g3b.netPayable.totalPayable)}</td>
               </tr>
+              {g3b.creditCarriedForward && g3b.creditCarriedForward.total > 0 && (
+                <tr>
+                  <td className="px-4 py-3.5 font-medium">ITC carried forward to next month</td>
+                  <td className="px-4 py-3.5 text-right tabular-nums">{formatINR(g3b.creditCarriedForward.cgst)}</td>
+                  <td className="px-4 py-3.5 text-right tabular-nums">{formatINR(g3b.creditCarriedForward.sgst)}</td>
+                  <td className="px-4 py-3.5 text-right tabular-nums">{formatINR(g3b.creditCarriedForward.igst)}</td>
+                  <td className="px-4 py-3.5 text-right tabular-nums font-semibold">{formatINR(g3b.creditCarriedForward.total)}</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

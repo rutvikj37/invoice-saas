@@ -169,6 +169,10 @@ router.delete('/bills/:id', async (req, res, next) => {
       );
       if (!rows.length) return null;
       const bill = rows[0];
+      const [rets] = await conn.execute(`SELECT return_number FROM purchase_returns WHERE company_id = ? AND bill_id = ? AND status = 'APPROVED'`, [req.company.id, bill.id]);
+      if (rets.length) {
+        throw Object.assign(new Error(`Cancel the purchase returns against this bill first (${rets.map((r) => r.return_number).join(', ')}).`), { status: 409 });
+      }
       if (bill.status === 'APPROVED') {
         const [items] = await conn.execute(`SELECT item_id, qty FROM purchase_bill_items WHERE bill_id = ?`, [bill.id]);
         for (const it of items) {

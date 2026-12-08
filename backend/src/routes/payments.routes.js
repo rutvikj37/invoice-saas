@@ -205,7 +205,7 @@ router.delete('/:id', async (req, res, next) => {
           const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0) - Number(inv.credited_amount || 0)));
           const newPaid = Math.max(0, round2(Number(inv.paid_amount || 0) - payAmt));
           const newBal = Math.min(netTarget, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 ? 'PARTIAL' : 'UNPAID';
+          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 || Number(inv.credited_amount || 0) > 0 ? 'PARTIAL' : 'UNPAID';
           await conn.execute(
             `UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
             [newPaid, newBal, pStatus, inv.id]
@@ -223,7 +223,7 @@ router.delete('/:id', async (req, res, next) => {
           const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0) - Number(bill.returned_amount || 0)));
           const newPaid = Math.max(0, round2(Number(bill.paid_amount || 0) - payAmt));
           const newBal = Math.min(netTarget, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 ? 'PARTIAL' : 'UNPAID';
+          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 || Number(bill.returned_amount || 0) > 0 ? 'PARTIAL' : 'UNPAID';
           await conn.execute(
             `UPDATE purchase_bills SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
             [newPaid, newBal, pStatus, bill.id]
