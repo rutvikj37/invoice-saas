@@ -251,4 +251,28 @@ export async function ensureModulesSchema() {
   await addColumns('payments', [['account_id', 'ADD COLUMN account_id INT NULL']]);
   await addColumns('expenses', [['account_id', 'ADD COLUMN account_id INT NULL']]);
   await addColumns('companies', [['books_start_date', 'ADD COLUMN books_start_date DATE NULL']]);
+
+  // ---------- AI assistant (chat that proposes actions; the user confirms each one) ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS ai_agent_actions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      user_id INT NULL,
+      action_type VARCHAR(40) NOT NULL,
+      method VARCHAR(10) NOT NULL,
+      endpoint VARCHAR(200) NOT NULL,
+      payload_json JSON NOT NULL,
+      preview_json JSON NOT NULL,
+      status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+      result_json JSON NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      done_at DATETIME NULL,
+      INDEX idx_aaa_comp (company_id, status),
+      CONSTRAINT fk_aaa_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+  const usageType = await query(`SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_usage_logs' AND COLUMN_NAME = 'request_type'`);
+  if (usageType.length && !String(usageType[0].t).includes('AGENT_CHAT')) {
+    await query(`ALTER TABLE ai_usage_logs MODIFY request_type ENUM('BILL_SCAN','ASSISTANT','AGENT_CHAT','AGENT_ACTION') NOT NULL`);
+  }
 }

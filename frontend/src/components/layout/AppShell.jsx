@@ -339,7 +339,7 @@ export function AppShell({ children }) {
 
         <NavLink to="/ai-tools" className={navLinkClass}>
           <Sparkles className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>AI Tools</span>}
+          {!collapsed && <span>AI Assistant</span>}
         </NavLink>
 
         {can('billing.manage') && (

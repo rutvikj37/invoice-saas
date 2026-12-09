@@ -3,6 +3,8 @@ import { query } from '../db/pool.js';
 import { requireAuth, requireCompany } from '../middleware/auth.js';
 import { answerAssistantQuery } from '../services/assistantService.js';
 import { recordAiUsage } from '../services/aiTelemetryService.js';
+import { runAgent } from '../services/aiAgentService.js';
+import { env } from '../config/env.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -90,6 +92,104 @@ router.post('/draft-invoice', async (req, res, next) => {
         : [],
       note: 'Draft prepared from your catalog. Review quantities, HSN, and GST before finalizing.',
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------- TechX AI assistant (chat + confirm)
+const AGENT_DAILY_MESSAGES = Number(process.env.AI_AGENT_DAILY_MESSAGES || 60);
+const AGENT_ACTION_CREDITS = 1;
+
+function creditsLeft(sub) {
+  if (!sub || sub.status !== 'ACTIVE' || (sub.expires_at && new Date(sub.expires_at) < new Date())) return 0;
+  return Math.max(0, Number(sub.ai_credits_total || 0) - Number(sub.ai_credits_used || 0));
+}
+
+const ACTION_LINK = {
+  INVOICE: (r) => (r?.invoice?.id ? `/sales/${r.invoice.id}` : '/sales/invoices'),
+  PAYMENT: () => '/payments',
+  EXPENSE: () => '/expenses',
+  PARTY: () => '/parties',
+  ITEM: () => '/items',
+  STOCK: () => '/items/adjustments',
+};
+
+router.post('/agent/chat', async (req, res, next) => {
+  try {
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    if (!history.length || !String(history[history.length - 1]?.text || '').trim()) return res.status(400).json({ error: 'Type a message.' });
+    const [{ cnt }] = await query(
+      `SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE company_id = ? AND request_type = 'AGENT_CHAT' AND created_at >= CURDATE()`,
+      [req.company.id]
+    );
+    if (Number(cnt) >= AGENT_DAILY_MESSAGES) {
+      return res.status(429).json({ error: `Daily limit of ${AGENT_DAILY_MESSAGES} AI messages reached. It resets at midnight.` });
+    }
+    let out;
+    try {
+      out = await runAgent({ company: req.company, user: req.user, history });
+    } catch (err) {
+      await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', status: 'FAILED' });
+      throw err;
+    }
+    await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: out.provider, modelId: out.modelId, totalTokens: out.tokens, creditsUsed: 0 });
+    res.json({ reply: out.reply, actions: out.actions, creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/agent/actions/:id/confirm', async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT * FROM ai_agent_actions WHERE id = ? AND company_id = ? AND user_id = ?`, [req.params.id, req.company.id, req.user.id]);
+    if (!rows.length) return res.status(404).json({ error: 'This suggestion was not found.' });
+    const action = rows[0];
+    if (action.status !== 'PENDING') return res.status(409).json({ error: `This suggestion was already ${action.status.toLowerCase()}.` });
+    if (Date.now() - new Date(action.created_at).getTime() > 24 * 3600 * 1000) return res.status(410).json({ error: 'This suggestion expired. Ask again.' });
+    const sub = req.subscription;
+    if (creditsLeft(sub) < AGENT_ACTION_CREDITS) return res.status(402).json({ error: 'No AI credits left. Buy a top-up under Billing.' });
+    const lock = await query(`UPDATE ai_agent_actions SET status = 'RUNNING' WHERE id = ? AND status = 'PENDING'`, [action.id]);
+    if (!lock.affectedRows) return res.status(409).json({ error: 'This suggestion is already being saved.' });
+
+    // Replay through our own API with the user's credentials so every normal rule applies.
+    const payload = typeof action.payload_json === 'string' ? JSON.parse(action.payload_json) : action.payload_json;
+    let result = {};
+    let status = 500;
+    try {
+      if (action.action_type === 'INVOICE' && payload.docType) {
+        const nx = await fetch(`http://127.0.0.1:${env.port}/api/sales/next-number?docType=${payload.docType}&date=${payload.invoiceDate}`, {
+          headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id) },
+        }).then((r) => r.json()).catch(() => ({}));
+        if (nx.invoiceNumber) payload.invoiceNumber = nx.invoiceNumber;
+      }
+      const r = await fetch(`http://127.0.0.1:${env.port}/api${action.endpoint}`, {
+        method: action.method,
+        headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      status = r.status;
+      result = await r.json().catch(() => ({}));
+    } catch (err) {
+      result = { error: err.message };
+    }
+    if (status >= 300) {
+      await query(`UPDATE ai_agent_actions SET status = 'FAILED', result_json = ?, done_at = NOW() WHERE id = ?`, [JSON.stringify(result || {}), action.id]);
+      return res.status(status >= 400 && status < 500 ? status : 502).json({ error: result?.error || 'Could not save this.' });
+    }
+    await query(`UPDATE ai_agent_actions SET status = 'DONE', result_json = ?, done_at = NOW() WHERE id = ?`, [JSON.stringify(result || {}), action.id]);
+    if (sub?.id) await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [AGENT_ACTION_CREDITS, sub.id]);
+    await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_ACTION', provider: 'ledger', creditsUsed: AGENT_ACTION_CREDITS });
+    res.json({ success: true, link: (ACTION_LINK[action.action_type] || (() => null))(result), creditsRemaining: Math.max(0, creditsLeft(sub) - AGENT_ACTION_CREDITS) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/agent/actions/:id/cancel', async (req, res, next) => {
+  try {
+    await query(`UPDATE ai_agent_actions SET status = 'CANCELLED', done_at = NOW() WHERE id = ? AND company_id = ? AND user_id = ? AND status = 'PENDING'`, [req.params.id, req.company.id, req.user.id]);
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
