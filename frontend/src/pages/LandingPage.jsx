@@ -188,7 +188,7 @@ export function LandingPage() {
     default_ai_pages: 100,
   });
   const [plans, setPlans] = useState([
-    { code: 'PLAN_6M', name: '6 Months', months: 6, priceInr: 2499, aiCredits: 50, popular: true, gstPct: 18, durationLabel: '6 months', perMonthInr: 417, savingsPct: 0, badge: 'Most popular' },
+    { code: 'PLAN_6M', name: '6 Months', months: 6, priceInr: 2499, aiCredits: 100, popular: true, gstPct: 18, durationLabel: '6 months', perMonthInr: 417, savingsPct: 0, badge: 'Most popular' },
     { code: 'PLAN_12M', name: 'Yearly', months: 12, priceInr: 3999, aiCredits: 100, popular: false, gstPct: 18, durationLabel: '1 year', perMonthInr: 333, savingsPct: 20, badge: 'Save 20%' },
   ]);
   const [selectedPlanCode, setSelectedPlanCode] = useState('');
@@ -662,9 +662,11 @@ export function LandingPage() {
               </ul>
 
               <div className="mb-2.5 sm:mb-3 inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#0B1B3F]/45 border border-white/20 rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5">
-                <span className="text-xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
-                  ₹{regularLabel}
-                </span>
+                {regularPrice > effectiveBasePrice && (
+                  <span className="text-xl sm:text-[28px] font-extrabold text-[#FCA5A5] line-through decoration-[#EF4444] decoration-[3px] tabular-nums">
+                    ₹{regularLabel}
+                  </span>
+                )}
                 <div className="flex items-baseline gap-1">
                   <span
                     className="text-[28px] sm:text-[40px] font-extrabold leading-none text-[#FACC15] tabular-nums"
@@ -1293,38 +1295,37 @@ export function LandingPage() {
               >
                 Simple plans. Everything included.
               </h2>
-              <div className="flex justify-center mb-8">
-                <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#991B1B] shadow-xs">
-                  <span className="inline-flex items-center gap-1.5 uppercase tracking-wide font-extrabold">
-                    <span className="w-2 h-2 rounded-full bg-[#DC2626] animate-ping shrink-0" />
-                    Offer Ends In:
-                  </span>
-                  <span className="inline-flex items-center gap-1 tabular-nums font-extrabold">
-                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.d}d</span>
-                    <span>:</span>
-                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.h}h</span>
-                    <span>:</span>
-                    <span className="bg-[#991B1B] text-white px-2 py-0.5 rounded-md">{countdown.m}m</span>
-                    <span>:</span>
-                    <span className="bg-[#DC2626] text-white px-2 py-0.5 rounded-md">{countdown.s}s</span>
-                  </span>
-                  <span className="text-[#7F1D1D] font-semibold">· Today's price ends at midnight</span>
-                </div>
-              </div>
+              <p className="text-center text-[15px] sm:text-lg text-[#4B5875] mb-9 sm:mb-10">
+                Every feature in both plans · 7-day refund guarantee
+              </p>
             </Reveal>
 
             <Reveal>
               <div
-                className="bg-white border-[3px] border-[#1D4ED8] rounded-[28px] p-6 sm:p-9 relative"
+                className="bg-white border-2 border-[#1D4ED8] rounded-[28px] overflow-hidden relative"
                 style={{ boxShadow: '0 30px 70px rgba(29,78,216,0.15)' }}
               >
-                <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-[#FACC15] text-[#0B1B3F] font-extrabold text-[13px] px-4 py-1.5 rounded-full whitespace-nowrap">
-                  LAUNCH OFFER
+                {/* Offer header: label + live countdown in one band */}
+                <div className="bg-gradient-to-r from-[#0B1B3F] via-[#1E3A8A] to-[#0B1B3F] text-white px-5 sm:px-9 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="bg-[#FACC15] text-[#0B1B3F] font-extrabold text-[11px] sm:text-xs tracking-wider px-2.5 py-1 rounded-full">LAUNCH OFFER</span>
+                    <span className="text-sm sm:text-[15px] font-semibold text-white/90">Today&apos;s price ends at midnight</span>
+                  </div>
+                  <div className="flex items-center gap-1.5" aria-label={`Offer ends in ${countdown.d} days ${countdown.h} hours ${countdown.m} minutes`}>
+                    {[[countdown.d, 'days'], [countdown.h, 'hrs'], [countdown.m, 'min'], [countdown.s, 'sec']].map(([v, unit], i) => (
+                      <div key={unit} className={`min-w-[46px] rounded-lg px-1.5 py-1 text-center ${i === 3 ? 'bg-[#FACC15] text-[#0B1B3F]' : 'bg-white/12 border border-white/20'}`}>
+                        <div className="text-lg sm:text-xl font-extrabold leading-none tabular-nums">{v}</div>
+                        <div className={`text-[9px] uppercase tracking-wider mt-0.5 ${i === 3 ? 'text-[#0B1B3F]/70' : 'text-white/60'}`}>{unit}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                <div role="radiogroup" aria-label="Choose a plan" className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 mt-2">
+                <div className="p-5 sm:p-9">
+                <div role="radiogroup" aria-label="Choose a plan" className={`grid gap-3 sm:gap-4 mb-7 ${plans.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
                   {plans.map((p) => {
                     const on = p.code === selPlan.code;
+                    const full = Math.round(refPerMonth * p.months);
                     return (
                       <button
                         key={p.code}
@@ -1332,16 +1333,30 @@ export function LandingPage() {
                         role="radio"
                         aria-checked={on}
                         onClick={() => choosePlan(p.code)}
-                        className={`relative rounded-2xl border-2 px-2 sm:px-4 pt-4 pb-3 text-center transition-colors cursor-pointer ${on ? 'border-[#1D4ED8] bg-[#EFF6FF]' : 'border-[#DCE6FF] bg-white hover:border-[#93C5FD]'}`}
+                        className={`relative rounded-2xl border-2 p-3.5 sm:p-5 text-left transition-all cursor-pointer ${on ? 'border-[#1D4ED8] bg-[#EFF6FF] shadow-[0_8px_24px_rgba(29,78,216,0.18)]' : 'border-[#DCE6FF] bg-white hover:border-[#93C5FD]'}`}
                       >
                         {p.badge && (
-                          <span className={`absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase ${p.popular ? 'bg-[#FACC15] text-[#0B1B3F]' : 'bg-[#16A34A] text-white'}`}>
+                          <span className={`absolute -top-2.5 right-3 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase ${p.popular ? 'bg-[#FACC15] text-[#0B1B3F]' : 'bg-[#16A34A] text-white'}`}>
                             {p.badge}
                           </span>
                         )}
-                        <div className="text-[13px] sm:text-base font-bold text-[#0B1B3F]">{p.name}</div>
-                        <div className="text-[20px] sm:text-[28px] font-extrabold text-[#1D4ED8] tabular-nums leading-tight">₹{Number(p.priceInr).toLocaleString('en-IN')}</div>
-                        <div className="text-[11px] sm:text-xs text-[#4B5875]">{p.durationLabel}{p.months > 1 ? ` · ₹${p.perMonthInr}/mo` : ''}</div>
+                        <div className="flex items-center gap-2">
+                          <span className={`w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center shrink-0 ${on ? 'border-[#1D4ED8]' : 'border-[#94A3B8]'}`}>
+                            {on && <span className="w-2 h-2 rounded-full bg-[#1D4ED8]" />}
+                          </span>
+                          <span className="text-sm sm:text-base font-bold text-[#0B1B3F]">{p.name}</span>
+                        </div>
+                        <div className="mt-2.5 flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-[24px] sm:text-[32px] font-extrabold text-[#0B1B3F] tabular-nums leading-none" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                            ₹{Number(p.priceInr).toLocaleString('en-IN')}
+                          </span>
+                          {p.savingsPct > 0 && full > p.priceInr && (
+                            <span className="text-xs sm:text-sm text-[#64748B] line-through tabular-nums">₹{full.toLocaleString('en-IN')}</span>
+                          )}
+                        </div>
+                        <div className="text-xs sm:text-sm text-[#4B5875] mt-1">
+                          {p.durationLabel} · <b className="text-[#1D4ED8]">₹{p.perMonthInr}/mo</b>
+                        </div>
                       </button>
                     );
                   })}
@@ -1352,10 +1367,10 @@ export function LandingPage() {
                     'Unlimited GST & non-GST invoices',
                     'AI bill scanning (1 image = 1 credit)',
                     'Tally Prime XML, e-Invoice IRN & E-Way Bill JSON',
-                    'Bulk finalized invoice PDFs (ZIP download)',
+                    'GSTR-1, GSTR-3B & 1-click GSTR-2B reconciliation',
+                    'Balance Sheet, Trading P&L & cash / bank book',
                     'Dynamic UPI Scan-to-Pay QR & WhatsApp share',
                     'TDS (194C/194J/194H) & TCS support',
-                    'GSTR-1 JSON & 1-click GSTR-2B reconciliation',
                     'Recurring billing, inventory & multi-user roles',
                   ].map((item, idx) => (
                     <li key={idx} className="flex gap-2.5 items-center">
@@ -1365,43 +1380,41 @@ export function LandingPage() {
                   ))}
                 </ul>
 
-                <div className="mt-4 bg-[#FEF9C3] rounded-xl px-3.5 py-3 text-[15px]">
-                  <b className="text-[#854D0E]">BONUS</b> Free onboarding, WhatsApp support &amp; <b>free data migration from Tally or your old software</b> — don&apos;t worry about your old data.
+                <div className="mt-5 bg-[#FEF9C3] border border-[#FDE68A] rounded-xl px-3.5 py-3 text-[15px]">
+                  <b className="text-[#854D0E]">BONUS</b> Free onboarding, WhatsApp support &amp; <b>free data migration from Tally or your old software</b>.
                 </div>
 
-                <div className="border-t border-dashed border-[#C9D6F2] my-6" />
-
-                <div className="flex flex-wrap items-center justify-between gap-4 bg-[#EFF6FF] border-2 border-[#1D4ED8]/30 rounded-2xl p-4 sm:p-5">
+                {/* You pay today */}
+                <div className="mt-6 rounded-2xl border-2 border-[#1D4ED8]/25 bg-gradient-to-br from-[#EFF6FF] to-white p-4 sm:p-5 flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-3 mb-2">
-                      <span className="text-2xl sm:text-3xl font-extrabold text-[#64748B] line-through decoration-[#DC2626] decoration-[3px] tabular-nums">
-                        {savePct ? `₹${regularLabel}` : ''}
-                      </span>
-                      {savePct > 0 && (
-                        <span className="bg-[#DC2626] text-white text-xs font-extrabold uppercase tracking-wide px-3 py-1 rounded-full">
-                          Save {savePct}%
-                        </span>
-                      )}
-                    </div>
-                    <div className="inline-flex items-baseline gap-2 bg-[#FEF08A]/70 border border-[#FACC15] rounded-xl px-3.5 py-2">
-                      {appliedPromo && (
-                        <span className="text-lg sm:text-xl font-bold text-[#64748B] line-through tabular-nums">
-                          ₹{basePriceLabel}
-                        </span>
-                      )}
+                    <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-[#4B5875] mb-1">You pay today · {selPlan.name}</div>
+                    <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="text-[44px] sm:text-[56px] font-extrabold leading-none tabular-nums text-[#1D4ED8]" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                         ₹{effectivePriceLabel}
                       </span>
                       <span className="text-lg sm:text-xl font-extrabold text-[#0B1B3F]">/{perLong}</span>
+                      {(savePct > 0 || appliedPromo) && (
+                        <span className="text-lg sm:text-xl font-bold text-[#94A3B8] line-through decoration-[#DC2626] decoration-2 tabular-nums">
+                          ₹{appliedPromo && !savePct ? basePriceLabel : regularLabel}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-2 tabular-nums font-medium">
-                      + {gstPct}% GST · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
+                    <div className="text-sm sm:text-[15px] text-[#4B5875] mt-2 tabular-nums">
+                      + {gstPct}% GST (ITC claimable) · just <b className="text-[#0B1B3F]">₹{monthlyEq}/month</b>
                     </div>
                   </div>
-                  <div className="bg-[#DCFCE7] text-[#166534] font-bold rounded-xl px-4 py-2.5 text-sm sm:text-[15px] border border-[#BBF7D0]">
-                    {appliedPromo
-                      ? `Promo ${appliedPromo.code} Active · Extra ₹${appliedPromo.discountInr} Off`
-                      : `${selPlan.name} plan · ${selPlan.aiCredits} AI credits`}
+                  <div className="flex flex-col items-start sm:items-end gap-1.5">
+                    {savePct > 0 && (
+                      <span className="bg-[#DC2626] text-white text-xs sm:text-sm font-extrabold uppercase tracking-wide px-3 py-1 rounded-full">
+                        You save {savePct}%
+                      </span>
+                    )}
+                    {appliedPromo && (
+                      <span className="bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0] text-xs sm:text-sm font-bold px-3 py-1 rounded-full">
+                        {appliedPromo.code}: extra ₹{appliedPromo.discountInr} off
+                      </span>
+                    )}
+                    <span className="text-xs text-[#4B5875]">{selPlan.aiCredits} AI credits included</span>
                   </div>
                 </div>
 
@@ -1512,6 +1525,7 @@ export function LandingPage() {
                     <b className="text-base">Zero-risk guarantee.</b> Use it for 7 days. Not happy? Read our{' '}
                     <Link to="/refund" className="text-[#1D4ED8] font-semibold underline">7-day refund policy</Link>.
                   </p>
+                </div>
                 </div>
               </div>
             </Reveal>

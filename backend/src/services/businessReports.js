@@ -1,6 +1,7 @@
 import { query } from '../db/pool.js';
 import { round2 } from './gstEngine.js';
 import { DOC_TITLES, SALES_DOC_SQL } from './docTypes.js';
+import { accountBalances, accountStatement, balanceSheet, tradingProfit } from './accountsService.js';
 
 /**
  * Business report catalog (Moon-Invoice-style). Every report returns
@@ -12,7 +13,11 @@ export const REPORT_CATALOG = [
     { key: 'summary', title: 'Summary Report' },
     { key: 'quarters', title: 'Quarters Report' },
     { key: 'profit-by-product', title: 'Profit by Product Report' },
-    { key: 'profit-loss', title: 'Profit & Loss' },
+    { key: 'profit-loss', title: 'Trading and Profit & Loss' },
+  ] },
+  { group: 'Accounts', reports: [
+    { key: 'balance-sheet', title: 'Balance Sheet' },
+    { key: 'cash-bank', title: 'Cash & Bank Book' },
   ] },
   { group: 'Sales', reports: [
     { key: 'invoice-aging', title: 'Invoice Aging Report' },
@@ -188,32 +193,62 @@ const REPORTS = {
   },
 
   async 'profit-loss'(cid, from, to) {
-    const { s, cn, dn } = await salesTotals(cid, from, to);
-    const { b } = await purchaseTotals(cid, from, to);
-    const cats = await query(`SELECT category, SUM(taxable_amount) AS amt FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ? GROUP BY category ORDER BY amt DESC`, [cid, from, to]);
-    const netIncome = round2(Number(s.taxable) + Number(dn.taxable) - Number(cn.taxable));
-    const gross = round2(netIncome - Number(b.taxable));
-    const opex = round2(cats.reduce((a, c) => a + Number(c.amt || 0), 0));
+    const t = await tradingProfit(cid, from, to);
     const rows = [
-      { particulars: 'INCOME', amount: null, section: true },
-      { particulars: 'Sales', amount: Number(s.taxable) },
-      { particulars: 'Debit notes', amount: Number(dn.taxable) },
-      { particulars: 'Less: returns (credit notes)', amount: -Number(cn.taxable) },
-      { particulars: 'Net income', amount: netIncome, bold: true },
-      { particulars: 'COST OF SALES', amount: null, section: true },
-      { particulars: 'Purchases', amount: b.gross_taxable },
-      { particulars: 'Less: purchase returns', amount: -b.returns_taxable },
-      { particulars: 'Net purchases', amount: Number(b.taxable) },
-      { particulars: 'Gross profit', amount: gross, bold: true },
-      { particulars: 'OPERATING EXPENSES', amount: null, section: true },
-      ...cats.map((c) => ({ particulars: c.category, amount: round2(c.amt) })),
-      { particulars: 'Total operating expenses', amount: opex, bold: true },
-      { particulars: 'NET PROFIT', amount: round2(gross - opex), bold: true },
+      { particulars: 'TRADING ACCOUNT', amount: null, section: true },
+      { particulars: 'Sales', amount: t.sales },
+      { particulars: 'Add: debit notes', amount: t.debitNotes },
+      { particulars: 'Less: sales returns / credit notes', amount: -t.creditNotes },
+      { particulars: 'Net sales', amount: t.netSales, bold: true },
+      { particulars: 'Opening stock', amount: t.openingStock },
+      { particulars: 'Add: purchases', amount: t.purchases },
+      { particulars: 'Less: purchase returns', amount: -t.purchaseReturns },
+      { particulars: 'Less: closing stock', amount: -t.closingStock },
+      { particulars: 'Cost of goods sold', amount: t.cogs, bold: true },
+      { particulars: 'Gross profit', amount: t.grossProfit, bold: true },
+      { particulars: 'PROFIT & LOSS ACCOUNT', amount: null, section: true },
+      ...t.expenseLines.map((c) => ({ particulars: c.category, amount: c.amount })),
+      { particulars: 'Total expenses', amount: t.expenses, bold: true },
+      { particulars: t.netProfit >= 0 ? 'NET PROFIT' : 'NET LOSS', amount: t.netProfit, bold: true },
     ];
     return {
       columns: [col('particulars', 'Particulars'), col('amount', 'Amount', 'money')],
       rows,
-      note: 'Cash-style P&L: purchases are charged in the period bought, not adjusted for opening and closing stock. Figures exclude GST.',
+      note: 'Figures exclude GST (shipping and round-off are included in sales / purchases). Stock is valued at each item’s purchase price; stock written off through adjustments shows up as a lower closing stock.',
+    };
+  },
+
+  async 'balance-sheet'(cid, from, to) {
+    const bs = await balanceSheet(cid, to);
+    const side = (title, groups, total) => [
+      { particulars: title, amount: null, section: true },
+      ...groups.filter((g) => g.lines.length).flatMap((g) => [
+        { particulars: g.group, amount: round2(g.lines.reduce((t, l) => t + Number(l.amount || 0), 0)), bold: true },
+        ...g.lines.map((l) => ({ particulars: `   ${l.name}`, amount: l.amount })),
+      ]),
+      { particulars: `Total ${title.toLowerCase()}`, amount: total, bold: true },
+    ];
+    return {
+      columns: [col('particulars', `Balance Sheet as on ${to}`), col('amount', 'Amount', 'money')],
+      rows: [...side('LIABILITIES & CAPITAL', bs.liabilities, bs.totalLiabilities), ...side('ASSETS', bs.assets, bs.totalAssets)],
+      note: Math.abs(bs.difference) >= 0.01
+        ? `Shown as on the "to" date. A difference of ₹${Math.abs(bs.difference).toLocaleString('en-IN')} comes from incomplete opening balances — fill them in under Accounts → Opening balances.`
+        : 'Shown as on the "to" date. Assets and liabilities agree.',
+    };
+  },
+
+  async 'cash-bank'(cid, from, to) {
+    const accounts = (await accountBalances(cid, to)).filter((a) => a.kind === 'CASH' || a.kind === 'BANK');
+    const rows = [];
+    for (const a of accounts) {
+      const st = await accountStatement(cid, a.id, from, to);
+      rows.push({ account: a.name, opening: st.opening, inflow: st.totalIn, outflow: st.totalOut, closing: st.closing });
+    }
+    return {
+      columns: [col('account', 'Account'), col('opening', 'Opening', 'money'), col('inflow', 'Money in', 'money'), col('outflow', 'Money out', 'money'), col('closing', 'Closing', 'money')],
+      rows,
+      totals: sumBy(rows, ['opening', 'inflow', 'outflow', 'closing']),
+      note: 'Open Accounts in the sidebar for the full day-by-day book of each account.',
     };
   },
 

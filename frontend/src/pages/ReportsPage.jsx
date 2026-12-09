@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Download, FileCode2, FileJson, FileUp, Info } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
@@ -15,9 +16,14 @@ function triggerDownload(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
-function GstReports() {
+const GST_TABS = ['GSTR1', 'GSTR3B', 'GSTR2B', 'HSN', 'SALES', 'PURCHASES'];
+
+function GstReports({ initialTab = 'GSTR1' }) {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('GSTR1'); // GSTR1 | GSTR3B | GSTR2B | HSN | SALES | PURCHASES
+  const [tab, setTab] = useState(GST_TABS.includes(initialTab) ? initialTab : 'GSTR1'); // GSTR1 | GSTR3B | GSTR2B | HSN | SALES | PURCHASES
+  useEffect(() => {
+    if (GST_TABS.includes(initialTab)) setTab(initialTab);
+  }, [initialTab]);
   const [g2bFrom, setG2bFrom] = useState('');
   const [g2bTo, setG2bTo] = useState('');
   const [g2bBusy, setG2bBusy] = useState(false);
@@ -585,13 +591,16 @@ function GstReports() {
 
 
 export function ReportsPage() {
-  const [view, setView] = useState('BUSINESS');
+  // Sidebar links open a specific screen: ?view=gst&tab=GSTR1 | GSTR3B | GSTR2B, ?view=business&report=balance-sheet
+  const [params, setParams] = useSearchParams();
+  const view = String(params.get('view') || 'business').toUpperCase() === 'GST' ? 'GST' : 'BUSINESS';
+  const setView = (v) => setParams(v === 'GST' ? { view: 'gst' } : { view: 'business' });
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
         <div>
           <h1 className="font-headline text-headline-lg">Reports</h1>
-          <p className="text-body-md text-light-on-surface-variant">22 business reports plus GST returns (GSTR-1, GSTR-3B, HSN) and Tally / portal exports.</p>
+          <p className="text-body-md text-light-on-surface-variant">Business reports, Balance Sheet, Trading P&L, cash & bank book, plus GST returns (GSTR-1, GSTR-3B, GSTR-2B, HSN) and Tally / portal exports.</p>
         </div>
         <div className="inline-flex rounded-md bg-light-surface-container p-1 text-label-md" role="tablist">
           {[['BUSINESS', 'Business reports'], ['GST', 'GST returns & exports']].map(([v, l]) => (
@@ -599,7 +608,7 @@ export function ReportsPage() {
           ))}
         </div>
       </div>
-      {view === 'BUSINESS' ? <BusinessReports /> : <GstReports />}
+      {view === 'BUSINESS' ? <BusinessReports initialReport={params.get('report') || 'summary'} /> : <GstReports initialTab={String(params.get('tab') || 'GSTR1').toUpperCase()} />}
     </div>
   );
 }

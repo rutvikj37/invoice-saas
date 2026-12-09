@@ -211,4 +211,44 @@ export async function ensureModulesSchema() {
       CONSTRAINT fk_pa_pay FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
     ) ENGINE=InnoDB
   `);
+
+  // ---------- Accounts: cash / bank / capital / loans / assets, opening balances, money entries ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS ledger_accounts (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      kind VARCHAR(20) NOT NULL,
+      opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      is_default TINYINT(1) NOT NULL DEFAULT 0,
+      account_no VARCHAR(40) NULL,
+      notes VARCHAR(255) NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_la_comp (company_id, kind),
+      CONSTRAINT fk_la_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS account_entries (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      entry_date DATE NOT NULL,
+      entry_type VARCHAR(30) NOT NULL DEFAULT 'OTHER',
+      from_account_id INT NOT NULL,
+      to_account_id INT NOT NULL,
+      amount DECIMAL(14,2) NOT NULL,
+      reference_no VARCHAR(80) NULL,
+      narration VARCHAR(255) NULL,
+      created_by INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_ae_comp (company_id, entry_date),
+      CONSTRAINT fk_ae_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+      CONSTRAINT fk_ae_from FOREIGN KEY (from_account_id) REFERENCES ledger_accounts(id) ON DELETE RESTRICT,
+      CONSTRAINT fk_ae_to FOREIGN KEY (to_account_id) REFERENCES ledger_accounts(id) ON DELETE RESTRICT
+    ) ENGINE=InnoDB
+  `);
+  await addColumns('payments', [['account_id', 'ADD COLUMN account_id INT NULL']]);
+  await addColumns('expenses', [['account_id', 'ADD COLUMN account_id INT NULL']]);
+  await addColumns('companies', [['books_start_date', 'ADD COLUMN books_start_date DATE NULL']]);
 }

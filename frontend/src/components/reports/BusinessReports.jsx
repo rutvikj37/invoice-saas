@@ -45,10 +45,13 @@ function cellValue(col, v) {
   return String(v);
 }
 
-export function BusinessReports() {
+export function BusinessReports({ initialReport = 'summary' }) {
   const { company, user } = useAuth();
   const [catalog, setCatalog] = useState([]);
-  const [active, setActive] = useState('summary');
+  const [active, setActive] = useState(initialReport);
+  useEffect(() => {
+    if (initialReport) setActive(initialReport);
+  }, [initialReport]);
   const [preset, setPreset] = useState('THIS_FY');
   const [range, setRange] = useState(presetRange('THIS_FY'));
   const [report, setReport] = useState(null);

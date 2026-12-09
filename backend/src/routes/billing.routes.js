@@ -123,7 +123,7 @@ async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
 }
 
 export const DEFAULT_PLANS = [
-  { code: 'PLAN_6M', name: '6 Months', months: 6, days: 182, priceInr: 2499, aiCredits: 50, enabled: true, popular: true },
+  { code: 'PLAN_6M', name: '6 Months', months: 6, days: 182, priceInr: 2499, aiCredits: 100, enabled: true, popular: true },
   { code: 'PLAN_12M', name: 'Yearly', months: 12, days: 365, priceInr: 3999, aiCredits: 100, enabled: true, popular: false },
 ];
 

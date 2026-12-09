@@ -39,6 +39,8 @@ export function AppShell({ children }) {
   const { user, company, companies, subscription, logout, can, switchCompany, role } = useAuth();
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
   const [itemsOpen, setItemsOpen] = useState(true);
+  const [gstOpen, setGstOpen] = useState(true);
+  const [accountsOpen, setAccountsOpen] = useState(true);
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -131,6 +133,17 @@ export function AppShell({ children }) {
         ? 'bg-light-primary-container/70 text-light-primary font-medium'
         : 'text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface'
     }`;
+
+  // Reports sub-links share /reports; match on ?view / ?tab / ?report.
+  const reportsActive = (view, key) => {
+    if (location.pathname !== '/reports') return false;
+    const q = new URLSearchParams(location.search);
+    const v = (q.get('view') || 'business').toLowerCase();
+    if (v !== view) return false;
+    if (view === 'gst') return (q.get('tab') || 'GSTR1').toUpperCase() === key;
+    if (key) return q.get('report') === key;
+    return q.get('report') !== 'profit-loss';
+  };
 
   const salesDocActive = (listPath, docTypes = []) => {
     if (location.pathname.startsWith(listPath)) return true;
@@ -264,10 +277,50 @@ export function AppShell({ children }) {
         </NavLink>
 
         {can('reports.view') && (
-          <NavLink to="/reports" className={navLinkClass}>
-            <BarChart3 className="w-4 h-4 shrink-0" />
-            {!collapsed && <span>GST & Reports</span>}
-          </NavLink>
+          <div className="flex flex-col">
+            <button
+              type="button"
+              onClick={() => setGstOpen((o) => !o)}
+              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+            >
+              <span className="flex items-center gap-3">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                {!collapsed && <span>GST Returns</span>}
+              </span>
+              {!collapsed && (gstOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+            </button>
+            {!collapsed && gstOpen && (
+              <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+                {[['GSTR1', 'GSTR-1 (sales)'], ['GSTR3B', 'GSTR-3B (summary)'], ['GSTR2B', 'GSTR-2B (ITC match)'], ['HSN', 'HSN summary']].map(([tab, label]) => (
+                  <NavLink key={tab} to={`/reports?view=gst&tab=${tab}`} className={() => subLinkClass({ isActive: reportsActive('gst', tab) })}>{label}</NavLink>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {can('reports.view') && (
+          <div className="flex flex-col">
+            <button
+              type="button"
+              onClick={() => setAccountsOpen((o) => !o)}
+              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-lg"
+            >
+              <span className="flex items-center gap-3">
+                <BarChart3 className="w-4 h-4 shrink-0" />
+                {!collapsed && <span>Accounts & Reports</span>}
+              </span>
+              {!collapsed && (accountsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />)}
+            </button>
+            {!collapsed && accountsOpen && (
+              <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
+                <NavLink to="/accounts/balance-sheet" className={subLinkClass}>Balance Sheet</NavLink>
+                <NavLink to="/reports?view=business&report=profit-loss" className={() => subLinkClass({ isActive: reportsActive('business', 'profit-loss') })}>Trading P&L</NavLink>
+                <NavLink to="/accounts" end className={subLinkClass}>Cash, Bank & Opening</NavLink>
+                <NavLink to="/reports?view=business" className={() => subLinkClass({ isActive: reportsActive('business', null) })}>All Reports</NavLink>
+              </div>
+            )}
+          </div>
         )}
 
         {can('purchases.write') && (

@@ -14,6 +14,7 @@ import purchasesRoutes from './routes/purchases.routes.js';
 import purchaseReturnsRoutes from './routes/purchaseReturns.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import customFieldsRoutes from './routes/customFields.routes.js';
+import accountsRoutes from './routes/accounts.routes.js';
 import paymentsRoutes from './routes/payments.routes.js';
 import expensesRoutes from './routes/expenses.routes.js';
 import reportsRoutes from './routes/reports.routes.js';
@@ -59,6 +60,7 @@ app.use('/api/imports', importsRoutes);
 app.use('/api/purchase-returns', purchaseReturnsRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/custom-fields', customFieldsRoutes);
+app.use('/api/accounts', accountsRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error('[API Error]', err);
