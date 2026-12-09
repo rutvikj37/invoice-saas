@@ -32,6 +32,12 @@ export async function ensureModulesSchema() {
   if (si.get('doc_type') && !si.get('doc_type').includes("'SALES_ORDER'")) {
     await query(`ALTER TABLE sales_invoices MODIFY COLUMN doc_type ENUM(${SALES_DOC_ENUM.map((v) => `'${v}'`).join(', ')}) NOT NULL DEFAULT 'TAX_INVOICE'`);
   }
+  await addColumns('expenses', [
+    ['reverse_charge', 'ADD COLUMN reverse_charge TINYINT(1) NOT NULL DEFAULT 0'],
+  ]);
+  await addColumns('payments', [
+    ['advance_gst_rate', 'ADD COLUMN advance_gst_rate DECIMAL(5,2) NULL'],
+  ]);
   await addColumns('sales_invoices', [
     ['returns_stock', 'ADD COLUMN returns_stock TINYINT(1) NOT NULL DEFAULT 0'],
     ['against_invoice_id', 'ADD COLUMN against_invoice_id INT NULL'],
@@ -253,6 +259,33 @@ export async function ensureModulesSchema() {
   await addColumns('companies', [['books_start_date', 'ADD COLUMN books_start_date DATE NULL']]);
 
   // ---------- AI assistant (chat that proposes actions; the user confirms each one) ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS bank_reconciliations (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      account_id INT NOT NULL,
+      source VARCHAR(12) NOT NULL,
+      source_id INT NOT NULL,
+      bank_date DATE NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_br_src (company_id, source, source_id),
+      INDEX idx_br_acc (company_id, account_id),
+      CONSTRAINT fk_br_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS credit_note_applications (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      credit_note_id INT NOT NULL,
+      sales_invoice_id INT NOT NULL,
+      amount DECIMAL(14,2) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_cna_cn (credit_note_id),
+      INDEX idx_cna_inv (sales_invoice_id),
+      CONSTRAINT fk_cna_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
   await query(`
     CREATE TABLE IF NOT EXISTS ai_agent_actions (
       id INT AUTO_INCREMENT PRIMARY KEY,

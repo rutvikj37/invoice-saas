@@ -240,6 +240,12 @@ router.get('/gstr1', async (req, res, next) => {
       [cid, period.from, period.to]
     );
 
+    // Table 3.1(d): inward supplies on reverse charge — tax we pay in cash (ITC cannot be used for it).
+    const [rcm] = await query(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(taxable_amount), 0) AS taxable, COALESCE(SUM(cgst_amount), 0) AS cgst, COALESCE(SUM(sgst_amount), 0) AS sgst, COALESCE(SUM(igst_amount), 0) AS igst
+       FROM expenses WHERE company_id = ? AND reverse_charge = 1 AND expense_date BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
+    );
     const r2 = (n) => Math.round(n * 100) / 100;
     const itcCgst = r2(purchaseRegister.reduce((a, p) => a + Number(p.cgst_total || 0), 0) + Number(expenseItc.cgst || 0) - Number(returnItc.cgst || 0));
     const itcSgst = r2(purchaseRegister.reduce((a, p) => a + Number(p.sgst_total || 0), 0) + Number(expenseItc.sgst || 0) - Number(returnItc.sgst || 0));
@@ -253,6 +259,38 @@ router.get('/gstr1', async (req, res, next) => {
       cgst: r2(summary.cgst), sgst: r2(summary.sgst), igst: r2(summary.igst - zeroRated.igst),
     };
 
+    // Table 11A / 11B: GST on advances received for services (tax-inclusive), and its
+    // reversal when the advance is adjusted against an invoice in the period.
+    const advTax = (amount, rate) => (Number(amount) * Number(rate)) / (100 + Number(rate));
+    const advRows = await query(
+      `SELECT p.amount, p.advance_gst_rate AS rate, pt.state_code FROM payments p JOIN parties pt ON pt.id = p.party_id
+       WHERE p.company_id = ? AND p.advance_gst_rate > 0 AND p.payment_date BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
+    );
+    const adjRows = await query(
+      `SELECT a.amount, p.advance_gst_rate AS rate, pt.state_code FROM payment_allocations a
+       JOIN payments p ON p.id = a.payment_id JOIN parties pt ON pt.id = p.party_id
+       WHERE a.company_id = ? AND p.advance_gst_rate > 0 AND a.allocated_on BETWEEN ? AND ?`,
+      [cid, period.from, period.to]
+    );
+    const [co] = await query(`SELECT state_code FROM companies WHERE id = ?`, [cid]);
+    const split = (list) => {
+      const t = { amount: 0, cgst: 0, sgst: 0, igst: 0 };
+      for (const r of list) {
+        const tax = advTax(r.amount, r.rate);
+        t.amount += Number(r.amount);
+        if (!r.state_code || String(r.state_code) === String(co?.state_code)) { t.cgst += tax / 2; t.sgst += tax / 2; } else t.igst += tax;
+      }
+      return { amount: r2(t.amount), cgst: r2(t.cgst), sgst: r2(t.sgst), igst: r2(t.igst) };
+    };
+    const adv11a = split(advRows);
+    const adv11b = split(adjRows);
+    const advNet = { cgst: r2(adv11a.cgst - adv11b.cgst), sgst: r2(adv11a.sgst - adv11b.sgst), igst: r2(adv11a.igst - adv11b.igst) };
+    // Net advance tax is an ordinary outward liability (ITC can be used), so it joins 3.1(a) before set-off.
+    set31a.cgst = r2(set31a.cgst + advNet.cgst);
+    set31a.sgst = r2(set31a.sgst + advNet.sgst);
+    set31a.igst = r2(set31a.igst + advNet.igst);
+
     // Set-off as per Sec 49: IGST credit first against IGST, then CGST, then SGST;
     // CGST credit against CGST then IGST; SGST credit against SGST then IGST.
     const due = { igst: Math.max(0, set31a.igst), cgst: Math.max(0, set31a.cgst), sgst: Math.max(0, set31a.sgst) };
@@ -262,9 +300,18 @@ router.get('/gstr1', async (req, res, next) => {
     cc = use(cc, 'cgst'); cc = use(cc, 'igst');
     cs = use(cs, 'sgst'); cs = use(cs, 'igst');
 
+    const rcmTax = { cgst: r2(Number(rcm.cgst)), sgst: r2(Number(rcm.sgst)), igst: r2(Number(rcm.igst)) };
+    const rcmTotal = r2(rcmTax.cgst + rcmTax.sgst + rcmTax.igst);
+    due.cgst = r2(due.cgst + rcmTax.cgst);
+    due.sgst = r2(due.sgst + rcmTax.sgst);
+    due.igst = r2(due.igst + rcmTax.igst);
+
     const gstr3b = {
       period,
       table31: {
+        advances11A: adv11a,
+        advancesAdjusted11B: adv11b,
+        d_reverseCharge: { records: Number(rcm.cnt), taxable: r2(Number(rcm.taxable)), ...rcmTax, total: rcmTotal },
         a_taxable: set31a,
         b_zeroRated: { taxable: zeroRated.taxable, igst: zeroRated.igst },
         c_nilExempt: { taxable: exempt.taxable },

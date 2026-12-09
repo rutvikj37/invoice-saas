@@ -41,6 +41,7 @@ export const TOOLS = [
     parameters: S.obj({ from: S.str('Start date YYYY-MM-DD'), to: S.str('End date YYYY-MM-DD') }),
   },
   { name: 'overdue_invoices', description: 'Unpaid customer invoices past their due date, oldest first.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 0)') }) },
+  { name: 'last_invoice', description: 'The most recent invoice for a customer, with its item lines and rates. Use it for "same as last time", "repeat last order" or to check usual rates, then call propose_invoice with those lines.', parameters: S.obj({ partyName: S.str('Customer name') }, ['partyName']) },
   { name: 'payment_reminders', description: 'Prepare WhatsApp payment reminders for customers with overdue invoices. The app shows one Send button per customer; you only summarise.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 1)') }) },
   {
     name: 'propose_invoice',
@@ -152,9 +153,10 @@ const systemPrompt = (company) =>
     `You are TechX AI, the assistant inside TechX Invoice AI, a GST billing app for Indian businesses. You work for "${company.legal_name}" (GST state code ${company.state_code}). Today is ${todayIST()} (${fyLabelForDate(todayIST())}).`,
     'Answer in the language the user writes in (English, Hindi, Gujarati or Hinglish). Keep replies short and practical. Use ₹ and Indian number format.',
     'Always use the tools to get real numbers — never guess amounts, balances or names.',
-    'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm.',
+    'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm. Exception: expenses and payments are saved straight away with an Undo button, so for those say it is recorded and can be undone from the card.',
     'For invoices and quotations: if the customer is not saved yet, call propose_invoice anyway with their name \u2014 the new customer is added automatically. Do not ask whether to add them. If no item is named, use one line "Goods / Services", qty 1, rate = the amount, gstRate 18 unless the user gives another rate. Only ask when several saved customers match.',
     'For payments the customer/vendor must already exist: if not found, offer to add them. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
+    'For "same as last time" / "repeat last order" call last_invoice first, then propose_invoice with those lines. Omit rate to use the customer\u2019s usual (last charged) rate.',
     'For payment reminders call payment_reminders; the app shows a WhatsApp button per customer. You cannot delete, cancel, edit finalized invoices, change settings or file GST returns.',
     'You are not a chartered accountant; for tax or legal judgement calls suggest confirming with their CA.',
   ].join('\n');
@@ -210,6 +212,23 @@ export async function overdueReminders(companyId, minDays = 0) {
 
 // ------------------------------------------------------------- read tools
 const READ = {
+  async last_invoice(ctx, a) {
+    const pick = pickOne(await findParties(ctx.company.id, a.partyName, ['CUSTOMER', 'BOTH']), a.partyName, 'customer');
+    if (pick.error) return { error: pick.error };
+    const [inv] = await query(
+      `SELECT id, invoice_number, invoice_date, doc_type, grand_total FROM sales_invoices
+       WHERE company_id = ? AND party_id = ? AND status <> 'CANCELLED' AND doc_type IN (${SALES_DOC_SQL}, 'QUOTATION', 'PROFORMA')
+       ORDER BY invoice_date DESC, id DESC LIMIT 1`,
+      [ctx.company.id, pick.row.id]
+    );
+    if (!inv) return { customer: pick.row.name, message: 'No earlier invoice for this customer.' };
+    const lines = await query(`SELECT item_name, qty, unit, rate, gst_rate FROM sales_invoice_items WHERE invoice_id = ? ORDER BY sort_order, id`, [inv.id]);
+    return {
+      customer: pick.row.name,
+      invoice: { number: inv.invoice_number, date: String(inv.invoice_date).slice(0, 10), total: n(inv.grand_total) },
+      lines: lines.map((l) => ({ itemName: l.item_name, qty: n(l.qty), unit: l.unit, rate: n(l.rate), gstRate: n(l.gst_rate) })),
+    };
+  },
   async payment_reminders(ctx, a) {
     const list = await overdueReminders(ctx.company.id, a.minDaysOverdue || 1);
     ctx.reminders = list;
@@ -317,7 +336,17 @@ const PROPOSE = {
       const ip = pickOne(found, l.itemName, 'item');
       if (ip.error && found.length > 1) return { error: ip.error };
       const it = ip.row;
-      const rate = l.rate !== undefined && l.rate !== null ? n(l.rate) : n(it?.sale_price);
+      let usual = null;
+      if ((l.rate === undefined || l.rate === null) && it && party.id) {
+        const [lr] = await query(
+          `SELECT l2.rate FROM sales_invoice_items l2 JOIN sales_invoices s2 ON s2.id = l2.invoice_id
+           WHERE s2.company_id = ? AND s2.party_id = ? AND l2.item_id = ? AND s2.status <> 'CANCELLED' ORDER BY s2.invoice_date DESC, s2.id DESC LIMIT 1`,
+          [ctx.company.id, party.id, it.id]
+        );
+        if (lr) usual = n(lr.rate);
+      }
+      // Rate: what the user said, else what this customer was charged last time, else the item's sale price.
+      const rate = l.rate !== undefined && l.rate !== null ? n(l.rate) : usual ?? n(it?.sale_price);
       const gstRate = l.gstRate !== undefined && l.gstRate !== null ? n(l.gstRate) : it ? n(it.gst_rate) : null;
       if (!it && (!(rate > 0) || gstRate === null)) return { error: `"${l.itemName}" is not in the item list. Ask the user for its rate and GST %, or offer to add the item.` };
       if (!(rate > 0)) return { error: `"${it.name}" has no sale price. Ask the user for the rate.` };

@@ -41,6 +41,7 @@ const blank = () => ({
   gstRate: 18,
   supplyType: 'INTRA_STATE',
   itcEligible: true,
+  reverseCharge: false,
   paymentMode: 'UPI',
   tdsSection: '',
   tdsRate: 0,
@@ -86,6 +87,7 @@ export function ExpensesPage() {
       gstRate: Number(ex.gst_rate),
       supplyType: ex.supply_type || (Number(ex.igst_amount) > 0 ? 'INTER_STATE' : 'INTRA_STATE'),
       itcEligible: Boolean(ex.itc_eligible),
+      reverseCharge: Boolean(ex.reverse_charge),
       paymentMode: ex.payment_mode,
       tdsSection: ex.tds_section || '',
       tdsRate: Number(ex.tds_rate || 0),
@@ -397,6 +399,7 @@ export function ExpensesPage() {
           </label>
           <div className="sm:col-span-3">
             <Toggle checked={form.itcEligible} onChange={(v) => setForm({ ...form, itcEligible: v })} label="Eligible for GST input tax credit" />
+            <Toggle checked={form.reverseCharge} onChange={(v) => setForm({ ...form, reverseCharge: v })} label="Reverse charge (RCM): vendor bills without GST, you pay the GST" />
           </div>
 
           <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-light-outline-variant">

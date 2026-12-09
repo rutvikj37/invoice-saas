@@ -213,12 +213,12 @@ export async function runDueRecurringExpenses({ maxCatchUp = 3 } = {}) {
     for (let i = 0; i < maxCatchUp && next <= today; i++) {
       if (exp.recurring_end_date && next > asYmd(exp.recurring_end_date)) break;
       await query(
-        `INSERT INTO expenses (company_id, category, vendor_name, vendor_gstin, expense_date, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, total_amount, payment_mode, itc_eligible, notes, created_by, source_expense_id, supply_type)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO expenses (company_id, category, vendor_name, vendor_gstin, expense_date, taxable_amount, gst_rate, cgst_amount, sgst_amount, igst_amount, total_amount, payment_mode, itc_eligible, notes, created_by, source_expense_id, supply_type, reverse_charge)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           exp.company_id, exp.category, exp.vendor_name, exp.vendor_gstin, next, round2(exp.taxable_amount), exp.gst_rate,
           exp.cgst_amount, exp.sgst_amount, exp.igst_amount, exp.total_amount, exp.payment_mode, exp.itc_eligible,
-          exp.notes ? `${exp.notes} (recurring)` : 'Recurring expense', exp.created_by, exp.id, exp.supply_type || 'INTRA_STATE',
+          exp.notes ? `${exp.notes} (recurring)` : 'Recurring expense', exp.created_by, exp.id, exp.supply_type || 'INTRA_STATE', exp.reverse_charge ? 1 : 0,
         ]
       );
       created += 1;

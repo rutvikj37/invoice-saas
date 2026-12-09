@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Download, Loader2, Mic, MicOff, Send, Share2, Sparkles } from 'lucide-react';
+import { ArrowRight, Camera, CheckCircle2, Download, Loader2, Mic, MicOff, Send, Share2, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../../utils/whatsapp.js';
-import { apiRequest, openBlob } from '../../api/client.js';
+import { apiRequest, getToken, openBlob } from '../../api/client.js';
 import { formatINR } from '../../utils/format.js';
 
 const STORE = 'techx_ai_chat';
@@ -31,19 +31,37 @@ function loadChat() {
   }
 }
 
+// Remember what happened to each card so it survives the panel reopening.
+const CARD_KEY = 'techx_ai_cards';
+const readCards = () => {
+  try { return JSON.parse(sessionStorage.getItem(CARD_KEY) || '{}'); } catch { return {}; }
+};
+const saveCard = (id, v) => {
+  try { sessionStorage.setItem(CARD_KEY, JSON.stringify({ ...readCards(), [id]: v })); } catch { /* ignore */ }
+};
+// Low-risk entries are saved straight away with an Undo button instead of asking first.
+const AUTO_SAVE = new Set(['EXPENSE', 'PAYMENT']);
+const UNDO_SECONDS = 120;
+
 export function ActionCard({ action, onDone }) {
-  const [state, setState] = useState(action.status === 'PENDING' ? 'PENDING' : action.status);
+  const remembered = readCards()[action.id];
+  const [state, setState] = useState(remembered?.state || (action.status === 'PENDING' ? 'PENDING' : action.status));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [link, setLink] = useState(null);
+  const [link, setLink] = useState(remembered?.link || null);
+  const [undoUntil, setUndoUntil] = useState(remembered?.undoUntil || 0);
+  const [now, setNow] = useState(Date.now());
   const p = action.preview || {};
   const confirm = async () => {
     setBusy(true);
     setError('');
     try {
       const r = await apiRequest(`/ai/agent/actions/${action.id}/confirm`, { method: 'POST' });
+      const until = r.undoable ? Date.now() + UNDO_SECONDS * 1000 : 0;
       setState('DONE');
       setLink(r.link);
+      setUndoUntil(until);
+      saveCard(action.id, { state: 'DONE', link: r.link, undoUntil: until });
       onDone?.(r.creditsRemaining);
     } catch (e) {
       setError(e.message);
@@ -52,6 +70,31 @@ export function ActionCard({ action, onDone }) {
       setBusy(false);
     }
   };
+  const undo = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await apiRequest(`/ai/agent/actions/${action.id}/undo`, { method: 'POST' });
+      setState('UNDONE');
+      saveCard(action.id, { state: 'UNDONE' });
+      onDone?.(r.creditsRemaining);
+    } catch (e) {
+      setError(e.message);
+      setUndoUntil(0);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (state === 'PENDING' && !remembered && AUTO_SAVE.has(action.actionType)) confirm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!undoUntil || undoUntil < Date.now()) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [undoUntil]);
+  const undoLeft = Math.max(0, Math.ceil((undoUntil - now) / 1000));
   const cancel = async () => {
     setBusy(true);
     await apiRequest(`/ai/agent/actions/${action.id}/cancel`, { method: 'POST' }).catch(() => {});
@@ -59,11 +102,12 @@ export function ActionCard({ action, onDone }) {
     setBusy(false);
   };
   return (
-    <div className={`w-full mt-2 rounded-lg border bg-light-surface-container-lowest ${state === 'DONE' ? 'border-success/50' : state === 'CANCELLED' ? 'border-light-outline-variant opacity-60' : 'border-light-primary/50'}`}>
+    <div className={`w-full mt-2 rounded-lg border bg-light-surface-container-lowest ${state === 'DONE' ? 'border-success/50' : state === 'CANCELLED' || state === 'UNDONE' ? 'border-light-outline-variant opacity-60' : 'border-light-primary/50'}`}>
       <div className="px-3.5 py-2.5 border-b border-light-outline-variant flex items-center justify-between gap-2">
         <span className="font-title text-title-sm">{p.title}</span>
         {state === 'DONE' && <span className="inline-flex items-center gap-1 text-label-sm text-success"><CheckCircle2 className="w-4 h-4" /> Saved</span>}
         {state === 'CANCELLED' && <span className="text-label-sm text-light-outline">Cancelled</span>}
+        {state === 'UNDONE' && <span className="text-label-sm text-light-outline">Undone</span>}
       </div>
       <div className="px-3.5 py-2 flex flex-col gap-1 text-body-sm">
         {(p.rows || []).map(([k, v], i) => (
@@ -82,7 +126,7 @@ export function ActionCard({ action, onDone }) {
         {error && <div className="text-label-sm text-light-error">{error}</div>}
       </div>
       <div className="px-3.5 pb-3 flex flex-wrap gap-2">
-        {state === 'PENDING' && (
+        {state === 'PENDING' && !(busy && AUTO_SAVE.has(action.actionType)) && (
           <>
             <button type="button" disabled={busy} onClick={confirm} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md disabled:opacity-60">
               {busy ? 'Saving…' : 'Confirm'}
@@ -91,6 +135,12 @@ export function ActionCard({ action, onDone }) {
               Cancel
             </button>
           </>
+        )}
+        {state === 'PENDING' && busy && AUTO_SAVE.has(action.actionType) && <span className="text-label-sm text-light-on-surface-variant">Saving…</span>}
+        {state === 'DONE' && undoLeft > 0 && (
+          <button type="button" disabled={busy} onClick={undo} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-md disabled:opacity-60">
+            {busy ? 'Undoing…' : `Undo (${undoLeft}s)`}
+          </button>
         )}
         {state === 'DONE' && action.actionType === 'INVOICE' && link && <ShareButtons link={link} />}
         {state === 'DONE' && link && (
@@ -265,6 +315,48 @@ export function AiChat({ compact = false, onCreditsChange }) {
   };
   const clear = () => setMessages([INTRO]);
 
+  // Morning summary: once a day, the first time the chat opens.
+  useEffect(() => {
+    const key = 'techx_ai_summary_day';
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    if (localStorage.getItem(key) === today) return;
+    apiRequest('/ai/agent/summary')
+      .then((r) => {
+        if (!r?.summary) return;
+        localStorage.setItem(key, today);
+        setMessages((prev) => [...prev, { role: 'assistant', text: `Good morning! Here is your day:\n${r.summary}`, intro: true }]);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Bill photo: hand it to the AI bill scanner, which reads it into a purchase bill for review.
+  const fileRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const uploadBill = async (files) => {
+    const list = Array.from(files || []).slice(0, 5);
+    if (!list.length) return;
+    setUploading(true);
+    setMessages((prev) => [...prev, { role: 'user', text: `📎 ${list.map((f) => f.name).join(', ')}` }]);
+    try {
+      const fd = new FormData();
+      list.forEach((f) => fd.append('files', f));
+      const res = await fetch('/api/purchases/scans/upload', { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` }, body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+      setMessages((prev) => [...prev, {
+        role: 'assistant',
+        text: `Got it. The AI bill scanner is reading ${list.length > 1 ? 'these bills' : 'this bill'} now. Open the scanner to check the details and save it as a purchase bill.`,
+        records: [{ id: 'scan', title: 'AI Bill Scanner', subtitle: 'Review and save', link: '/purchases/scanner' }],
+        intro: true,
+      }]);
+    } catch (e) {
+      setMessages((prev) => [...prev, { role: 'assistant', text: e.message, error: true }]);
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
   return (
     <div className={`flex flex-col min-h-0 ${compact ? 'h-full' : ''}`}>
       {(!compact || messages.length <= 1) && (
@@ -314,7 +406,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
                       {r.subtitle && <div className="text-[12px] text-light-outline truncate">{r.subtitle}</div>}
                     </div>
                     <div className="flex items-center gap-1.5 font-medium tabular-nums text-body-sm text-light-primary shrink-0">
-                      <span>{r.amountLabel || formatINR(r.amount)}</span>
+                      {(r.amountLabel || r.amount !== undefined) && <span>{r.amountLabel || formatINR(r.amount)}</span>}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </div>
                   </Link>
@@ -348,6 +440,17 @@ export function AiChat({ compact = false, onCreditsChange }) {
         }}
         className={`border-t border-light-outline-variant flex gap-2 ${compact ? 'p-2.5' : 'p-3 sm:p-4'}`}
       >
+        <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={(e) => uploadBill(e.target.files)} />
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileRef.current?.click()}
+          aria-label="Attach a bill photo"
+          title="Attach a purchase bill photo or PDF"
+          className="h-11 w-11 shrink-0 rounded-md border border-light-outline-variant text-light-primary hover:bg-light-surface-container inline-flex items-center justify-center disabled:opacity-60"
+        >
+          {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+        </button>
         {voice.supported && (
           <div className="flex items-center shrink-0 rounded-md border border-light-outline-variant overflow-hidden">
             <button

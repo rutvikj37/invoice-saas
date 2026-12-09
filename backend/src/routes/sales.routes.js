@@ -18,6 +18,7 @@ import {
 import {
   applyStock,
   applyCreditToInvoice,
+  releaseUnlinkedCreditNote,
   insertSalesDocument,
   loadRenderableInvoice,
   payloadFromStored,
@@ -608,7 +609,10 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
       if (inv.status === 'FINALIZED') {
         const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ?`, [inv.id]);
         await applyStock(conn, req.company.id, inv.doc_type, lines, +1, { returnsStock: Boolean(inv.returns_stock) });
-        if (inv.doc_type === 'CREDIT_NOTE') await applyCreditToInvoice(conn, req.company.id, inv.against_invoice_id, inv.grand_total, -1);
+        if (inv.doc_type === 'CREDIT_NOTE') {
+          if (inv.against_invoice_id) await applyCreditToInvoice(conn, req.company.id, inv.against_invoice_id, inv.grand_total, -1);
+          else await releaseUnlinkedCreditNote(conn, req.company.id, inv.id);
+        }
       }
       await conn.execute(`UPDATE sales_invoices SET status = 'CANCELLED' WHERE id = ?`, [inv.id]);
     });

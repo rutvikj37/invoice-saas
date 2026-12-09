@@ -54,6 +54,7 @@ function buildExpense(body) {
     notes = '',
     recurringFrequency = 'NONE',
     recurringEndDate = null,
+    reverseCharge = false,
   } = body;
   const taxable = round2(taxableAmount);
   const missing = [];
@@ -68,7 +69,9 @@ function buildExpense(body) {
   const cgst = intra ? round2(totalTax / 2) : 0;
   const sgst = intra ? round2(totalTax - cgst) : 0;
   const igst = intra ? 0 : totalTax;
-  const totalAmount = round2(taxable + totalTax);
+  // Reverse charge: the vendor bills without GST; we pay that GST to the government ourselves.
+  const rcm = Boolean(reverseCharge) && totalTax > 0;
+  const totalAmount = rcm ? taxable : round2(taxable + totalTax);
   const safeTdsRate = round2(Math.min(30, Math.max(0, Number(tdsRate || 0))));
   const tdsAmount = safeTdsRate > 0 ? round2((taxable * safeTdsRate) / 100) : 0;
   const netPayable = round2(Math.max(0, totalAmount - tdsAmount));
@@ -96,6 +99,7 @@ function buildExpense(body) {
       net_payable: netPayable,
       payment_mode: paymentMode,
       itc_eligible: itcEligible ? 1 : 0,
+      reverse_charge: rcm ? 1 : 0,
       notes,
       supply_type: intra ? 'INTRA_STATE' : 'INTER_STATE',
       recurring_frequency: freq,

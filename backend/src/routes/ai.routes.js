@@ -6,6 +6,8 @@ import { recordAiUsage } from '../services/aiTelemetryService.js';
 import { runAgent } from '../services/aiAgentService.js';
 import { quickAnswer } from '../services/aiQuickAnswer.js';
 import { env } from '../config/env.js';
+import { SALES_DOC_SQL } from '../services/docTypes.js';
+import { todayIST } from '../services/financialYearService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -155,6 +157,75 @@ router.post('/agent/chat', async (req, res, next) => {
   }
 });
 
+// Expenses and payments saved from chat can be undone for a short while (credit refunded).
+const UNDO_WINDOW_MS = 2 * 60 * 1000;
+const UNDO = {
+  EXPENSE: (r) => (r?.expense?.id ? `/expenses/${r.expense.id}` : null),
+  PAYMENT: (r) => (r?.paymentId ? `/payments/${r.paymentId}` : null),
+};
+
+router.post('/agent/actions/:id/undo', async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT * FROM ai_agent_actions WHERE id = ? AND company_id = ? AND user_id = ?`, [req.params.id, req.company.id, req.user.id]);
+    const action = rows[0];
+    if (!action || action.status !== 'DONE') return res.status(409).json({ error: 'Nothing to undo.' });
+    if (Date.now() - new Date(action.done_at).getTime() > UNDO_WINDOW_MS) return res.status(410).json({ error: 'Too late to undo here. Delete it from its page instead.' });
+    const result = typeof action.result_json === 'string' ? JSON.parse(action.result_json) : action.result_json;
+    const path = UNDO[action.action_type]?.(result);
+    if (!path) return res.status(409).json({ error: 'This cannot be undone here.' });
+    const lock = await query(`UPDATE ai_agent_actions SET status = 'UNDONE' WHERE id = ? AND status = 'DONE'`, [action.id]);
+    if (!lock.affectedRows) return res.status(409).json({ error: 'Already undone.' });
+    const r = await fetch(`http://127.0.0.1:${env.port}/api${path}`, {
+      method: 'DELETE',
+      headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id) },
+    });
+    if (!r.ok) {
+      await query(`UPDATE ai_agent_actions SET status = 'DONE' WHERE id = ?`, [action.id]);
+      const j = await r.json().catch(() => ({}));
+      return res.status(502).json({ error: j.error || 'Could not undo.' });
+    }
+    const sub = req.subscription;
+    if (sub?.id) await query(`UPDATE subscriptions SET ai_credits_used = GREATEST(0, ai_credits_used - ?) WHERE id = ?`, [AGENT_ACTION_CREDITS, sub.id]);
+    res.json({ success: true, creditsRemaining: creditsLeft(sub) + AGENT_ACTION_CREDITS });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Morning summary for the chat: yesterday's sales and receipts, today's dues, low stock. Database only. */
+router.get('/agent/summary', async (req, res, next) => {
+  try {
+    const cid = req.company.id;
+    const [y] = await query(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(grand_total), 0) AS amt FROM sales_invoices
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND invoice_date = DATE_SUB(?, INTERVAL 1 DAY)`,
+      [cid, todayIST()]
+    );
+    const [rec] = await query(
+      `SELECT COALESCE(SUM(amount), 0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date = DATE_SUB(?, INTERVAL 1 DAY)`,
+      [cid, todayIST()]
+    );
+    const [due] = await query(
+      `SELECT COUNT(*) AS cnt, COALESCE(SUM(balance_due), 0) AS amt FROM sales_invoices
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0 AND COALESCE(due_date, invoice_date) <= ?`,
+      [cid, todayIST()]
+    );
+    const low = await query(
+      `SELECT name, stock_qty, unit FROM items WHERE company_id = ? AND item_type = 'GOODS' AND low_stock_alert > 0 AND stock_qty <= low_stock_alert ORDER BY stock_qty LIMIT 5`,
+      [cid]
+    );
+    const inr = (v) => `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+    const lines = [
+      `Yesterday: ${y.cnt} invoice(s), ${inr(y.amt)} sales · ${inr(rec.amt)} received.`,
+      Number(due.cnt) ? `Due now: ${inr(due.amt)} across ${due.cnt} invoice(s). Ask "send payment reminders" to follow up.` : 'No customer dues pending today.',
+      low.length ? `Low stock: ${low.map((l) => `${l.name} (${Number(l.stock_qty)} ${l.unit || ''})`.trim()).join(', ')}.` : '',
+    ].filter(Boolean);
+    res.json({ date: todayIST(), summary: lines.join('\n') });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/agent/actions/:id/confirm', async (req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM ai_agent_actions WHERE id = ? AND company_id = ? AND user_id = ?`, [req.params.id, req.company.id, req.user.id]);
@@ -211,7 +282,7 @@ router.post('/agent/actions/:id/confirm', async (req, res, next) => {
     await query(`UPDATE ai_agent_actions SET status = 'DONE', result_json = ?, done_at = NOW() WHERE id = ?`, [JSON.stringify(result || {}), action.id]);
     if (sub?.id) await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [AGENT_ACTION_CREDITS, sub.id]);
     await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_ACTION', provider: 'ledger', creditsUsed: AGENT_ACTION_CREDITS });
-    res.json({ success: true, link: (ACTION_LINK[action.action_type] || (() => null))(result), creditsRemaining: Math.max(0, creditsLeft(sub) - AGENT_ACTION_CREDITS) });
+    res.json({ success: true, link: (ACTION_LINK[action.action_type] || (() => null))(result), undoable: Boolean(UNDO[action.action_type]?.(result)), creditsRemaining: Math.max(0, creditsLeft(sub) - AGENT_ACTION_CREDITS) });
   } catch (err) {
     next(err);
   }

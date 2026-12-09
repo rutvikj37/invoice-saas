@@ -138,20 +138,40 @@ async function stockMovementsAfter(companyId, afterDate) {
 
 /**
  * Stock value at the end of `date` (null = before any recorded movement, i.e.
- * the opening stock), valued at each item's purchase price.
+ * the opening stock), at weighted average cost.
  */
 export async function stockValueAt(companyId, date) {
   const items = await query(`SELECT id, name, stock_qty, purchase_price FROM items WHERE company_id = ? AND item_type = 'GOODS'`, [companyId]);
   const after = await stockMovementsAfter(companyId, date);
+  // Weighted average cost: opening quantity at the item's purchase price plus every
+  // purchase up to the date at its actual rate. Falls back to the purchase price.
+  const avg = new Map();
+  if (date) {
+    const bought = await query(
+      `SELECT l.item_id, SUM(l.qty) AS q, SUM(l.taxable_amount) AS v FROM purchase_bill_items l JOIN purchase_bills b ON b.id = l.bill_id
+       WHERE b.company_id = ? AND b.status = 'APPROVED' AND b.bill_date <= ? AND l.item_id IS NOT NULL AND l.qty > 0 GROUP BY l.item_id`,
+      [companyId, date]
+    );
+    const opening = await stockMovementsAfter(companyId, null);
+    const itemById = new Map(items.map((it) => [it.id, it]));
+    for (const b of bought) {
+      const it = itemById.get(b.item_id);
+      if (!it) continue;
+      const openQty = Math.max(0, n(it.stock_qty) - n(opening.get(it.id)));
+      const q = openQty + n(b.q);
+      if (q > 0) avg.set(it.id, round2((openQty * n(it.purchase_price) + n(b.v)) / q));
+    }
+  }
   let value = 0;
   const lines = [];
   for (const it of items) {
     const qty = Math.max(0, n(it.stock_qty) - n(after.get(it.id)));
-    const v = round2(qty * n(it.purchase_price));
+    const rate = avg.has(it.id) ? avg.get(it.id) : n(it.purchase_price);
+    const v = round2(qty * rate);
     value += v;
-    if (qty) lines.push({ item: it.name, qty, rate: n(it.purchase_price), value: v });
+    if (qty) lines.push({ item: it.name, qty, rate, value: v });
   }
-  return { value: round2(value), lines };
+  return { value: round2(value), lines, method: 'Weighted average cost' };
 }
 
 /** Trading + profit & loss for [from, to]; from = null means "since the books began". */
@@ -174,7 +194,7 @@ export async function tradingProfit(companyId, from, to) {
     rp()
   );
   const cats = await query(
-    `SELECT category, SUM(total_amount - CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END) AS amt
+    `SELECT category, SUM(taxable_amount + CASE WHEN itc_eligible = 1 THEN 0 ELSE cgst_amount + sgst_amount + igst_amount END) AS amt
      FROM expenses WHERE company_id = ? AND expense_date ${range} GROUP BY category ORDER BY amt DESC`,
     rp()
   );
@@ -219,11 +239,18 @@ export async function gstPosition(companyId, asOf, taxesAccountBalance = 0) {
   const [b] = await query(`SELECT COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) AS tax FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date <= ?`, [companyId, asOf]);
   const [r] = await query(`SELECT COALESCE(SUM(cgst_total + sgst_total + igst_total), 0) AS tax FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED' AND return_date <= ?`, [companyId, asOf]);
   const [e] = await query(
-    `SELECT COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS itc, COALESCE(SUM(tds_amount), 0) AS tds
+    `SELECT COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS itc, COALESCE(SUM(tds_amount), 0) AS tds,
+            COALESCE(SUM(CASE WHEN reverse_charge = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS rcm
      FROM expenses WHERE company_id = ? AND expense_date <= ?`,
     [companyId, asOf]
   );
-  const output = round2(n(o.tax));
+  // GST on advances for services not yet adjusted against an invoice.
+  const [adv] = await query(
+    `SELECT COALESCE(SUM((p.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = p.id AND a.allocated_on <= ?), 0)) * p.advance_gst_rate / (100 + p.advance_gst_rate)), 0) AS tax
+     FROM payments p WHERE p.company_id = ? AND p.advance_gst_rate > 0 AND p.payment_date <= ?`,
+    [asOf, companyId, asOf]
+  );
+  const output = round2(n(o.tax) + n(e.rcm) + n(adv.tax)); // reverse-charge and advance tax are our liability
   const input = round2(n(b.tax) - n(r.tax) + n(e.itc));
   return { output, input, paid: round2(taxesAccountBalance), net: round2(output - input - taxesAccountBalance), tdsPayable: round2(n(e.tds)) };
 }
@@ -276,7 +303,7 @@ export async function balanceSheet(companyId, asOf) {
   const assets = [
     { group: 'Fixed assets', lines: fixed.map((a) => ({ name: a.name, amount: n(a.balance) })) },
     { group: 'Current assets', lines: [
-      { name: 'Closing stock (at purchase price)', amount: stock.value },
+      { name: 'Closing stock (weighted average cost)', amount: stock.value },
       { name: 'Sundry debtors (customers & vendor advances)', amount: debtors },
       ...(gst.net < 0 ? [{ name: 'GST input credit available', amount: -gst.net }] : []),
       ...otherAssets.map((a) => ({ name: a.name, amount: n(a.balance) })),
@@ -297,6 +324,45 @@ export async function balanceSheet(companyId, asOf) {
   return { asOf, fy, liabilities, assets, totalLiabilities: totalL, totalAssets: totalA, difference, profit: current, gst, stock };
 }
 
+/**
+ * Trial balance as on `asOf`: every ledger head with its debit or credit
+ * balance for the financial year to date. Built from the same figures as the
+ * balance sheet, so the two always agree (closing stock is not a ledger head).
+ */
+export async function trialBalance(companyId, asOf) {
+  const bs = await balanceSheet(companyId, asOf);
+  const p = bs.profit;
+  const [accounts, parties] = await Promise.all([accountBalances(companyId, asOf), partyBalances(companyId, asOf)]);
+  const fyStart = fyRange(bs.fy).from;
+  const earlier = (bs.liabilities[0].lines.find((l) => l.name === 'Profit of earlier years') || {}).amount || 0;
+  const rows = [];
+  // sign > 0 → debit, < 0 → credit
+  const add = (group, name, amount, debitNormal = true) => {
+    const v = round2(debitNormal ? amount : -amount);
+    if (Math.abs(v) < 0.01) return;
+    rows.push({ group, name, debit: v > 0 ? v : 0, credit: v < 0 ? -v : 0 });
+  };
+  for (const a of accounts) {
+    const debitNormal = !['CAPITAL', 'LOAN', 'OTHER_LIABILITY'].includes(a.kind);
+    add(ACCOUNT_KINDS[a.kind]?.label || a.kind, a.name, n(a.balance), debitNormal);
+  }
+  add('Capital account', 'Profit / loss of earlier years', earlier, false);
+  for (const x of parties) add(x.balance >= 0 ? 'Sundry debtors' : 'Sundry creditors', x.name, x.balance, true);
+  add('Stock', `Opening stock (${fyStart})`, p.openingStock, true);
+  add('Trading', 'Sales', p.sales, false);
+  add('Trading', 'Debit notes (sales)', p.debitNotes, false);
+  add('Trading', 'Credit notes / sales returns', p.creditNotes, true);
+  add('Trading', 'Purchases', p.purchases, true);
+  add('Trading', 'Purchase returns', p.purchaseReturns, false);
+  for (const e of p.expenseLines) add('Indirect expenses', e.category || 'Other expenses', e.amount, true);
+  add('Duties & taxes', 'GST (output − input credit − paid)', bs.gst.net + bs.gst.paid, false);
+  add('Duties & taxes', 'TDS payable', bs.gst.tdsPayable, false);
+  if (Math.abs(bs.difference) >= 0.01) add('Opening balance difference', 'Difference in opening balances', bs.difference, false);
+  const totalDebit = round2(rows.reduce((t, r) => t + r.debit, 0));
+  const totalCredit = round2(rows.reduce((t, r) => t + r.credit, 0));
+  return { asOf, fy: bs.fy, closingStock: p.closingStock, rows, totalDebit, totalCredit, difference: round2(totalDebit - totalCredit) };
+}
+
 /** Cash / bank book for one account: opening, every movement in the range, closing. */
 export async function accountStatement(companyId, accountId, from, to) {
   const { accounts, cash, bank } = await defaults(companyId);
@@ -313,14 +379,14 @@ export async function accountStatement(companyId, accountId, from, to) {
       [companyId, from, to, acc.id]
     );
     for (const p of pays) {
-      rows.push({ date: p.d, type: p.direction === 'INCOMING' ? 'Receipt' : 'Payment', particulars: `${p.party} · ${p.payment_mode}${p.reference_no ? ` · ${p.reference_no}` : ''}`, inflow: p.direction === 'INCOMING' ? n(p.amount) : 0, outflow: p.direction === 'INCOMING' ? 0 : n(p.amount) });
+      rows.push({ source: 'PAYMENT', sourceId: p.id, date: p.d, type: p.direction === 'INCOMING' ? 'Receipt' : 'Payment', particulars: `${p.party} · ${p.payment_mode}${p.reference_no ? ` · ${p.reference_no}` : ''}`, inflow: p.direction === 'INCOMING' ? n(p.amount) : 0, outflow: p.direction === 'INCOMING' ? 0 : n(p.amount) });
     }
     const exps = await query(
-      `SELECT e.expense_date AS d, e.category, e.vendor_name, COALESCE(e.net_payable, e.total_amount - e.tds_amount) AS amt
+      `SELECT e.id, e.expense_date AS d, e.category, e.vendor_name, COALESCE(e.net_payable, e.total_amount - e.tds_amount) AS amt
        FROM expenses e WHERE e.company_id = ? AND e.expense_date BETWEEN ? AND ? AND ${moneyAccountSql('e', cash.id, bank.id)} = ?`,
       [companyId, from, to, acc.id]
     );
-    for (const e of exps) rows.push({ date: e.d, type: 'Expense', particulars: `${e.category} · ${e.vendor_name}`, inflow: 0, outflow: n(e.amt) });
+    for (const e of exps) rows.push({ source: 'EXPENSE', sourceId: e.id, date: e.d, type: 'Expense', particulars: `${e.category} · ${e.vendor_name}`, inflow: 0, outflow: n(e.amt) });
   }
   const ents = await query(
     `SELECT ae.*, fa.name AS from_name, ta.name AS to_name FROM account_entries ae
@@ -335,7 +401,7 @@ export async function accountStatement(companyId, accountId, from, to) {
     const amt = n(e.amount);
     // For liability accounts "in" means the balance grows (e.g. more capital / loan).
     const grows = asset ? incoming : !incoming;
-    rows.push({ date: e.entry_date, type: label, particulars: `${incoming ? 'From' : 'To'} ${other}${e.narration ? ` · ${e.narration}` : ''}`, inflow: grows ? amt : 0, outflow: grows ? 0 : amt, entryId: e.id });
+    rows.push({ source: 'ENTRY', sourceId: e.id, date: e.entry_date, type: label, particulars: `${incoming ? 'From' : 'To'} ${other}${e.narration ? ` · ${e.narration}` : ''}`, inflow: grows ? amt : 0, outflow: grows ? 0 : amt, entryId: e.id });
   }
   const ymd = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
   rows.sort((a, b) => ymd(a.date).localeCompare(ymd(b.date)));
@@ -352,4 +418,52 @@ export async function accountStatement(companyId, accountId, from, to) {
     totalOut: round2(lines.reduce((t, l) => t + l.outflow, 0)),
     closing: running,
   };
+}
+
+/**
+ * Bank reconciliation for one bank / cash account up to `asOf`: every book
+ * entry with the date it cleared in the bank (null = not yet in the bank
+ * statement), and balance as per bank = books − deposits not yet cleared +
+ * withdrawals not yet cleared.
+ */
+export async function bankReconciliation(companyId, accountId, from, asOf) {
+  const st = await accountStatement(companyId, accountId, from, asOf);
+  const marks = await query(`SELECT source, source_id, bank_date FROM bank_reconciliations WHERE company_id = ? AND account_id = ?`, [companyId, accountId]);
+  const byKey = new Map(marks.map((m) => [`${m.source}:${m.source_id}`, m.bank_date ? String(m.bank_date instanceof Date ? m.bank_date.toISOString() : m.bank_date).slice(0, 10) : null]));
+  const lines = st.lines.filter((l) => l.source).map((l) => {
+    const bankDate = byKey.get(`${l.source}:${l.sourceId}`) || null;
+    return { ...l, bankDate: bankDate && bankDate <= asOf ? bankDate : null };
+  });
+  // Entries before `from` that never cleared still affect the bank balance.
+  const olderOpen = (await accountStatement(companyId, accountId, '2000-01-01', prevDay(from))).lines
+    .filter((l) => l.source && !byKey.get(`${l.source}:${l.sourceId}`))
+    .map((l) => ({ ...l, bankDate: null, older: true }));
+  const all = [...olderOpen, ...lines];
+  const unclearedIn = round2(all.filter((l) => !l.bankDate).reduce((t, l) => t + l.inflow, 0));
+  const unclearedOut = round2(all.filter((l) => !l.bankDate).reduce((t, l) => t + l.outflow, 0));
+  return {
+    account: st.account,
+    from,
+    asOf,
+    lines: all,
+    booksBalance: st.closing,
+    unclearedIn,
+    unclearedOut,
+    bankBalance: round2(st.closing - unclearedIn + unclearedOut),
+  };
+}
+
+export async function saveBankDates(companyId, accountId, items) {
+  let saved = 0;
+  for (const it of items || []) {
+    if (!['PAYMENT', 'EXPENSE', 'ENTRY'].includes(it.source) || !Number(it.sourceId)) continue;
+    const d = it.bankDate && /^\d{4}-\d{2}-\d{2}$/.test(it.bankDate) ? it.bankDate : null;
+    await query(
+      `INSERT INTO bank_reconciliations (company_id, account_id, source, source_id, bank_date) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE bank_date = VALUES(bank_date), account_id = VALUES(account_id)`,
+      [companyId, accountId, it.source, Number(it.sourceId), d]
+    );
+    saved += 1;
+  }
+  return saved;
 }

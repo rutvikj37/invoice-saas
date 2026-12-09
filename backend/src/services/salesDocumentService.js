@@ -10,6 +10,7 @@ import {
 } from './docTypes.js';
 import { printableCustomFields, sanitizeCustomFields } from './customFields.js';
 import { fyStartYear, maxSeqUsed, todayIST } from './financialYearService.js';
+import { RECEIVABLE_DOC_SQL as RECEIVABLE_SQL } from './settlementService.js';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
@@ -256,6 +257,39 @@ export async function applyCreditToInvoice(conn, companyId, invoiceId, amount, s
   await conn.execute(`UPDATE sales_invoices SET credited_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [credited, balance, status, inv.id]);
 }
 
+/**
+ * A credit note issued without a linked invoice settles that customer's open
+ * invoices, oldest first. What is left stays as credit in the party ledger.
+ */
+export async function applyUnlinkedCreditNote(conn, companyId, creditNoteId, partyId, amount) {
+  let left = round2(Number(amount));
+  if (!partyId || !(left > 0)) return [];
+  const [open] = await conn.execute(
+    `SELECT id, balance_due FROM sales_invoices
+     WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${RECEIVABLE_SQL}) AND balance_due > 0.009 AND id <> ?
+     ORDER BY COALESCE(due_date, invoice_date) ASC, invoice_date ASC, id ASC`,
+    [companyId, partyId, creditNoteId]
+  );
+  const made = [];
+  for (const inv of open) {
+    if (left <= 0.009) break;
+    const amt = round2(Math.min(left, Number(inv.balance_due)));
+    await applyCreditToInvoice(conn, companyId, inv.id, amt, 1);
+    await conn.execute(`INSERT INTO credit_note_applications (company_id, credit_note_id, sales_invoice_id, amount) VALUES (?, ?, ?, ?)`, [companyId, creditNoteId, inv.id, amt]);
+    made.push({ invoiceId: inv.id, amount: amt });
+    left = round2(left - amt);
+  }
+  return made;
+}
+
+/** Undo applyUnlinkedCreditNote (credit note cancelled). */
+export async function releaseUnlinkedCreditNote(conn, companyId, creditNoteId) {
+  const [rows] = await conn.execute(`SELECT * FROM credit_note_applications WHERE company_id = ? AND credit_note_id = ?`, [companyId, creditNoteId]);
+  for (const r of rows) await applyCreditToInvoice(conn, companyId, r.sales_invoice_id, Number(r.amount), -1);
+  await conn.execute(`DELETE FROM credit_note_applications WHERE company_id = ? AND credit_note_id = ?`, [companyId, creditNoteId]);
+  return rows;
+}
+
 /** Records the automatic full payment that makes a sales receipt "paid". */
 async function recordReceiptPayment(conn, companyId, invoiceId, prep, userId, invoiceNumber) {
   const netPayable = prep.calc.netPayable ?? prep.calc.grandTotal;
@@ -332,7 +366,10 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
 
   if (finalized) {
     if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
-    if (prep.docType === 'CREDIT_NOTE') await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
+    if (prep.docType === 'CREDIT_NOTE') {
+      if (prep.againstInvoiceId) await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
+      else await applyUnlinkedCreditNote(conn, company.id, invoiceId, prep.partyId, prep.calc.grandTotal);
+    }
     let paid = prep.calc.depositAmount;
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, invoiceId, prep, userId, invoiceNumber)));
@@ -365,7 +402,10 @@ export async function updateSalesDocument(conn, company, existing, prep, userId)
   let paid = round2(Number(payRows[0].total || 0) + prep.calc.depositAmount);
   if (prep.status === 'FINALIZED') {
     await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
-    if (prep.docType === 'CREDIT_NOTE') await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
+    if (prep.docType === 'CREDIT_NOTE') {
+      if (prep.againstInvoiceId) await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
+      else await applyUnlinkedCreditNote(conn, company.id, existing.id, prep.partyId, prep.calc.grandTotal);
+    }
     if (prep.docType === 'SALES_RECEIPT') {
       paid = round2(paid + (await recordReceiptPayment(conn, company.id, existing.id, prep, userId, invoiceNumber)));
     }

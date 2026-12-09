@@ -1046,13 +1046,15 @@ export function AdminConsolePage() {
                   <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.last_7d_requests || 0).toLocaleString('en-IN')} in last 7 days</div>
                 </div>
                 <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
-                  <div className="font-label text-label-md text-light-on-surface-variant">By Feature</div>
-                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.bill_scan_requests || 0)} / {Number(aiSum.assistant_requests || 0)}</div>
+                  <div className="font-label text-label-md text-light-on-surface-variant">Scans / AI chat (database · AI) / actions</div>
+                  <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.bill_scan_requests || 0)} / {Number(aiSum.chat_messages || 0)}</div>
+                  <div className="text-label-sm text-light-on-surface-variant">{Number(aiSum.chat_from_database || 0)} from database · {Number(aiSum.chat_messages || 0) - Number(aiSum.chat_from_database || 0)} by AI · {Number(aiSum.chat_actions || 0)} confirmed actions</div>
                   <div className="text-body-sm text-light-outline mt-1">Bill OCR scans / Assistant queries</div>
                 </div>
                 <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5">
                   <div className="font-label text-label-md text-light-on-surface-variant">AI Tokens & Credits Used</div>
                   <div className="font-headline text-headline-lg tabular-nums mt-1">{Number(aiSum.total_tokens || 0).toLocaleString('en-IN')}</div>
+                  <div className="text-label-sm text-light-on-surface-variant">Est. AI cost: ₹{Number(aiSum.est_cost_inr_30d || 0).toLocaleString('en-IN')} last 30 days · ₹{Number(aiSum.est_cost_inr || 0).toLocaleString('en-IN')} all time</div>
                   <div className="text-body-sm text-light-outline mt-1">{Number(aiSum.total_credits_used || 0)} scan credits consumed</div>
                 </div>
               </div>
@@ -1074,7 +1076,7 @@ export function AdminConsolePage() {
                         <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
                         <th className="px-4 py-3 font-label text-label-md w-48">Volume</th>
                         <th className="px-4 py-3 font-label text-label-md">Bill Scans</th>
-                        <th className="px-4 py-3 font-label text-label-md">Assistant</th>
+                        <th className="px-4 py-3 font-label text-label-md">AI chat</th>
                         <th className="px-4 py-3 font-label text-label-md">Active Clients</th>
                         <th className="px-4 py-3 font-label text-label-md">Tokens</th>
                       </tr>
@@ -1095,9 +1097,9 @@ export function AdminConsolePage() {
                                 </div>
                               </td>
                               <td className="px-4 py-3 tabular-nums">{Number(d.bill_scans || 0)}</td>
-                              <td className="px-4 py-3 tabular-nums">{Number(d.assistant_requests || 0)}</td>
+                              <td className="px-4 py-3 tabular-nums">{Number(d.chat_messages || 0) + Number(d.assistant_requests || 0)}</td>
                               <td className="px-4 py-3 tabular-nums">{Number(d.active_clients || 0)}</td>
-                              <td className="px-4 py-3 tabular-nums text-body-sm">{Number(d.total_tokens || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3 tabular-nums text-body-sm">{Number(d.total_tokens || 0).toLocaleString('en-IN')}<div className="text-label-sm text-light-outline">≈ ₹{Number(d.est_cost_inr || 0).toLocaleString('en-IN')}</div></td>
                             </tr>
                           );
                         })
@@ -1123,7 +1125,7 @@ export function AdminConsolePage() {
                         <th className="px-4 py-3 font-label text-label-md">Client Workspace</th>
                         <th className="px-4 py-3 font-label text-label-md">Today</th>
                         <th className="px-4 py-3 font-label text-label-md">Total Requests</th>
-                        <th className="px-4 py-3 font-label text-label-md">Scans / Asst</th>
+                        <th className="px-4 py-3 font-label text-label-md">Scans / Chat (DB·AI) / Actions</th>
                         <th className="px-4 py-3 font-label text-label-md">Tokens</th>
                         <th className="px-4 py-3 font-label text-label-md">Credits Used</th>
                         <th className="px-4 py-3 font-label text-label-md">Last Used</th>
@@ -1146,8 +1148,8 @@ export function AdminConsolePage() {
                               </td>
                               <td className="px-4 py-3.5 font-semibold tabular-nums text-light-primary">{Number(t.today_requests || 0)}</td>
                               <td className="px-4 py-3.5 font-semibold tabular-nums">{Number(t.total_requests || 0)}</td>
-                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.bill_scans || 0)} / {Number(t.assistant_requests || 0)}</td>
-                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.total_tokens || 0).toLocaleString('en-IN')}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.bill_scans || 0)} / {Number(t.chat_messages || 0)} <span className="text-light-outline">({Number(t.chat_from_database || 0)}·{Number(t.chat_messages || 0) - Number(t.chat_from_database || 0)})</span> / {Number(t.chat_actions || 0)}</td>
+                              <td className="px-4 py-3.5 tabular-nums text-body-sm">{Number(t.total_tokens || 0).toLocaleString('en-IN')}<div className="text-label-sm text-light-outline">≈ ₹{Number(t.est_cost_inr || 0).toLocaleString('en-IN')}</div></td>
                               <td className="px-4 py-3.5">
                                 <div className="tabular-nums text-body-sm font-medium">{used} / {tot}</div>
                                 <Badge variant={pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success'}>{pct}%</Badge>

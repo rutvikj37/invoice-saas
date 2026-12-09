@@ -25,6 +25,7 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
   const [mode, setMode] = useState('UPI');
   const [refNo, setRefNo] = useState('');
   const [notes, setNotes] = useState('');
+  const [advGst, setAdvGst] = useState('');
   const [docs, setDocs] = useState([]);
   const [alloc, setAlloc] = useState({}); // docId -> amount string
   const [busy, setBusy] = useState(false);
@@ -43,6 +44,7 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
       setAmount('');
       setRefNo('');
       setNotes('');
+      setAdvGst('');
       apiRequest(`/parties?type=${incoming ? 'CUSTOMER' : 'VENDOR'}`)
         .then((d) => setParties(d.parties || d || []))
         .catch((e) => setError(e.message));
@@ -94,7 +96,7 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
       } else {
         const res = await apiRequest('/payments', {
           method: 'POST',
-          body: { direction: incoming ? 'INCOMING' : 'OUTGOING', partyId: Number(partyId), amount: total, paymentDate: payDate, paymentMode: mode, referenceNo: refNo, notes, allocations },
+          body: { direction: incoming ? 'INCOMING' : 'OUTGOING', partyId: Number(partyId), amount: total, paymentDate: payDate, paymentMode: mode, referenceNo: refNo, notes, allocations, advanceGstRate: incoming && advGst ? Number(advGst) : null },
         });
         const kept = Number(res.unallocated || 0);
         onDone?.(
@@ -172,6 +174,15 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
               <span className="font-label text-label-md">Notes</span>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Advance for March order" className={inputCls} />
             </label>
+            {incoming && !payment && (
+              <label className="flex flex-col gap-1 sm:col-span-2">
+                <span className="font-label text-label-md">Advance for services? GST rate</span>
+                <select value={advGst} onChange={(e) => setAdvGst(e.target.value)} className={inputCls}>
+                  <option value="">No — goods, or not an advance (no GST now)</option>
+                  {[5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}% — GST is due on this advance now (GSTR-1 Table 11A)</option>)}
+                </select>
+              </label>
+            )}
           </div>
         )}
 

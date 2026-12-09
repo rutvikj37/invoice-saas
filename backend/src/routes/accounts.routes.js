@@ -10,6 +10,9 @@ import {
   accountBalances,
   accountStatement,
   balanceSheet,
+  trialBalance,
+  bankReconciliation,
+  saveBankDates,
   ensureDefaultAccounts,
   tradingProfit,
 } from '../services/accountsService.js';
@@ -216,6 +219,34 @@ router.get('/reports/balance-sheet', async (req, res, next) => {
   try {
     const asOf = isDate(req.query.asOf) ? req.query.asOf : todayIST();
     res.json(await balanceSheet(req.company.id, asOf));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/reconcile', async (req, res, next) => {
+  try {
+    const asOf = isDate(req.query.asOf) ? req.query.asOf : todayIST();
+    const from = isDate(req.query.from) ? req.query.from : fyRange(fyLabelForDate(asOf)).from;
+    res.json(await bankReconciliation(req.company.id, Number(req.params.id), from, asOf));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/reconcile', async (req, res, next) => {
+  try {
+    const saved = await saveBankDates(req.company.id, Number(req.params.id), Array.isArray(req.body?.items) ? req.body.items : []);
+    res.json({ saved });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/reports/trial-balance', async (req, res, next) => {
+  try {
+    const asOf = isDate(req.query.asOf) ? req.query.asOf : todayIST();
+    res.json(await trialBalance(req.company.id, asOf));
   } catch (err) {
     next(err);
   }

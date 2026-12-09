@@ -316,8 +316,10 @@ export function AppShell({ children }) {
             {!collapsed && accountsOpen && (
               <div className="pl-9 pr-2 py-1 flex flex-col gap-0.5">
                 <NavLink to="/accounts/balance-sheet" className={subLinkClass}>Balance Sheet</NavLink>
+                <NavLink to="/accounts/trial-balance" className={subLinkClass}>Trial Balance</NavLink>
                 <NavLink to="/reports?view=business&report=profit-loss" className={() => subLinkClass({ isActive: reportsActive('business', 'profit-loss') })}>Trading P&L</NavLink>
                 <NavLink to="/accounts" end className={subLinkClass}>Cash, Bank & Opening</NavLink>
+                <NavLink to="/accounts/reconcile" className={subLinkClass}>Bank Reconciliation</NavLink>
                 <NavLink to="/reports?view=business" className={() => subLinkClass({ isActive: reportsActive('business', null) })}>All Reports</NavLink>
               </div>
             )}

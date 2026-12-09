@@ -297,6 +297,8 @@ function GstReports({ initialTab = 'GSTR1' }) {
                   <tr>
                     <td className="px-4 py-3.5 text-body-sm text-light-on-surface-variant" colSpan={5}>
                       3.1(a) taxable value {formatINR(g3b.table31.a_taxable.taxable)} · 3.1(b) zero-rated (exports) {formatINR(g3b.table31.b_zeroRated.taxable)} · 3.1(c) nil / exempt {formatINR(g3b.table31.c_nilExempt.taxable)}
+                      {(g3b.table31.advances11A?.amount > 0 || g3b.table31.advancesAdjusted11B?.amount > 0) && <> · Advances for services: received {formatINR(g3b.table31.advances11A.amount)} (11A tax {formatINR(g3b.table31.advances11A.cgst + g3b.table31.advances11A.sgst + g3b.table31.advances11A.igst)}), adjusted {formatINR(g3b.table31.advancesAdjusted11B.amount)} (11B), net tax included in 3.1(a)</>}
+                      {g3b.table31.d_reverseCharge?.total > 0 && <> · 3.1(d) reverse charge: value {formatINR(g3b.table31.d_reverseCharge.taxable)}, tax {formatINR(g3b.table31.d_reverseCharge.total)} (paid in cash, included in payable)</>}
                     </td>
                   </tr>
                 </>

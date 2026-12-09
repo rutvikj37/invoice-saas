@@ -35,6 +35,14 @@ export async function recordAiUsage({
   }
 }
 
+// Approximate blended AI cost in ₹ per 1,000 tokens (input+output mix). Override with AI_COST_INR_PER_1K_<MODEL>.
+const COST_SQL = `(CASE
+  WHEN model_id LIKE 'gpt-4o-mini%' THEN ${Number(process.env.AI_COST_INR_PER_1K_GPT4O_MINI || 0.03)}
+  WHEN model_id LIKE 'gpt-4o%' THEN ${Number(process.env.AI_COST_INR_PER_1K_GPT4O || 0.45)}
+  WHEN model_id LIKE 'gemini%flash%' THEN ${Number(process.env.AI_COST_INR_PER_1K_GEMINI_FLASH || 0.06)}
+  WHEN model_id LIKE 'gemini%' THEN ${Number(process.env.AI_COST_INR_PER_1K_GEMINI || 0.3)}
+  ELSE ${Number(process.env.AI_COST_INR_PER_1K_DEFAULT || 0.3)} END) * total_tokens / 1000`;
+
 /** Fetches platform-wide summary, per-day totals, and per-client AI request counts for Super Admin. */
 export async function getAdminAiAnalytics(days = 30) {
   const lookbackDays = Math.min(90, Math.max(7, Number(days) || 30));
@@ -48,7 +56,12 @@ export async function getAdminAiAnalytics(days = 30) {
        SUM(CASE WHEN request_type = 'ASSISTANT' THEN 1 ELSE 0 END) AS assistant_requests,
        COALESCE(SUM(credits_used), 0) AS total_credits_used,
        COALESCE(SUM(total_tokens), 0) AS total_tokens,
-       COUNT(DISTINCT CASE WHEN DATE(created_at) = CURDATE() THEN company_id END) AS active_clients_today
+       COUNT(DISTINCT CASE WHEN DATE(created_at) = CURDATE() THEN company_id END) AS active_clients_today,
+       SUM(CASE WHEN request_type = 'AGENT_CHAT' THEN 1 ELSE 0 END) AS chat_messages,
+       SUM(CASE WHEN request_type = 'AGENT_CHAT' AND provider = 'ledger' THEN 1 ELSE 0 END) AS chat_from_database,
+       SUM(CASE WHEN request_type = 'AGENT_ACTION' THEN 1 ELSE 0 END) AS chat_actions,
+       ROUND(COALESCE(SUM(${COST_SQL}), 0), 2) AS est_cost_inr,
+       ROUND(COALESCE(SUM(CASE WHEN created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) THEN ${COST_SQL} ELSE 0 END), 0), 2) AS est_cost_inr_30d
      FROM ai_usage_logs`
   );
 
@@ -60,7 +73,9 @@ export async function getAdminAiAnalytics(days = 30) {
        SUM(CASE WHEN request_type = 'ASSISTANT' THEN 1 ELSE 0 END) AS assistant_requests,
        COUNT(DISTINCT company_id) AS active_clients,
        COALESCE(SUM(credits_used), 0) AS credits_used,
-       COALESCE(SUM(total_tokens), 0) AS total_tokens
+       COALESCE(SUM(total_tokens), 0) AS total_tokens,
+       SUM(CASE WHEN request_type = 'AGENT_CHAT' THEN 1 ELSE 0 END) AS chat_messages,
+       ROUND(COALESCE(SUM(${COST_SQL}), 0), 2) AS est_cost_inr
      FROM ai_usage_logs
      WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
      GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
@@ -82,6 +97,10 @@ export async function getAdminAiAnalytics(days = 30) {
        SUM(CASE WHEN l.request_type = 'BILL_SCAN' THEN 1 ELSE 0 END) AS bill_scans,
        SUM(CASE WHEN l.request_type = 'ASSISTANT' THEN 1 ELSE 0 END) AS assistant_requests,
        COALESCE(SUM(l.total_tokens), 0) AS total_tokens,
+       SUM(CASE WHEN l.request_type = 'AGENT_CHAT' THEN 1 ELSE 0 END) AS chat_messages,
+       SUM(CASE WHEN l.request_type = 'AGENT_CHAT' AND l.provider = 'ledger' THEN 1 ELSE 0 END) AS chat_from_database,
+       SUM(CASE WHEN l.request_type = 'AGENT_ACTION' THEN 1 ELSE 0 END) AS chat_actions,
+       ROUND(COALESCE(SUM(${COST_SQL.replace(/model_id/g, 'l.model_id').replace(/total_tokens/g, 'l.total_tokens')}), 0), 2) AS est_cost_inr,
        MAX(l.created_at) AS last_request_at
      FROM companies c
      JOIN users u ON u.id = c.owner_user_id

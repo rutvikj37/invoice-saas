@@ -132,6 +132,7 @@ router.post('/', async (req, res, next) => {
       notes = '',
       allocations = null, // on-account: [{ docId, amount }]
       autoAllocate = false, // on-account: settle oldest open documents first
+      advanceGstRate = null, // advance received for services: GST is due on it when received
     } = req.body;
 
     const payAmount = round2(amount);
@@ -147,9 +148,10 @@ router.post('/', async (req, res, next) => {
     const result = await withTransaction(async (conn) => {
       const payDate = paymentDate || new Date().toISOString().slice(0, 10);
       const [ins] = await conn.execute(
-        `INSERT INTO payments (company_id, direction, party_id, sales_invoice_id, purchase_bill_id, payment_date, amount, payment_mode, reference_no, notes, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [req.company.id, direction, partyId, linkedInvoice, linkedBill, payDate, payAmount, paymentMode, referenceNo, notes, req.user.id]
+        `INSERT INTO payments (company_id, direction, party_id, sales_invoice_id, purchase_bill_id, payment_date, amount, payment_mode, reference_no, notes, created_by, advance_gst_rate)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [req.company.id, direction, partyId, linkedInvoice, linkedBill, payDate, payAmount, paymentMode, referenceNo, notes, req.user.id,
+          direction === 'INCOMING' && !linkedInvoice && [5, 12, 18, 28].includes(Number(advanceGstRate)) ? Number(advanceGstRate) : null]
       );
 
       if (linkedInvoice) {
