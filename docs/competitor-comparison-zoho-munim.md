@@ -107,7 +107,7 @@ Checked on 8 Dec 2026 by opening every module in logged-in trial accounts of Zoh
 | **Public API / integrations** | ❌ | ✅ (API, Zoho apps, marketplace) | ❌ |
 | AI features | ✅ AI bill scan, assistant | ✅ AI Control Center (Zia) | ❌ |
 | Document languages | ✅ EN / HI / GU / MR | ✅ | — |
-| Price | ₹999 / 1 mo · ₹2,499 / 6 mo · ₹3,999 / yr (+GST) | Free | 7-day trial (price not checked) |
+| Price | ₹2,499 / 6 mo · ₹3,999 / yr (+GST) | Free | 7-day trial (price not checked) |
 
 ## Where TechX already wins
 

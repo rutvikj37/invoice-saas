@@ -123,7 +123,6 @@ async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
 }
 
 export const DEFAULT_PLANS = [
-  { code: 'PLAN_1M', name: 'Monthly', months: 1, days: 30, priceInr: 999, aiCredits: 10, enabled: true, popular: false },
   { code: 'PLAN_6M', name: '6 Months', months: 6, days: 182, priceInr: 2499, aiCredits: 50, enabled: true, popular: true },
   { code: 'PLAN_12M', name: 'Yearly', months: 12, days: 365, priceInr: 3999, aiCredits: 100, enabled: true, popular: false },
 ];
@@ -176,9 +175,13 @@ export function normalizePlans(raw, { strict = false } = {}) {
   return out.sort((a, b) => a.months - b.months);
 }
 
-function decoratePlan(p, gstPct, monthlyPrice) {
+/**
+ * Savings are measured against the per-month rate of the shortest plan that is
+ * actually on sale (e.g. yearly vs 6-month), never against a plan not offered.
+ */
+function decoratePlan(p, gstPct, refPerMonth, refMonths) {
   const perMonth = Math.round(p.priceInr / p.months);
-  const savingsPct = monthlyPrice && p.months > 1 ? Math.max(0, Math.round((1 - p.priceInr / (monthlyPrice * p.months)) * 100)) : 0;
+  const savingsPct = refPerMonth && p.months > refMonths ? Math.max(0, Math.round((1 - p.priceInr / (refPerMonth * p.months)) * 100)) : 0;
   return {
     ...p,
     gstPct,
@@ -207,8 +210,9 @@ export async function getPlans({ includeDisabled = false } = {}) {
   const cfg = rows[0] || {};
   const gstPct = Number(cfg.gst_rate ?? 18);
   const all = normalizePlans(cfg.plans_json ?? null);
-  const monthly = all.find((p) => p.months === 1 && p.enabled)?.priceInr || null;
-  return all.filter((p) => includeDisabled || p.enabled).map((p) => decoratePlan(p, gstPct, monthly));
+  const shortest = all.filter((p) => p.enabled).sort((a, b) => a.months - b.months)[0] || null;
+  const refPerMonth = shortest ? shortest.priceInr / shortest.months : null;
+  return all.filter((p) => includeDisabled || p.enabled).map((p) => decoratePlan(p, gstPct, refPerMonth, shortest?.months || 0));
 }
 
 /** The plan for a code; falls back to the "most popular" (or first) enabled plan. */

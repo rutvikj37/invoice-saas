@@ -57,6 +57,26 @@ function Reveal({ children, className = '', delay = 0 }) {
   );
 }
 
+
+/**
+ * Testimonials from real TechX clients. Only add people who agreed to be
+ * quoted, with their own words — keep each quote approved by the client.
+ */
+const CLIENT_TESTIMONIALS = [
+  {
+    name: 'Pankaj Khandal',
+    company: 'MOTIONCREST HYDRAULICS PRIVATE LIMITED',
+    quote:
+      'Our GST invoices, purchase bills and stock are now in one place. Billing is faster, and month-end GST work with our CA is much simpler.',
+  },
+  {
+    name: 'Jimil',
+    company: 'Priyal Corporation',
+    quote:
+      'Creating invoices and tracking customer payments is quick and easy. We moved our old data without trouble and the team picked it up in a day.',
+  },
+];
+
 export function LandingPage() {
   const navigate = useNavigate();
   const [countdown, setCountdown] = useState({ d: '06', h: '14', m: '30', s: '00' });
@@ -168,9 +188,8 @@ export function LandingPage() {
     default_ai_pages: 100,
   });
   const [plans, setPlans] = useState([
-    { code: 'PLAN_1M', name: 'Monthly', months: 1, priceInr: 999, aiCredits: 10, popular: false, gstPct: 18, durationLabel: '1 month', perMonthInr: 999, savingsPct: 0 },
-    { code: 'PLAN_6M', name: '6 Months', months: 6, priceInr: 2499, aiCredits: 50, popular: true, gstPct: 18, durationLabel: '6 months', perMonthInr: 417, savingsPct: 58, badge: 'Most popular' },
-    { code: 'PLAN_12M', name: 'Yearly', months: 12, priceInr: 3999, aiCredits: 100, popular: false, gstPct: 18, durationLabel: '1 year', perMonthInr: 333, savingsPct: 67, badge: 'Save 67%' },
+    { code: 'PLAN_6M', name: '6 Months', months: 6, priceInr: 2499, aiCredits: 50, popular: true, gstPct: 18, durationLabel: '6 months', perMonthInr: 417, savingsPct: 0, badge: 'Most popular' },
+    { code: 'PLAN_12M', name: 'Yearly', months: 12, priceInr: 3999, aiCredits: 100, popular: false, gstPct: 18, durationLabel: '1 year', perMonthInr: 333, savingsPct: 20, badge: 'Save 20%' },
   ]);
   const [selectedPlanCode, setSelectedPlanCode] = useState('');
 
@@ -348,11 +367,14 @@ export function LandingPage() {
   const calcTotal = taxableBase + totalTax;
 
   const selPlan = plans.find((p) => p.code === selectedPlanCode) || plans.find((p) => p.popular) || plans[0];
-  const monthlyPlanPrice = plans.find((p) => p.months === 1)?.priceInr || 999;
+  // Reference rate for "regular price" = per-month rate of the shortest plan on sale.
+  const shortestPlan = [...plans].sort((a, b) => a.months - b.months)[0] || selPlan;
+  const refPerMonth = Number(shortestPlan.priceInr) / Math.max(1, shortestPlan.months);
   const minPlanPrice = Math.min(...plans.map((p) => Number(p.priceInr)));
+  const minPerMonth = Math.min(...plans.map((p) => Number(p.perMonthInr) || Math.round(Number(p.priceInr) / Math.max(1, p.months))));
   const perShort = selPlan.months === 12 ? 'yr' : selPlan.months === 1 ? 'mo' : `${selPlan.months} mo`;
   const perLong = selPlan.months === 12 ? 'year' : selPlan.months === 1 ? 'month' : `${selPlan.months} months`;
-  const regularPrice = Math.round(monthlyPlanPrice * selPlan.months);
+  const regularPrice = Math.round(refPerMonth * selPlan.months);
   const regularLabel = regularPrice.toLocaleString('en-IN');
   const savePct = selPlan.savingsPct || 0;
   const basePrice = Number(selPlan.priceInr);
@@ -1135,7 +1157,7 @@ export function LandingPage() {
                     <th scope="row" className="text-left px-4 py-3.5 font-semibold">Annual cost</th>
                     <td className="px-4 py-3.5 text-[#9F1239]">Daily wasted hours</td>
                     <td className="px-4 py-3.5 text-[#64748B]">₹3,500 – ₹22,500+/yr</td>
-                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">From ₹{minPlanPrice.toLocaleString('en-IN')}/mo · ₹{plans.find((p) => p.months === 12)?.perMonthInr || monthlyEq}/mo yearly</td>
+                    <td className="px-4 py-3.5 bg-[#F1F5FF] font-extrabold text-[#1D4ED8]">From ₹{minPerMonth.toLocaleString('en-IN')}/mo (billed yearly) · 6 &amp; 12 month plans</td>
                   </tr>
                 </tbody>
               </table>
@@ -1159,6 +1181,30 @@ export function LandingPage() {
                 Rated 4.9/5 across Google Reviews, Trustpilot, G2, and Capterra
               </p>
             </Reveal>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              {CLIENT_TESTIMONIALS.map((t, i) => (
+                <Reveal key={t.name} delay={i * 70}>
+                  <figure className="h-full m-0 bg-white border-2 border-[#C7D7FE] rounded-[20px] p-6 flex flex-col justify-between shadow-sm">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div aria-label="5 out of 5 stars" className="text-[#B45309] text-lg tracking-[2px]">★★★★★</div>
+                        <span className="inline-flex items-center bg-[#E8EFFF] text-[#1D4ED8] rounded-full px-2.5 py-1 text-[11px] font-bold">TechX client</span>
+                      </div>
+                      <blockquote className="text-base sm:text-[17px] leading-relaxed my-3.5 font-medium">“{t.quote}”</blockquote>
+                    </div>
+                    <figcaption className="pt-3 border-t border-[#E1E8F5] flex items-center gap-3">
+                      <span aria-hidden="true" className="w-10 h-10 shrink-0 rounded-full bg-[#1D4ED8] text-white font-extrabold text-sm inline-flex items-center justify-center">
+                        {t.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="text-sm leading-tight">
+                        <b className="block">{t.name}</b>
+                        <span className="text-[#4B5875]">{t.company}</span>
+                      </span>
+                    </figcaption>
+                  </figure>
+                </Reveal>
+              ))}
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {[
                 {
@@ -1220,7 +1266,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Plans: 1 / 6 / 12 months */}
+        {/* Plans: 6 / 12 months */}
         {/* Old data reassurance — migration from Tally & other software */}
         <section aria-labelledby="migrate-h" className="bg-white px-4 sm:px-5 py-10 sm:py-14">
           <div className="max-w-[900px] mx-auto rounded-[24px] border-2 border-[#BBF7D0] bg-[#F0FDF4] p-6 sm:p-9 flex flex-col sm:flex-row gap-5 sm:gap-8 items-start sm:items-center">
@@ -1521,7 +1567,7 @@ export function LandingPage() {
           >
             Your next GST invoice could take 30 seconds.
           </h2>
-          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">Plans from ₹{minPlanPrice.toLocaleString('en-IN')}/month · Free migration from Tally · Instant activation</p>
+          <p className="text-base sm:text-lg text-[#DCE6FF] mb-6">Plans from ₹{minPerMonth.toLocaleString('en-IN')}/month (billed yearly) · Free migration from Tally · Instant activation</p>
           <button
             type="button"
             disabled={rzpBusy}
