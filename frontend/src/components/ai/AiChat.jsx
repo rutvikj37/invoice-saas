@@ -82,7 +82,7 @@ export function ActionCard({ action, onDone }) {
         {state === 'PENDING' && (
           <>
             <button type="button" disabled={busy} onClick={confirm} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md disabled:opacity-60">
-              {busy ? 'Saving…' : 'Confirm (1 credit)'}
+              {busy ? 'Saving…' : 'Confirm'}
             </button>
             <button type="button" disabled={busy} onClick={cancel} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-md">
               Cancel

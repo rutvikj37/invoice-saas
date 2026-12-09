@@ -178,6 +178,22 @@ router.post('/agent/actions/:id/confirm', async (req, res, next) => {
         }).then((r) => r.json()).catch(() => ({}));
         if (nx.invoiceNumber) payload.invoiceNumber = nx.invoiceNumber;
       }
+      if (action.action_type === 'INVOICE' && payload.newParty) {
+        // Customer named in chat but not saved yet: reuse if added since, else create.
+        const existing = await query(`SELECT id FROM parties WHERE company_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`, [req.company.id, payload.newParty.name]);
+        if (existing.length) payload.partyId = existing[0].id;
+        else {
+          const pr = await fetch(`http://127.0.0.1:${env.port}/api/parties`, {
+            method: 'POST',
+            headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id), 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload.newParty),
+          });
+          const pj = await pr.json().catch(() => ({}));
+          if (!pr.ok || !pj.party?.id) throw new Error(pj.error || 'Could not add the customer.');
+          payload.partyId = pj.party.id;
+        }
+        delete payload.newParty;
+      }
       const r = await fetch(`http://127.0.0.1:${env.port}/api${action.endpoint}`, {
         method: action.method,
         headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id), 'Content-Type': 'application/json' },

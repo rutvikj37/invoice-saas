@@ -43,11 +43,11 @@ export const TOOLS = [
   { name: 'overdue_invoices', description: 'Unpaid customer invoices past their due date, oldest first.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 0)') }) },
   {
     name: 'propose_invoice',
-    description: 'Prepare a sales document for the user to confirm. It is saved as a DRAFT only after the user confirms. Use existing item names where possible.',
+    description: 'Prepare a sales document for the user to confirm. It is saved as a DRAFT only after the user confirms. Use existing item names where possible. partyName may be a new customer; they are created automatically.',
     parameters: S.obj(
       {
         docType: S.str('TAX_INVOICE (default), QUOTATION or PROFORMA', { enum: ['TAX_INVOICE', 'QUOTATION', 'PROFORMA'] }),
-        partyName: S.str('Existing customer name'),
+        partyName: S.str('Customer name (new customers are added automatically)'),
         invoiceDate: S.str('YYYY-MM-DD, default today'),
         items: {
           type: 'array',
@@ -152,7 +152,8 @@ const systemPrompt = (company) =>
     'Answer in the language the user writes in (English, Hindi, Gujarati or Hinglish). Keep replies short and practical. Use ₹ and Indian number format.',
     'Always use the tools to get real numbers — never guess amounts, balances or names.',
     'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm.',
-    'For invoices and payments the customer/vendor must already exist: if not found or several match, ask the user which one (or offer to add it) instead of guessing. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
+    'For invoices and quotations: if the customer is not saved yet, call propose_invoice anyway with their name \u2014 the new customer is added automatically. Do not ask whether to add them. If no item is named, use one line "Goods / Services", qty 1, rate = the amount, gstRate 18 unless the user gives another rate. Only ask when several saved customers match.',
+    'For payments the customer/vendor must already exist: if not found, offer to add them. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
     'You cannot delete, cancel, edit finalized invoices, change settings, file GST returns or send messages. Say so politely if asked.',
     'You are not a chartered accountant; for tax or legal judgement calls suggest confirming with their CA.',
   ].join('\n');
@@ -274,9 +275,12 @@ const DOC_LABEL = { TAX_INVOICE: 'Tax invoice', QUOTATION: 'Quotation', PROFORMA
 
 const PROPOSE = {
   async propose_invoice(ctx, a) {
-    const pick = pickOne(await findParties(ctx.company.id, a.partyName, ['CUSTOMER', 'BOTH']), a.partyName, 'customer');
-    if (pick.error) return { error: pick.error };
-    const party = pick.row;
+    const found = await findParties(ctx.company.id, a.partyName, ['CUSTOMER', 'BOTH']);
+    const pick = pickOne(found, a.partyName, 'customer');
+    if (pick.error && found.length > 1) return { error: pick.error };
+    // Unknown customer: add them automatically together with the invoice.
+    const newParty = pick.row ? null : { type: 'CUSTOMER', name: String(a.partyName).trim().slice(0, 160), stateCode: ctx.company.state_code };
+    const party = pick.row || { id: null, name: newParty.name, state_code: ctx.company.state_code };
     const lines = [];
     for (const l of Array.isArray(a.items) ? a.items : []) {
       const qty = n(l.qty);
@@ -311,10 +315,10 @@ const PROPOSE = {
       'INVOICE',
       'POST',
       '/sales',
-      { docType, partyId: party.id, invoiceDate, status: 'DRAFT', placeOfSupplyCode: party.state_code || ctx.company.state_code, items: lines, notes: a.notes ? String(a.notes).slice(0, 1000) : undefined },
+      { docType, partyId: party.id, newParty: newParty || undefined, invoiceDate, status: 'DRAFT', placeOfSupplyCode: party.state_code || ctx.company.state_code, items: lines, notes: a.notes ? String(a.notes).slice(0, 1000) : undefined },
       {
         title: `${DOC_LABEL[docType]} (draft) for ${party.name}`,
-        rows: [['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
+        rows: [...(newParty ? [['Customer', `${party.name} (new, will be added)`]] : []), ['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
         total: round2(taxable + tax),
         note: 'Saved as a draft. Open it to review and finalize.',
       }
