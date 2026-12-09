@@ -4,8 +4,25 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppShell } from './components/layout/AppShell.jsx';
 
+// After a deploy, tabs that were already open still point at the old page files,
+// which no longer exist. Reload once to pick up the new version instead of failing.
+const RELOAD_KEY = 'techx_chunk_reload';
 const lazyNamed = (loader, exportName) =>
-  lazy(() => loader().then((m) => ({ default: m[exportName] })));
+  lazy(() =>
+    loader()
+      .then((m) => {
+        sessionStorage.removeItem(RELOAD_KEY);
+        return { default: m[exportName] };
+      })
+      .catch((err) => {
+        if (!sessionStorage.getItem(RELOAD_KEY)) {
+          sessionStorage.setItem(RELOAD_KEY, '1');
+          window.location.reload();
+          return new Promise(() => {});
+        }
+        throw err;
+      })
+  );
 
 const LandingPage = lazyNamed(() => import('./pages/LandingPage.jsx'), 'LandingPage');
 const PricingCheckoutPage = lazyNamed(() => import('./pages/PricingCheckoutPage.jsx'), 'PricingCheckoutPage');
