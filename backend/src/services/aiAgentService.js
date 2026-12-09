@@ -84,7 +84,7 @@ export const TOOLS = [
   },
   {
     name: 'propose_expense',
-    description: 'Prepare a business expense (rent, electricity, salary, freight…) for the user to confirm.',
+    description: 'Prepare a business expense (rent, electricity, salary, freight…) for the user to confirm. vendorName is free text: the payee does NOT need to be a saved customer/vendor, so call this directly without searching parties.',
     parameters: S.obj(
       {
         category: S.str('e.g. Rent, Utilities, Salaries, Freight & Transport, Office & Operations'),
