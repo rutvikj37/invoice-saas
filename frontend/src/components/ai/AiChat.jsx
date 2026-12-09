@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Loader2, Send, Sparkles } from 'lucide-react';
-import { apiRequest } from '../../api/client.js';
+import { ArrowRight, CheckCircle2, Download, Loader2, Mic, MicOff, Send, Share2, Sparkles } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { buildWhatsAppMessage, buildWhatsAppUrl } from '../../utils/whatsapp.js';
+import { apiRequest, openBlob } from '../../api/client.js';
 import { formatINR } from '../../utils/format.js';
 
 const STORE = 'techx_ai_chat';
@@ -14,6 +16,7 @@ const QUICK = [
   'Who owes me money for more than 30 days?',
   'How much profit this year?',
   'How much GST do I have to pay?',
+  'Send payment reminders to overdue customers',
   'Make a quotation for …',
   'Received ₹10,000 by UPI from …',
   'Add rent expense ₹15,000 paid by bank',
@@ -89,6 +92,7 @@ export function ActionCard({ action, onDone }) {
             </button>
           </>
         )}
+        {state === 'DONE' && action.actionType === 'INVOICE' && link && <ShareButtons link={link} />}
         {state === 'DONE' && link && (
           <Link to={link} className="h-9 px-3 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center gap-1.5">
             Open <ArrowRight className="w-3.5 h-3.5" />
@@ -100,12 +104,142 @@ export function ActionCard({ action, onDone }) {
 }
 
 
+
+/** After an AI-made invoice is saved: finalize + WhatsApp, or download the PDF. */
+function ShareButtons({ link }) {
+  const { company } = useAuth();
+  const id = link.split('/').pop();
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [finalized, setFinalized] = useState(false);
+  const finalizeIfDraft = async () => {
+    const d = await apiRequest(`/sales/${id}`);
+    if (d.invoice.status === 'DRAFT') {
+      await apiRequest(`/sales/${id}/finalize`, { method: 'POST' });
+      setFinalized(true);
+      return (await apiRequest(`/sales/${id}`)).invoice;
+    }
+    return d.invoice;
+  };
+  const whatsapp = async () => {
+    const win = window.open('', '_blank'); // open now so the browser does not block it
+    setBusy('wa');
+    setErr('');
+    try {
+      const inv = await finalizeIfDraft();
+      const message = buildWhatsAppMessage({ template: company?.whatsapp_invoice_template, mode: 'INVOICE', invoice: inv, company: company || {}, shareUrl: `${window.location.origin}/preview/${inv.public_token}` });
+      const url = buildWhatsAppUrl({ phone: inv.party_phone, message });
+      if (win) win.location.href = url;
+      else window.location.href = url;
+    } catch (e) {
+      win?.close();
+      setErr(e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const pdf = async () => {
+    setBusy('pdf');
+    setErr('');
+    try {
+      const inv = await finalizeIfDraft();
+      await openBlob(`/sales/${id}/pdf?download=1`, `${inv.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <>
+      <button type="button" disabled={Boolean(busy)} onClick={whatsapp} className="h-9 px-3 rounded-md bg-[#16A34A] text-white font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-60">
+        <Share2 className="w-3.5 h-3.5" /> {busy === 'wa' ? 'Opening…' : finalized ? 'Share on WhatsApp' : 'Finalize & WhatsApp'}
+      </button>
+      <button type="button" disabled={Boolean(busy)} onClick={pdf} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-60">
+        <Download className="w-3.5 h-3.5" /> {busy === 'pdf' ? 'Preparing…' : 'PDF'}
+      </button>
+      {err && <div className="w-full text-label-sm text-light-error">{err}</div>}
+    </>
+  );
+}
+
+/** One WhatsApp reminder per overdue customer; each Send opens WhatsApp with the message ready. */
+export function RemindersCard({ reminders }) {
+  const { company } = useAuth();
+  const [sent, setSent] = useState({});
+  if (!reminders?.length) return null;
+  const origin = window.location.origin;
+  const message = (c) =>
+    [
+      `Hello ${c.name},`,
+      `This is a gentle payment reminder from *${company?.legal_name || 'us'}*.`,
+      `Pending amount: *${formatINR(c.total)}*`,
+      ...c.invoices.slice(0, 6).map((i) => `• ${i.number} (due ${i.due}): ${formatINR(i.balance)}${i.token ? ` — ${origin}/preview/${i.token}` : ''}`),
+      company?.upi_id ? `Pay by UPI: ${company.upi_id}` : '',
+      'Please ignore if already paid. Thank you!',
+    ].filter(Boolean).join('\n');
+  return (
+    <div className="w-full mt-2 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest divide-y divide-light-outline-variant">
+      {reminders.map((c) => (
+        <div key={c.partyId} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-medium text-body-sm truncate">{c.name}</div>
+            <div className="text-[12px] text-light-outline">
+              {formatINR(c.total)} · {c.invoices.length} invoice{c.invoices.length > 1 ? 's' : ''} · up to {c.maxDays} days{c.phone ? '' : ' · no phone saved'}
+            </div>
+          </div>
+          <a
+            href={buildWhatsAppUrl({ phone: c.phone, message: message(c) })}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => setSent((x) => ({ ...x, [c.partyId]: true }))}
+            className={`shrink-0 h-8 px-3 rounded-md font-label text-label-sm inline-flex items-center gap-1.5 ${sent[c.partyId] ? 'border border-light-outline-variant text-light-on-surface-variant' : 'bg-[#16A34A] text-white'}`}
+          >
+            <Share2 className="w-3.5 h-3.5" /> {sent[c.partyId] ? 'Opened' : 'Send'}
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Voice typing via the browser's speech recognition (Chrome / Edge / Safari). */
+const LANGS = [['en-IN', 'EN'], ['hi-IN', 'हिं'], ['gu-IN', 'ગુ']];
+function useVoice(onText) {
+  const Rec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+  const [listening, setListening] = useState(false);
+  const [lang, setLang] = useState(() => localStorage.getItem('techx_voice_lang') || 'en-IN');
+  const recRef = useRef(null);
+  const start = () => {
+    if (!Rec) return;
+    const rec = new Rec();
+    rec.lang = lang;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => onText(Array.from(e.results).map((r) => r[0].transcript).join(' '));
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    recRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+  const stop = () => recRef.current?.stop();
+  const cycleLang = () => {
+    const i = LANGS.findIndex(([k]) => k === lang);
+    const next = LANGS[(i + 1) % LANGS.length][0];
+    setLang(next);
+    try { localStorage.setItem('techx_voice_lang', next); } catch { /* ignore */ }
+  };
+  return { supported: Boolean(Rec), listening, start, stop, lang, langLabel: (LANGS.find(([k]) => k === lang) || LANGS[0])[1], cycleLang };
+}
+
 /** The chat itself. Shared by the AI Assistant page and the floating chat button (same conversation). */
 export function AiChat({ compact = false, onCreditsChange }) {
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState(loadChat);
   const [asking, setAsking] = useState(false);
   const endRef = useRef(null);
+  const voice = useVoice((t) => setPrompt((p) => (p ? `${p} ${t}` : t)));
 
   useEffect(() => {
     sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-40)));
@@ -122,7 +256,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
     try {
       const history = next.filter((m) => !m.intro && !m.error).map((m) => ({ role: m.role, text: m.text }));
       const res = await apiRequest('/ai/agent/chat', { method: 'POST', body: { history } });
-      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply, actions: res.actions || [], records: res.records || [] }]);
+      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply, actions: res.actions || [], records: res.records || [], reminders: res.reminders || null }]);
     } catch (err) {
       setMessages((prev) => [...prev, { role: 'assistant', text: err.message, error: true }]);
     } finally {
@@ -187,6 +321,11 @@ export function AiChat({ compact = false, onCreditsChange }) {
                 ))}
               </div>
             )}
+            {m.reminders?.length > 0 && (
+              <div className="w-full max-w-[92%]">
+                <RemindersCard reminders={m.reminders} />
+              </div>
+            )}
             {m.actions?.length > 0 && (
               <div className="w-full max-w-[92%] flex flex-col">
                 {m.actions.map((a) => <ActionCard key={a.id} action={a} onDone={onCreditsChange} />)}
@@ -209,11 +348,26 @@ export function AiChat({ compact = false, onCreditsChange }) {
         }}
         className={`border-t border-light-outline-variant flex gap-2 ${compact ? 'p-2.5' : 'p-3 sm:p-4'}`}
       >
+        {voice.supported && (
+          <div className="flex items-center shrink-0 rounded-md border border-light-outline-variant overflow-hidden">
+            <button
+              type="button"
+              onClick={voice.listening ? voice.stop : voice.start}
+              aria-label={voice.listening ? 'Stop voice typing' : 'Speak your message'}
+              className={`h-11 w-11 inline-flex items-center justify-center ${voice.listening ? 'bg-light-error text-white animate-pulse' : 'text-light-primary hover:bg-light-surface-container'}`}
+            >
+              {voice.listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            <button type="button" onClick={voice.cycleLang} aria-label="Voice language" title="Voice language" className="h-11 px-2 border-l border-light-outline-variant text-label-sm text-light-on-surface-variant hover:bg-light-surface-container">
+              {voice.langLabel}
+            </button>
+          </div>
+        )}
         <input
           type="text"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="e.g. Invoice for Sai Krupa: 10 switches at ₹120"
+          placeholder={voice.listening ? 'Listening… speak now' : 'Type or tap the mic and speak'}
           aria-label="Message TechX AI"
           className="flex-1 min-w-0 h-11 px-3.5 rounded-md border border-light-outline-variant bg-light-surface text-body-md"
         />

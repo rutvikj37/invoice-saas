@@ -41,6 +41,7 @@ export const TOOLS = [
     parameters: S.obj({ from: S.str('Start date YYYY-MM-DD'), to: S.str('End date YYYY-MM-DD') }),
   },
   { name: 'overdue_invoices', description: 'Unpaid customer invoices past their due date, oldest first.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 0)') }) },
+  { name: 'payment_reminders', description: 'Prepare WhatsApp payment reminders for customers with overdue invoices. The app shows one Send button per customer; you only summarise.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 1)') }) },
   {
     name: 'propose_invoice',
     description: 'Prepare a sales document for the user to confirm. It is saved as a DRAFT only after the user confirms. Use existing item names where possible. partyName may be a new customer; they are created automatically.',
@@ -154,7 +155,7 @@ const systemPrompt = (company) =>
     'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm.',
     'For invoices and quotations: if the customer is not saved yet, call propose_invoice anyway with their name \u2014 the new customer is added automatically. Do not ask whether to add them. If no item is named, use one line "Goods / Services", qty 1, rate = the amount, gstRate 18 unless the user gives another rate. Only ask when several saved customers match.',
     'For payments the customer/vendor must already exist: if not found, offer to add them. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
-    'You cannot delete, cancel, edit finalized invoices, change settings, file GST returns or send messages. Say so politely if asked.',
+    'For payment reminders call payment_reminders; the app shows a WhatsApp button per customer. You cannot delete, cancel, edit finalized invoices, change settings or file GST returns.',
     'You are not a chartered accountant; for tax or legal judgement calls suggest confirming with their CA.',
   ].join('\n');
 
@@ -185,8 +186,35 @@ async function findItems(companyId, q) {
   );
 }
 
+/** Overdue customer invoices grouped per customer, for WhatsApp payment reminders. */
+export async function overdueReminders(companyId, minDays = 0) {
+  const rows = await query(
+    `SELECT s.id, s.invoice_number, s.invoice_date, s.due_date, s.balance_due, s.public_token, p.id AS party_id, p.name AS party, p.phone,
+            DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) AS days
+     FROM sales_invoices s JOIN parties p ON p.id = s.party_id
+     WHERE s.company_id = ? AND s.status = 'FINALIZED' AND s.doc_type IN (${SALES_DOC_SQL}) AND s.balance_due > 0
+       AND DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) >= ?
+     ORDER BY p.name, days DESC`,
+    [todayIST(), companyId, todayIST(), Math.max(1, Math.round(n(minDays)))]
+  );
+  const by = new Map();
+  for (const r of rows) {
+    if (!by.has(r.party_id)) by.set(r.party_id, { partyId: r.party_id, name: r.party, phone: r.phone || '', total: 0, maxDays: 0, invoices: [] });
+    const g = by.get(r.party_id);
+    g.total = round2(g.total + n(r.balance_due));
+    g.maxDays = Math.max(g.maxDays, Number(r.days));
+    g.invoices.push({ id: r.id, number: r.invoice_number, due: String(r.due_date || r.invoice_date).slice(0, 10), days: Number(r.days), balance: n(r.balance_due), token: r.public_token || null });
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total).slice(0, 30);
+}
+
 // ------------------------------------------------------------- read tools
 const READ = {
+  async payment_reminders(ctx, a) {
+    const list = await overdueReminders(ctx.company.id, a.minDaysOverdue || 1);
+    ctx.reminders = list;
+    return { customers: list.length, total: round2(list.reduce((t, c) => t + c.total, 0)), withoutPhone: list.filter((c) => !c.phone).map((c) => c.name), note: 'The reminder buttons are shown to the user under your reply.' };
+  },
   async find_parties(ctx, a) {
     const rows = await findParties(ctx.company.id, a.query);
     return { results: rows.map((r) => ({ name: r.name, type: r.type, gstin: r.gstin || null, phone: r.phone || null })) };
@@ -462,7 +490,7 @@ async function callOpenAI(messages) {
 export async function runAgent({ company, user, history }) {
   const provider = resolveAiProvider();
   if (!provider) throw Object.assign(new Error('The AI assistant is not configured yet.'), { status: 503 });
-  const ctx = { company, user, actions: [] };
+  const ctx = { company, user, actions: [], reminders: null };
   const system = systemPrompt(company);
   const turns = history.slice(-12).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', text: String(m.text || '').slice(0, 4000) })).filter((m) => m.text);
   let tokens = 0;
@@ -516,5 +544,5 @@ export async function runAgent({ company, user, history }) {
     }
   }
   if (!reply) reply = ctx.actions.length ? 'Please check the details below and tap Confirm.' : 'Sorry, I could not work that out. Could you rephrase?';
-  return { reply, actions: ctx.actions, provider, modelId, tokens };
+  return { reply, actions: ctx.actions, reminders: ctx.reminders, provider, modelId, tokens };
 }

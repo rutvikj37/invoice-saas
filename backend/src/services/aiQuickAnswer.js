@@ -1,6 +1,7 @@
 import { answerAssistantQuery } from './assistantService.js';
 import { accountBalances, gstPosition, tradingProfit } from './accountsService.js';
 import { fyLabelForDate, fyRange, todayIST } from './financialYearService.js';
+import { overdueReminders } from './aiAgentService.js';
 
 /**
  * Database-first answers for the AI chat. Plain English questions that simple
@@ -20,6 +21,19 @@ export async function quickAnswer({ company, history }) {
   const q = last.toLowerCase();
   if (!last || last.length > 200) return null;
   if (/[^\x00-\x7F₹]/.test(last.replace(/₹/g, ''))) return null; // Hindi / Gujarati script → AI
+  // Payment reminders: "remind everyone overdue more than 30 days", "send payment reminders"
+  if (/\b(remind|reminder|reminders|yaad)\b/.test(q) && !/\b(set|schedule|every|daily|weekly)\b/.test(q)) {
+    const days = Number((q.match(/(\d+)\s*(day|din)/) || [])[1] || 1);
+    const list = await overdueReminders(company.id, days);
+    const total = list.reduce((t, c) => t + c.total, 0);
+    return {
+      reply: list.length
+        ? `${list.length} customer(s) owe ${inr(total)} overdue by ${days > 1 ? `${days}+ days` : 'at least a day'}. Tap Send to open WhatsApp with a ready reminder for each.`
+        : `No customer invoices are overdue by ${days > 1 ? `${days}+ days` : 'at least a day'}.`,
+      records: [],
+      reminders: list,
+    };
+  }
   const gstQuestion = /\bgst\b/.test(q) && /\b(how much|kitna|what|payable|liability)\b/.test(q) && !/\b(record|add|enter|save)\b/.test(q);
   if ((ACTION.test(q) && !gstQuestion) || !QUESTION.test(q)) return null;
   if (history.filter((m) => m.role === 'user').length > 1 && FOLLOW_UP.test(q)) return null;

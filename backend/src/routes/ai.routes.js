@@ -133,7 +133,7 @@ router.post('/agent/chat', async (req, res, next) => {
     const quick = await quickAnswer({ company: req.company, history }).catch(() => null);
     if (quick) {
       await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: 'ledger', totalTokens: 0, creditsUsed: 0 });
-      return res.json({ reply: quick.reply, records: quick.records, actions: [], source: 'database', creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
+      return res.json({ reply: quick.reply, records: quick.records, reminders: quick.reminders || null, actions: [], source: 'database', creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
     }
     let out;
     try {
@@ -149,7 +149,7 @@ router.post('/agent/chat', async (req, res, next) => {
       chatCredits = 1;
     }
     await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: out.provider, modelId: out.modelId, totalTokens: out.tokens, creditsUsed: chatCredits });
-    res.json({ reply: out.reply, actions: out.actions, creditsRemaining: Math.max(0, creditsLeft(sub) - chatCredits), creditsPerAction: AGENT_ACTION_CREDITS });
+    res.json({ reply: out.reply, actions: out.actions, reminders: out.reminders || null, creditsRemaining: Math.max(0, creditsLeft(sub) - chatCredits), creditsPerAction: AGENT_ACTION_CREDITS });
   } catch (err) {
     next(err);
   }
