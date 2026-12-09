@@ -34,6 +34,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import { apiRequest } from '../../api/client.js';
 import { formatINR } from '../../utils/format.js';
+import { AiChatLauncher } from '../ai/AiChatLauncher.jsx';
 
 export function AppShell({ children }) {
   const { user, company, companies, subscription, logout, can, switchCompany, role } = useAuth();
@@ -681,6 +682,7 @@ export function AppShell({ children }) {
         </main>
 
         {/* Mobile Bottom Bar */}
+        <AiChatLauncher />
         <nav className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-light-surface-container-lowest border-t border-light-outline-variant h-14 px-2 flex items-center justify-around no-print">
           <Link to="/dashboard" className="flex flex-col items-center text-[11px] text-light-on-surface-variant">
             <LayoutDashboard className="w-4 h-4 mb-0.5" />
