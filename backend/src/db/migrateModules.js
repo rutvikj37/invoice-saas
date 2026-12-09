@@ -174,4 +174,41 @@ export async function ensureModulesSchema() {
       CONSTRAINT fk_cf_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
     ) ENGINE=InnoDB
   `);
+
+  // ---------- Financial-year rollover ----------
+  await addColumns('companies', [['auto_fy_rollover', 'ADD COLUMN auto_fy_rollover TINYINT(1) NOT NULL DEFAULT 1']]);
+  await query(`
+    CREATE TABLE IF NOT EXISTS fy_rollovers (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      from_fy VARCHAR(20) NULL,
+      to_fy VARCHAR(20) NOT NULL,
+      trigger_type VARCHAR(10) NOT NULL DEFAULT 'AUTO',
+      details_json JSON NULL,
+      created_by INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_fyr_comp (company_id, created_at),
+      CONSTRAINT fk_fyr_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+
+  // ---------- On-account payments: allocations of a receipt / payout to documents ----------
+  await query(`
+    CREATE TABLE IF NOT EXISTS payment_allocations (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      payment_id INT NOT NULL,
+      sales_invoice_id INT NULL,
+      purchase_bill_id INT NULL,
+      amount DECIMAL(14,2) NOT NULL,
+      allocated_on DATE NOT NULL,
+      created_by INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_pa_payment (payment_id),
+      INDEX idx_pa_inv (sales_invoice_id),
+      INDEX idx_pa_bill (purchase_bill_id),
+      CONSTRAINT fk_pa_comp FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+      CONSTRAINT fk_pa_pay FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
 }

@@ -26,8 +26,12 @@ export function OnboardingPage() {
     stateCode: company?.state_code || '27',
     address: company?.address || '',
     pincode: company?.pincode || '',
-    financialYear: company?.financial_year || 'FY 2025-26',
-    invoicePrefix: company?.invoice_prefix || 'INV-2025-',
+    financialYear: company?.financial_year || (() => {
+      const d = new Date(Date.now() + 330 * 60000);
+      const y = d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+      return `FY ${y}-${String((y + 1) % 100).padStart(2, '0')}`;
+    })(),
+    invoicePrefix: company?.invoice_prefix || 'INV/{FY}/',
     nextInvoiceSeq: company?.next_invoice_seq || 1001,
     defaultPaymentTerms: company?.default_payment_terms || 'Net 15 Days',
     priceMode: company?.price_mode || 'EXCLUSIVE',

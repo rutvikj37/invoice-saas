@@ -6,6 +6,7 @@ import { requireActiveSubscription, requireAuth, requireCompany, requirePermissi
 import { getStateName, round2, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 
+import { RECEIVABLE_DOC_SQL } from '../services/settlementService.js';
 const router = Router();
 router.use(requireAuth, requireCompany);
 router.use(requireWritePermission('parties.write'));
@@ -22,8 +23,12 @@ router.get('/', async (req, res, next) => {
     const { type, search } = req.query;
     let sql = `
       SELECT p.*,
-        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL})), 0) AS receivable_balance,
-        COALESCE((SELECT SUM(pb.balance_due) FROM purchase_bills pb WHERE pb.vendor_id = p.id AND pb.status = 'APPROVED'), 0) AS payable_balance
+        COALESCE((SELECT SUM(si.balance_due) FROM sales_invoices si WHERE si.party_id = p.id AND si.status = 'FINALIZED' AND si.doc_type IN (${RECEIVABLE_DOC_SQL})), 0) AS receivable_balance,
+        COALESCE((SELECT SUM(pb.balance_due) FROM purchase_bills pb WHERE pb.vendor_id = p.id AND pb.status = 'APPROVED'), 0) AS payable_balance,
+        COALESCE((SELECT SUM(pay.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = pay.id), 0))
+                  FROM payments pay WHERE pay.party_id = p.id AND pay.direction = 'INCOMING' AND pay.sales_invoice_id IS NULL AND pay.purchase_bill_id IS NULL), 0) AS advance_received,
+        COALESCE((SELECT SUM(pay.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = pay.id), 0))
+                  FROM payments pay WHERE pay.party_id = p.id AND pay.direction = 'OUTGOING' AND pay.sales_invoice_id IS NULL AND pay.purchase_bill_id IS NULL), 0) AS advance_paid
       FROM parties p
       WHERE p.company_id = ?
     `;

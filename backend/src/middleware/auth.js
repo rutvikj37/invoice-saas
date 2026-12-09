@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { effectiveRole, hasPermission, permissionsFor } from '../services/permissions.js';
+import { autoRolloverIfDue } from '../services/financialYearService.js';
 
 export function signToken(user) {
   return jwt.sign(
@@ -69,6 +70,10 @@ export async function requireAuth(req, res, next) {
     req.user = users[0];
 
     const { company, companies } = await resolveCompany(req.user, req.headers['x-company-id']);
+    // New financial year (1 April): move the company and restart {FY} number series.
+    if (company) {
+      await autoRolloverIfDue(company).catch((e) => console.error('[fy-rollover]', company.id, e.message));
+    }
     req.company = company;
     req.companies = companies;
     req.companyRole = company?.effective_role || null;

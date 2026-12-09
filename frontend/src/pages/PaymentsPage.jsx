@@ -7,12 +7,14 @@ import { BulkActionBar, PaginationBar, useListControls } from '../components/com
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
+import { OnAccountPaymentModal } from '../components/payments/OnAccountPaymentModal.jsx';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
 export function PaymentsPage() {
   const { can, company } = useAuth();
-  const [data, setData] = useState({ payments: [], receivables: [], payables: [] });
+  const [data, setData] = useState({ payments: [], receivables: [], payables: [], advances: [] });
+  const [onAccount, setOnAccount] = useState(null); // { direction } | { payment }
   const [tab, setTab] = useState('RECEIVABLES'); // RECEIVABLES | PAYABLES | LEDGER
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
@@ -57,7 +59,9 @@ export function PaymentsPage() {
     const pay = (data.payables || []).reduce((s, p) => s + Number(p.balance_due || 0), 0);
     const col = (data.payments || []).reduce((s, x) => s + (x.direction === 'INCOMING' ? Number(x.amount || 0) : 0), 0);
     const out = (data.payments || []).reduce((s, x) => s + (x.direction === 'OUTGOING' ? Number(x.amount || 0) : 0), 0);
-    return { rec, pay, col, out };
+    const advIn = (data.advances || []).filter((a) => a.direction === 'INCOMING').reduce((s, a) => s + Number(a.unallocated || 0), 0);
+    const advOut = (data.advances || []).filter((a) => a.direction === 'OUTGOING').reduce((s, a) => s + Number(a.unallocated || 0), 0);
+    return { rec, pay, col, out, advIn, advOut };
   }, [data]);
 
   const handleSavePayment = async (e) => {
@@ -97,7 +101,7 @@ export function PaymentsPage() {
   };
 
   const handleDeletePayment = async (pay) => {
-    if (!window.confirm(`Reverse and delete ${formatINR(pay.amount)} payment (${pay.party_name})? This restores the open balance on the invoice/bill.`)) {
+    if (!window.confirm(`Reverse and delete ${formatINR(pay.amount)} payment (${pay.party_name})? This restores the open balance on every invoice/bill it settled.`)) {
       return;
     }
     setError('');
@@ -199,6 +203,24 @@ export function PaymentsPage() {
           >
             <Download className="w-4 h-4" /> Export CSV
           </button>
+          {can('payments.write') && (
+            <>
+              <button
+                type="button"
+                onClick={() => setOnAccount({ direction: 'INCOMING' })}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md"
+              >
+                <Plus className="w-4 h-4" /> Receive Payment
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnAccount({ direction: 'OUTGOING' })}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md"
+              >
+                <Plus className="w-4 h-4" /> Pay Vendor
+              </button>
+            </>
+          )}
           {can('payments.write') && <ExcelImportButton entity="payments" onImported={load} />}
         </div>
       </div>
@@ -229,6 +251,14 @@ export function PaymentsPage() {
           <div className="font-title text-title-lg tabular-nums mt-1">{formatINR(totals.out)}</div>
         </div>
       </div>
+
+      {(totals.advIn > 0 || totals.advOut > 0) && (
+        <div className="p-3 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-body-sm flex flex-wrap items-center gap-x-6 gap-y-1">
+          {totals.advIn > 0 && <span>Advances received, not yet adjusted: <strong className="tabular-nums">{formatINR(totals.advIn)}</strong></span>}
+          {totals.advOut > 0 && <span>Advances paid to vendors, not yet adjusted: <strong className="tabular-nums">{formatINR(totals.advOut)}</strong></span>}
+          <span className="text-light-on-surface-variant">Open <em>Payment History</em> and use <strong>Apply</strong> on an on-account entry to settle invoices / bills.</span>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex rounded-md bg-light-surface-container p-1 w-fit">
@@ -503,7 +533,16 @@ export function PaymentsPage() {
                       <td className="px-4 py-3 text-body-sm tabular-nums">{formatDate(pay.payment_date)}</td>
                       <td className="px-4 py-3 font-medium">{pay.party_name}</td>
                       <td className="px-4 py-3 font-mono text-mono-sm text-light-primary">
-                        {pay.invoice_number || pay.bill_number || '—'}
+                        {pay.invoice_number || pay.bill_number || (pay.on_account ? (
+                          <div className="flex flex-col gap-0.5 font-sans">
+                            {(pay.allocations || []).map((a) => (
+                              <span key={a.id} className="font-mono text-mono-sm">{a.invoice_number || a.bill_number} <span className="text-light-on-surface-variant">{formatINR(a.amount)}</span></span>
+                            ))}
+                            {Number(pay.unallocated_amount) > 0 ? (
+                              <span className="text-label-sm"><Badge variant="info">Advance {formatINR(pay.unallocated_amount)}</Badge></span>
+                            ) : null}
+                          </div>
+                        ) : '—')}
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={pay.direction === 'INCOMING' ? 'success' : 'warning'}>
@@ -516,6 +555,16 @@ export function PaymentsPage() {
                       <td className="px-4 py-3 text-right tabular-nums font-medium">{formatINR(pay.amount)}</td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {pay.on_account && Number(pay.unallocated_amount) > 0 && can('payments.write') && (
+                            <button
+                              type="button"
+                              onClick={() => setOnAccount({ payment: pay })}
+                              title="Adjust this advance against invoices / bills"
+                              className="h-7 px-2.5 rounded border border-light-primary text-light-primary font-label text-label-sm hover:bg-light-primary-container"
+                            >
+                              Apply
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setReceiptPay(pay)}
@@ -546,6 +595,19 @@ export function PaymentsPage() {
         </div>
         </div>
       )}
+
+      <OnAccountPaymentModal
+        open={Boolean(onAccount)}
+        direction={onAccount?.direction}
+        payment={onAccount?.payment || null}
+        onClose={() => setOnAccount(null)}
+        onDone={(text) => {
+          setOnAccount(null);
+          setNotice({ type: 'success', text });
+          load();
+          window.dispatchEvent(new Event('techx:notifications-refresh'));
+        }}
+      />
 
       {/* Printable Payment Voucher / Receipt Modal */}
       {receiptPay && (

@@ -38,9 +38,9 @@ Document numbering per series, FY in number, duplicate-number check, finalized d
 ## 3. Still pending (needs a decision or a larger build)
 
 **High — before CA-grade use**
-1. **Financial-year rollover.** The FY and number series change only when the user edits Settings. On 1 April the user must switch the FY and reset series; otherwise April invoices carry the old FY. Recommend an automatic rollover prompt.
-2. **Debit notes cannot be collected.** A debit note increases the customer's ledger balance but has no "record payment" and is not in receivables/ageing. Same for credit notes not linked to an invoice (they appear in the ledger but not in outstanding). Recommend: party-level on-account settlement.
-3. **Advance receipts / on-account payments** are in the ledger but not adjusted against later invoices, and GST on advances (services) is not tracked.
+1. ~~Financial-year rollover~~ — **fixed (9 Dec 2026):** automatic rollover on the first login on/after 1 April (can be turned off), manual "Start FY" in Settings with a preview, {FY} series restart at 1, documents take the FY of their own date (back-dated March invoices use last year's series), rollover log.
+2. ~~Debit notes cannot be collected~~ — **fixed:** debit notes are in receivables and can be paid or settled from an advance. Credit notes not linked to an invoice still sit only in the ledger (pending).
+3. ~~Advance receipts / on-account payments~~ — **fixed:** receive/pay on account, settle many invoices/bills from one lump sum (manual or oldest-first), keep the rest as advance, apply advance from an invoice/bill, undo. GST on advances for services is still not tracked (pending).
 4. **Reverse charge (RCM)** — not supported on purchases or in 3B Table 3.1(d) / 4(A)(3).
 5. **Trading account / stock valuation.** P&L charges purchases when bought (no opening/closing stock), stock is valued at the current purchase price (no FIFO / weighted average), and write-offs from stock adjustments are not shown as a loss.
 

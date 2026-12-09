@@ -33,6 +33,7 @@ export function activeCreditsRemaining(sub, now = new Date()) {
   return Math.max(0, Number(sub.ai_credits_total || 0) - Number(sub.ai_credits_used || 0));
 }
 
+import { releaseAllocations } from '../services/settlementService.js';
 const router = Router();
 
 // Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
@@ -141,7 +142,20 @@ router.get('/bills/:id', async (req, res, next) => {
     const bill = rows[0];
     const [items, billPayments, scanRows] = await Promise.all([
       query(`SELECT * FROM purchase_bill_items WHERE bill_id = ? ORDER BY id ASC`, [bill.id]),
-      query(`SELECT * FROM payments WHERE company_id = ? AND purchase_bill_id = ? ORDER BY payment_date DESC, id DESC`, [req.company.id, bill.id]),
+      Promise.all([
+        query(`SELECT * FROM payments WHERE company_id = ? AND purchase_bill_id = ? ORDER BY payment_date DESC, id DESC`, [req.company.id, bill.id]),
+        query(
+          `SELECT a.id AS allocation_id, a.amount, a.allocated_on, p.id, p.payment_date AS paid_on, p.payment_mode, p.reference_no
+           FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.company_id = ? AND a.purchase_bill_id = ? ORDER BY a.id DESC`,
+          [req.company.id, bill.id]
+        ),
+      ]).then(([direct, applied]) => [
+        ...direct,
+        ...applied.map((a) => ({
+          id: a.id, allocation_id: a.allocation_id, via_advance: true, amount: a.amount, payment_date: a.allocated_on, payment_mode: a.payment_mode,
+          reference_no: a.reference_no, notes: `Adjusted from advance paid on ${new Date(a.paid_on).toISOString().slice(0, 10)}`,
+        })),
+      ]),
       bill.ai_scan_id
         ? query(`SELECT id, company_id, file_name, file_mime, storage_provider, storage_key FROM ai_bill_scans WHERE id = ? AND company_id = ? LIMIT 1`, [bill.ai_scan_id, req.company.id])
         : Promise.resolve([]),
@@ -154,7 +168,12 @@ router.get('/bills/:id', async (req, res, next) => {
           signed_file_url: await createShortLivedDocumentUrl(scanRows[0]),
         }
       : null;
-    res.json({ bill, items, payments: billPayments, scanDoc });
+    const adv = await query(
+      `SELECT ROUND(COALESCE(SUM(pay.amount - COALESCE((SELECT SUM(x.amount) FROM payment_allocations x WHERE x.payment_id = pay.id), 0)), 0), 2) AS amt
+       FROM payments pay WHERE pay.company_id = ? AND pay.party_id = ? AND pay.direction = 'OUTGOING' AND pay.sales_invoice_id IS NULL AND pay.purchase_bill_id IS NULL`,
+      [req.company.id, bill.vendor_id]
+    );
+    res.json({ bill, items, payments: billPayments, scanDoc, partyAdvance: Number(adv[0]?.amt || 0) });
   } catch (err) {
     next(err);
   }
@@ -184,6 +203,7 @@ router.delete('/bills/:id', async (req, res, next) => {
           }
         }
       }
+      await releaseAllocations(conn, req.company.id, { billId: bill.id });
       await conn.execute(`DELETE FROM payments WHERE company_id = ? AND purchase_bill_id = ?`, [req.company.id, bill.id]);
       if (bill.ai_scan_id) {
         await conn.execute(

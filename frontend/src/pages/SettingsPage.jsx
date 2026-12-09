@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
 import {
   Building2,
   CheckCircle2,
@@ -481,12 +482,7 @@ export function SettingsPage() {
 
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Financial Year</span>
-                  <input
-                    type="text"
-                    value={form.financial_year || ''}
-                    onChange={(e) => setForm({ ...form, financial_year: e.target.value })}
-                    className={fieldCls}
-                  />
+                  <input type="text" readOnly value={form.financial_year || ''} className={`${fieldCls} bg-light-surface-container`} title="Change it with “Start new financial year” below" />
                 </label>
 
                 <label className="flex flex-col gap-1.5">
@@ -501,6 +497,13 @@ export function SettingsPage() {
                   </select>
                 </label>
               </div>
+
+              <FinancialYearPanel
+                canManage={can('settings.manage')}
+                autoValue={form.auto_fy_rollover ?? 1}
+                onAutoChange={(v) => setForm({ ...form, auto_fy_rollover: v ? 1 : 0 })}
+                onRolled={(c) => c && setCompany(c)}
+              />
 
               <label className="flex flex-col gap-1.5">
                 <span className={labelCls}>Invoice general conditions</span>

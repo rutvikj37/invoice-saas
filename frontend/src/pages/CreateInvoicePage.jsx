@@ -75,6 +75,10 @@ export function CreateInvoicePage() {
   const [docType, setDocType] = useState(searchParams.get('docType') || 'TAX_INVOICE');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
+  // Last number suggested by the server and the FY it belongs to: if the user moves
+  // the date into another financial year, re-suggest the number from that year's series.
+  const autoNumberRef = useRef({ number: '', fy: '' });
+  const [numberFy, setNumberFy] = useState('');
   const [dueDate, setDueDate] = useState(new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10));
   const [partyId, setPartyId] = useState('');
   const [placeOfSupplyCode, setPlaceOfSupplyCode] = useState(company?.state_code || '27');
@@ -115,6 +119,29 @@ export function CreateInvoicePage() {
   const clearLocalDraft = () => {
     if (draftKey) localStorage.removeItem(draftKey);
   };
+
+  useEffect(() => {
+    if (isEditing || !invoiceDate) return undefined;
+    const m = /^(\d{4})-(\d{2})/.exec(invoiceDate);
+    if (!m) return undefined;
+    const start = Number(m[2]) >= 4 ? Number(m[1]) : Number(m[1]) - 1;
+    const fy = `FY ${start}-${String((start + 1) % 100).padStart(2, '0')}`;
+    const auto = autoNumberRef.current;
+    if (!auto.fy || auto.fy === fy || invoiceNumber !== auto.number) return undefined;
+    let alive = true;
+    apiRequest(`/sales/next-number?docType=${docType}&date=${invoiceDate}`)
+      .then((r) => {
+        if (!alive) return;
+        autoNumberRef.current = { number: r.invoiceNumber, fy: r.financialYear || fy };
+        setNumberFy(r.financialYear || fy);
+        setInvoiceNumber(r.invoiceNumber);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceDate]);
 
   useEffect(() => {
     draftReady.current = false;
@@ -217,6 +244,8 @@ export function CreateInvoicePage() {
           }
         } else {
           setInvoiceNumber(nRes.invoiceNumber);
+          autoNumberRef.current = { number: nRes.invoiceNumber, fy: nRes.financialYear || '' };
+          setNumberFy(nRes.financialYear || '');
           if (nRes.dueDays !== undefined) {
             setDueDate(new Date(Date.now() + Number(nRes.dueDays) * 86400000).toISOString().slice(0, 10));
           }
@@ -541,6 +570,9 @@ export function CreateInvoicePage() {
               </Field>
               <Field label="Number">
                 <input type="text" value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} className={`${inputCls} font-mono`} />
+                {!isEditing && numberFy && company?.financial_year && numberFy !== company.financial_year && (
+                  <span className="text-label-sm text-warning">Dated in {numberFy} — numbered in that year's series.</span>
+                )}
               </Field>
               <Field label="Price Mode">
                 <select value={priceMode} onChange={(e) => setPriceMode(e.target.value)} className={inputCls}>

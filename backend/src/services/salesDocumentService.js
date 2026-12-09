@@ -9,6 +9,7 @@ import {
   formatDocNumber,
 } from './docTypes.js';
 import { printableCustomFields, sanitizeCustomFields } from './customFields.js';
+import { fyStartYear, maxSeqUsed, todayIST } from './financialYearService.js';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
@@ -67,8 +68,9 @@ export async function prepareSalesDocument(
     if (!g.valid) return { ok: false, statusCode: 400, error: g.error };
   }
 
-  // Historical imports are checked against the financial year of their own date.
-  const dupYear = financialYear || company.financial_year;
+  // A document belongs to the financial year of its own date (a 28 March invoice
+  // entered on 2 April is still last year's), so duplicates are checked there.
+  const dupYear = financialYear || financialYearForDate(dateOrNull(body.invoiceDate) || todayIST()) || company.financial_year;
   if (invoiceNumber) {
     const dupParams = [company.id, dupYear, invoiceNumber];
     let dupSql = `SELECT id FROM sales_invoices WHERE company_id = ? AND financial_year = ? AND invoice_number = ?`;
@@ -121,7 +123,7 @@ export async function prepareSalesDocument(
   const cf = await sanitizeCustomFields(company.id, 'SALES', body.customFields, { enforceRequired: status === 'FINALIZED' || docType === 'SALES_RECEIPT' });
   if (!cf.ok) return cf;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIST();
   const invoiceDate = dateOrNull(body.invoiceDate) || today;
   const receiptPaymentMode = PAYMENT_MODES.includes(body.receiptPaymentMode) ? body.receiptPaymentMode : 'CASH';
   const currencyCode = String(body.currencyCode || company.currency_code || 'INR').toUpperCase().slice(0, 8);
@@ -268,6 +270,22 @@ async function recordReceiptPayment(conn, companyId, invoiceId, prep, userId, in
 }
 
 /**
+ * Next document number for a document dated `ymd`. Dates in the company's
+ * current FY use the running counter; other years continue after the highest
+ * number already used in that year (e.g. a back-dated March invoice in April).
+ */
+export async function nextNumberForDate(company, docType, ymd) {
+  const series = DOC_SERIES[docType] || DOC_SERIES.TAX_INVOICE;
+  const prefix = company[series.prefixCol] || series.defaultPrefix;
+  const docFy = financialYearForDate(ymd) || company.financial_year;
+  if (fyStartYear(docFy) === fyStartYear(company.financial_year)) {
+    return { invoiceNumber: formatDocNumber(prefix, company[series.seqCol] || 1, company.financial_year, company.number_digits ?? 3), financialYear: company.financial_year };
+  }
+  const seq = (await maxSeqUsed(null, company.id, series.prefixCol, prefix, docFy)) + 1;
+  return { invoiceNumber: formatDocNumber(prefix, seq, docFy, company.number_digits ?? 3), financialYear: docFy };
+}
+
+/**
  * Inserts a prepared sales document inside an open transaction.
  * When prep.invoiceNumber is empty the next number in the series is allocated
  * (company row locked FOR UPDATE so concurrent generators never collide).
@@ -283,12 +301,16 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   const series = DOC_SERIES[prep.docType] || DOC_SERIES.TAX_INVOICE;
   const [compRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
   const fresh = compRows[0] || company;
-  const invoiceNumber = prep.invoiceNumber || formatDocNumber(
-    fresh[series.prefixCol] || series.defaultPrefix,
-    fresh[series.seqCol] || 1,
-    fresh.financial_year,
-    fresh.number_digits ?? 3
-  );
+  // The document's FY follows its date; only documents in the company's
+  // current FY use (and advance) the running counter.
+  const docFy = financialYear || financialYearForDate(prep.invoiceDate) || fresh.financial_year;
+  const inCurrentFy = fyStartYear(docFy) === fyStartYear(fresh.financial_year);
+  const prefix = fresh[series.prefixCol] || series.defaultPrefix;
+  let invoiceNumber = prep.invoiceNumber;
+  if (!invoiceNumber) {
+    const seq = inCurrentFy ? fresh[series.seqCol] || 1 : (await maxSeqUsed(conn, company.id, series.prefixCol, prefix, docFy)) + 1;
+    invoiceNumber = formatDocNumber(prefix, seq, docFy, fresh.number_digits ?? 3);
+  }
 
   const token = crypto.randomBytes(12).toString('hex');
   const finalized = prep.status === 'FINALIZED';
@@ -298,7 +320,7 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
        paid_amount, balance_due, payment_status, source_doc_id, recurring_schedule_id, public_token, created_by, finalized_at)
      VALUES (?, ?, ${HEADER_COLUMNS.split(',').map(() => '?').join(', ')}, 0, ?, 'UNPAID', ?, ?, ?, ?, ?)`,
     [
-      company.id, financialYear || fresh.financial_year, ...headerValues(prep, invoiceNumber),
+      company.id, docFy, ...headerValues(prep, invoiceNumber),
       netPayable, prep.sourceDocId, prep.recurringScheduleId, token, userId, finalized ? new Date() : null,
     ]
   );
@@ -322,7 +344,7 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
     await conn.execute(`UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [prep.calc.depositAmount, ps.balance, ps.status, invoiceId]);
   }
 
-  if (advanceSeries) {
+  if (advanceSeries && inCurrentFy) {
     await conn.execute(`UPDATE companies SET ${series.seqCol} = ${series.seqCol} + 1 WHERE id = ?`, [company.id]);
   }
   return { invoiceId, invoiceNumber };
@@ -333,8 +355,8 @@ export async function updateSalesDocument(conn, company, existing, prep, userId)
   const invoiceNumber = prep.invoiceNumber || existing.invoice_number;
   const cols = HEADER_COLUMNS.split(',').map((c) => `${c.trim()} = ?`).join(', ');
   await conn.execute(
-    `UPDATE sales_invoices SET ${cols}, finalized_at = ? WHERE id = ? AND company_id = ?`,
-    [...headerValues(prep, invoiceNumber), prep.status === 'FINALIZED' ? new Date() : null, existing.id, company.id]
+    `UPDATE sales_invoices SET ${cols}, financial_year = ?, finalized_at = ? WHERE id = ? AND company_id = ?`,
+    [...headerValues(prep, invoiceNumber), financialYearForDate(prep.invoiceDate) || existing.financial_year, prep.status === 'FINALIZED' ? new Date() : null, existing.id, company.id]
   );
   await conn.execute(`DELETE FROM sales_invoice_items WHERE invoice_id = ?`, [existing.id]);
   await insertLines(conn, existing.id, prep.calc.items);

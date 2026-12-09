@@ -1,5 +1,14 @@
 import { Router } from 'express';
-import { SALES_DOC_SQL } from '../services/docTypes.js';
+import {
+  RECEIVABLE_DOC_SQL,
+  adjustBillPaid,
+  adjustInvoicePaid,
+  allocatePayment,
+  applyAdvancesToDocument,
+  openAdvances,
+  openDocuments,
+  releaseAllocations,
+} from '../services/settlementService.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { round2 } from '../services/gstEngine.js';
@@ -54,10 +63,43 @@ router.get('/', async (req, res, next) => {
     sql += ` ORDER BY pay.payment_date DESC, pay.id DESC`;
     const payments = await query(sql, params);
 
+    // On-account payments: which documents they were applied to, and what is left.
+    const allocs = await query(
+      `SELECT a.*, si.invoice_number, pb.bill_number
+       FROM payment_allocations a
+       LEFT JOIN sales_invoices si ON si.id = a.sales_invoice_id
+       LEFT JOIN purchase_bills pb ON pb.id = a.purchase_bill_id
+       WHERE a.company_id = ? ORDER BY a.id ASC`,
+      [req.company.id]
+    );
+    const byPayment = new Map();
+    for (const a of allocs) {
+      if (!byPayment.has(a.payment_id)) byPayment.set(a.payment_id, []);
+      byPayment.get(a.payment_id).push(a);
+    }
+    for (const pay of payments) {
+      const list = byPayment.get(pay.id) || [];
+      const onAccount = !pay.sales_invoice_id && !pay.purchase_bill_id;
+      const used = round2(list.reduce((t, a) => t + Number(a.amount), 0));
+      pay.on_account = onAccount;
+      pay.allocations = list;
+      pay.unallocated_amount = onAccount ? Math.max(0, round2(Number(pay.amount) - used)) : 0;
+    }
+    const advances = await query(
+      `SELECT p.id AS party_id, p.name AS party_name, pay.direction,
+              ROUND(SUM(pay.amount - COALESCE((SELECT SUM(a.amount) FROM payment_allocations a WHERE a.payment_id = pay.id), 0)), 2) AS unallocated
+       FROM payments pay JOIN parties p ON p.id = pay.party_id
+       WHERE pay.company_id = ? AND pay.sales_invoice_id IS NULL AND pay.purchase_bill_id IS NULL
+       GROUP BY p.id, p.name, pay.direction
+       HAVING unallocated > 0.009
+       ORDER BY unallocated DESC`,
+      [req.company.id]
+    );
+
     const receivables = await query(
       `SELECT si.id, si.invoice_number, si.doc_type, si.public_token, si.invoice_date, si.due_date, si.grand_total, si.paid_amount, si.balance_due, si.payment_status, p.id AS party_id, p.name AS party_name, p.email AS party_email, p.phone AS party_phone
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.balance_due > 0
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${RECEIVABLE_DOC_SQL}) AND si.balance_due > 0
        ORDER BY si.due_date ASC`,
       [req.company.id]
     );
@@ -70,7 +112,7 @@ router.get('/', async (req, res, next) => {
       [req.company.id]
     );
 
-    res.json({ payments, receivables, payables });
+    res.json({ payments, receivables, payables, advances });
   } catch (err) {
     next(err);
   }
@@ -88,76 +130,55 @@ router.post('/', async (req, res, next) => {
       paymentMode = 'UPI',
       referenceNo = '',
       notes = '',
+      allocations = null, // on-account: [{ docId, amount }]
+      autoAllocate = false, // on-account: settle oldest open documents first
     } = req.body;
 
     const payAmount = round2(amount);
     if (!partyId || !payAmount || payAmount <= 0) {
       return res.status(400).json({ error: 'Party and valid positive payment amount are required.' });
     }
+    if (!['INCOMING', 'OUTGOING'].includes(direction)) return res.status(400).json({ error: 'Invalid direction.' });
+    const party = await query(`SELECT id FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [partyId, req.company.id]);
+    if (!party.length) return res.status(404).json({ error: 'Party not found.' });
+    const linkedInvoice = direction === 'INCOMING' ? salesInvoiceId || null : null;
+    const linkedBill = direction === 'OUTGOING' ? purchaseBillId || null : null;
 
-    const paymentId = await withTransaction(async (conn) => {
+    const result = await withTransaction(async (conn) => {
+      const payDate = paymentDate || new Date().toISOString().slice(0, 10);
       const [ins] = await conn.execute(
         `INSERT INTO payments (company_id, direction, party_id, sales_invoice_id, purchase_bill_id, payment_date, amount, payment_mode, reference_no, notes, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          req.company.id,
-          direction,
-          partyId,
-          salesInvoiceId || null,
-          purchaseBillId || null,
-          paymentDate || new Date().toISOString().slice(0, 10),
-          payAmount,
-          paymentMode,
-          referenceNo,
-          notes,
-          req.user.id,
-        ]
+        [req.company.id, direction, partyId, linkedInvoice, linkedBill, payDate, payAmount, paymentMode, referenceNo, notes, req.user.id]
       );
 
-      if (salesInvoiceId) {
-        const [invRows] = await conn.execute(`SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? FOR UPDATE`, [salesInvoiceId, req.company.id]);
-        if (invRows.length) {
-          const inv = invRows[0];
-          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0) - Number(inv.credited_amount || 0)));
-          const openBal = Math.max(0, round2(netTarget - Number(inv.paid_amount || 0)));
-          if (payAmount - openBal > 0.009) {
-            const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
-            err.status = 400;
-            throw err;
-          }
-          const newPaid = round2(Number(inv.paid_amount) + payAmount);
-          const newBal = Math.max(0, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : 'PARTIAL';
-          await conn.execute(
-            `UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
-            [newPaid, newBal, pStatus, inv.id]
-          );
-        }
+      if (linkedInvoice) {
+        const inv = await adjustInvoicePaid(conn, req.company.id, linkedInvoice, payAmount);
+        if (Number(inv.party_id) !== Number(partyId)) throw Object.assign(new Error('That invoice belongs to another customer.'), { status: 400 });
+      }
+      if (linkedBill) {
+        const bill = await adjustBillPaid(conn, req.company.id, linkedBill, payAmount);
+        if (Number(bill.vendor_id) !== Number(partyId)) throw Object.assign(new Error('That bill belongs to another vendor.'), { status: 400 });
       }
 
-      if (purchaseBillId) {
-        const [billRows] = await conn.execute(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`, [purchaseBillId, req.company.id]);
-        if (billRows.length) {
-          const bill = billRows[0];
-          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0) - Number(bill.returned_amount || 0)));
-          const openBal = Math.max(0, round2(netTarget - Number(bill.paid_amount || 0)));
-          if (payAmount - openBal > 0.009) {
-            const err = new Error(`Amount cannot exceed the open balance of ${openBal}.`);
-            err.status = 400;
-            throw err;
-          }
-          const newPaid = round2(Number(bill.paid_amount) + payAmount);
-          const newBal = Math.max(0, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : 'PARTIAL';
-          await conn.execute(
-            `UPDATE purchase_bills SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
-            [newPaid, newBal, pStatus, bill.id]
-          );
-        }
+      let allocated = [];
+      if (!linkedInvoice && !linkedBill && (autoAllocate || (Array.isArray(allocations) && allocations.length))) {
+        const [rows] = await conn.execute(`SELECT * FROM payments WHERE id = ?`, [ins.insertId]);
+        allocated = await allocatePayment(conn, req.company.id, rows[0], {
+          allocations: Array.isArray(allocations) ? allocations : null,
+          auto: Boolean(autoAllocate) && !(Array.isArray(allocations) && allocations.length),
+          userId: req.user.id,
+          date: payDate,
+        });
       }
-
-      return ins.insertId;
+      const usedAmt = round2(allocated.reduce((t, a) => t + a.amount, 0));
+      return {
+        paymentId: ins.insertId,
+        allocations: allocated,
+        unallocated: linkedInvoice || linkedBill ? 0 : round2(payAmount - usedAmt),
+      };
     });
+    const paymentId = result.paymentId;
 
     await logAudit({
       companyId: req.company.id,
@@ -166,7 +187,7 @@ router.post('/', async (req, res, next) => {
       entityType: 'PAYMENT',
       entityId: paymentId,
       action: 'PAYMENT_RECORDED',
-      details: { direction, amount: payAmount, paymentMode },
+      details: { direction, amount: payAmount, paymentMode, onAccount: !linkedInvoice && !linkedBill, allocations: result.allocations, unallocated: result.unallocated },
     });
 
     await createNotification({
@@ -178,7 +199,80 @@ router.post('/', async (req, res, next) => {
       linkPath: '/payments',
     });
 
-    res.status(201).json({ paymentId });
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Open documents and unadjusted advances of one party (for the allocation screen). */
+router.get('/open-items', async (req, res, next) => {
+  try {
+    const partyId = Number(req.query.partyId);
+    const direction = req.query.direction === 'OUTGOING' ? 'OUTGOING' : 'INCOMING';
+    if (!partyId) return res.status(400).json({ error: 'partyId is required.' });
+    const data = await withTransaction(async (conn) => ({
+      documents: await openDocuments(conn, req.company.id, partyId, direction),
+      advances: await openAdvances(conn, req.company.id, partyId, direction),
+    }));
+    const advanceTotal = round2(data.advances.reduce((t, a) => t + Number(a.unallocated), 0));
+    const dueTotal = round2(data.documents.reduce((t, d) => t + Number(d.balance_due), 0));
+    res.json({ ...data, advanceTotal, dueTotal });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Apply an on-account payment to documents: { allocations: [{docId, amount}] } or { auto: true }. */
+router.post('/:id/allocate', async (req, res, next) => {
+  try {
+    const made = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute(`SELECT * FROM payments WHERE id = ? AND company_id = ? FOR UPDATE`, [req.params.id, req.company.id]);
+      if (!rows.length) throw Object.assign(new Error('Payment not found.'), { status: 404 });
+      return allocatePayment(conn, req.company.id, rows[0], {
+        allocations: Array.isArray(req.body?.allocations) ? req.body.allocations : null,
+        auto: Boolean(req.body?.auto),
+        userId: req.user.id,
+      });
+    });
+    if (!made.length) return res.status(400).json({ error: 'Nothing was allocated — no open documents or no amount left on this payment.' });
+    await logAudit({
+      companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name,
+      entityType: 'PAYMENT', entityId: Number(req.params.id), action: 'PAYMENT_ALLOCATED', details: { allocations: made },
+    });
+    res.json({ allocations: made });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Use the party's advance(s) to settle one invoice / bill: { invoiceId } or { billId }. */
+router.post('/apply-advance', async (req, res, next) => {
+  try {
+    const invoiceId = req.body?.invoiceId ? Number(req.body.invoiceId) : null;
+    const billId = req.body?.billId ? Number(req.body.billId) : null;
+    if (!invoiceId === !billId) return res.status(400).json({ error: 'Send either invoiceId or billId.' });
+    const made = await withTransaction((conn) => applyAdvancesToDocument(conn, req.company.id, { invoiceId, billId, userId: req.user.id }));
+    await logAudit({
+      companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name,
+      entityType: invoiceId ? 'SALES_INVOICE' : 'PURCHASE_BILL', entityId: invoiceId || billId, action: 'ADVANCE_APPLIED', details: { allocations: made },
+    });
+    res.json({ allocations: made, applied: round2(made.reduce((t, a) => t + a.amount, 0)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Undo one allocation: the document becomes due again and the money returns to the advance. */
+router.delete('/allocations/:allocationId', async (req, res, next) => {
+  try {
+    const released = await withTransaction((conn) => releaseAllocations(conn, req.company.id, { allocationId: Number(req.params.allocationId) }));
+    if (!released.length) return res.status(404).json({ error: 'Allocation not found.' });
+    await logAudit({
+      companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name,
+      entityType: 'PAYMENT', entityId: released[0].payment_id, action: 'PAYMENT_ALLOCATION_REMOVED', details: { allocation: released[0] },
+    });
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
@@ -194,42 +288,10 @@ router.delete('/:id', async (req, res, next) => {
       if (!rows.length) return null;
       const pay = rows[0];
       const payAmt = round2(Number(pay.amount || 0));
-
-      if (pay.sales_invoice_id) {
-        const [invRows] = await conn.execute(
-          `SELECT * FROM sales_invoices WHERE id = ? AND company_id = ? FOR UPDATE`,
-          [pay.sales_invoice_id, req.company.id]
-        );
-        if (invRows.length) {
-          const inv = invRows[0];
-          const netTarget = Math.max(0, round2(Number(inv.grand_total || 0) + Number(inv.tcs_amount || 0) - Number(inv.tds_amount || 0) - Number(inv.credited_amount || 0)));
-          const newPaid = Math.max(0, round2(Number(inv.paid_amount || 0) - payAmt));
-          const newBal = Math.min(netTarget, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 || Number(inv.credited_amount || 0) > 0 ? 'PARTIAL' : 'UNPAID';
-          await conn.execute(
-            `UPDATE sales_invoices SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
-            [newPaid, newBal, pStatus, inv.id]
-          );
-        }
-      }
-
-      if (pay.purchase_bill_id) {
-        const [billRows] = await conn.execute(
-          `SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`,
-          [pay.purchase_bill_id, req.company.id]
-        );
-        if (billRows.length) {
-          const bill = billRows[0];
-          const netTarget = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0) - Number(bill.returned_amount || 0)));
-          const newPaid = Math.max(0, round2(Number(bill.paid_amount || 0) - payAmt));
-          const newBal = Math.min(netTarget, round2(netTarget - newPaid));
-          const pStatus = newBal <= 0.01 ? 'PAID' : newPaid > 0.01 || Number(bill.returned_amount || 0) > 0 ? 'PARTIAL' : 'UNPAID';
-          await conn.execute(
-            `UPDATE purchase_bills SET paid_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`,
-            [newPaid, newBal, pStatus, bill.id]
-          );
-        }
-      }
+      // Money applied from this payment goes back onto the documents' balances.
+      await releaseAllocations(conn, req.company.id, { paymentId: pay.id });
+      if (pay.sales_invoice_id) await adjustInvoicePaid(conn, req.company.id, pay.sales_invoice_id, -payAmt).catch(() => {});
+      if (pay.purchase_bill_id) await adjustBillPaid(conn, req.company.id, pay.purchase_bill_id, -payAmt).catch(() => {});
 
       await conn.execute(`DELETE FROM payments WHERE id = ? AND company_id = ?`, [pay.id, req.company.id]);
       return pay;

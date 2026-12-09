@@ -561,6 +561,25 @@ export function PurchaseBillsPage() {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="font-title text-title-sm">Vendor Payouts ({detailData.payments?.length || 0})</h3>
+                    <div className="flex items-center gap-2">
+                    {Number(detailData.bill.balance_due || 0) > 0 && Number(detailData.partyAdvance || 0) > 0 && detailData.bill.status === 'APPROVED' && can('payments.write') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiRequest('/payments/apply-advance', { method: 'POST', body: { billId: detailData.bill.id } });
+                          } catch (err) {
+                            setError(err.message);
+                          }
+                          await openDetail(detailData.bill.id);
+                          load();
+                        }}
+                        className="h-8 px-3 rounded-md border border-light-primary text-light-primary text-label-sm font-label"
+                        title="Use the unadjusted advance paid to this vendor"
+                      >
+                        Apply advance ({formatINR(Math.min(Number(detailData.partyAdvance), Number(detailData.bill.balance_due)))})
+                      </button>
+                    )}
                     {Number(detailData.bill.balance_due || 0) > 0 && can('payments.write') && (
                       <button
                         type="button"
@@ -570,6 +589,7 @@ export function PurchaseBillsPage() {
                         <CreditCard className="w-3.5 h-3.5" /> Record Payment
                       </button>
                     )}
+                    </div>
                   </div>
                   {!detailData.payments?.length ? (
                     <div className="p-3 rounded-lg border border-light-outline-variant text-body-sm text-light-on-surface-variant">
@@ -578,9 +598,10 @@ export function PurchaseBillsPage() {
                   ) : (
                     <div className="border border-light-outline-variant rounded-xl divide-y divide-light-outline-variant text-body-sm">
                       {detailData.payments.map((p) => (
-                        <div key={p.id} className="p-3 flex items-center justify-between gap-2">
+                        <div key={p.allocation_id ? `a${p.allocation_id}` : p.id} className="p-3 flex items-center justify-between gap-2">
                           <div>
-                            <div className="font-medium">{formatDate(p.payment_date)} · {p.payment_mode}</div>
+                            <div className="font-medium">{formatDate(p.payment_date)} · {p.via_advance ? 'Adjusted from advance' : p.payment_mode}</div>
+                            {p.via_advance && p.notes && <div className="text-label-sm text-light-on-surface-variant">{p.notes}</div>}
                             {p.reference_no && <div className="font-mono text-mono-sm text-light-outline">Ref: {p.reference_no}</div>}
                           </div>
                           <div className="font-semibold text-success tabular-nums">{formatINR(p.amount)}</div>

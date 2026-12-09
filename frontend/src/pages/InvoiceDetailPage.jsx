@@ -124,6 +124,20 @@ export function InvoiceDetailPage() {
     load();
   };
 
+  const handleApplyAdvance = async () => {
+    const r = await run(
+      () => apiRequest('/payments/apply-advance', { method: 'POST', body: { invoiceId: data.invoice.id } }),
+      (res) => `Adjusted ${formatMoney(res.applied)} from the customer's advance.`
+    );
+    if (r) load();
+  };
+
+  const handleUndoAllocation = async (p) => {
+    if (!window.confirm(`Undo the ${formatMoney(p.amount)} advance adjustment? The invoice becomes due again and the money goes back to the customer's advance.`)) return;
+    const r = await run(() => apiRequest(`/payments/allocations/${p.allocation_id}`, { method: 'DELETE' }), 'Advance adjustment removed.');
+    if (r) load();
+  };
+
   const handleSendEmail = async (e) => {
     e.preventDefault();
     setSendingEmail(true);
@@ -143,10 +157,13 @@ export function InvoiceDetailPage() {
   if (loading) return <div className="py-12 text-center text-light-on-surface-variant">Loading document…</div>;
   if (!data?.invoice) return <div className="py-12 text-center">Document not found.</div>;
 
-  const { invoice, items, payments, auditLogs, linked = [] } = data;
+  const { invoice, items, payments, auditLogs, linked = [], partyAdvance = 0 } = data;
   const meta = DOC_TYPES[invoice.doc_type] || DOC_TYPES.TAX_INVOICE;
   const shareUrl = `${window.location.origin}/preview/${invoice.public_token}`;
   const isRevenue = meta.revenue;
+  // Debit notes also raise a receivable that can be collected.
+  const payable = isRevenue || invoice.doc_type === 'DEBIT_NOTE';
+  const canApplyAdvance = invoice.status === 'FINALIZED' && payable && Number(invoice.balance_due) > 0 && Number(partyAdvance) > 0 && can('payments.write');
   const statusLabel = invoice.status === 'FINALIZED' && isRevenue ? invoice.payment_status : invoice.status;
   const linkedOthers = linked.filter((l) => l.id !== invoice.id);
 
@@ -271,7 +288,12 @@ export function InvoiceDetailPage() {
               <Undo2 className="w-3.5 h-3.5" /> Sales Return
             </Link>
           )}
-          {invoice.status === 'FINALIZED' && isRevenue && Number(invoice.balance_due) > 0 && can('payments.write') && (
+          {canApplyAdvance && (
+            <button type="button" disabled={busy} onClick={handleApplyAdvance} className={btn} title="Use the customer's unadjusted advance for this invoice">
+              <IndianRupee className="w-4 h-4" /> Apply advance ({formatMoney(Math.min(Number(partyAdvance), Number(invoice.balance_due)))})
+            </button>
+          )}
+          {invoice.status === 'FINALIZED' && payable && Number(invoice.balance_due) > 0 && can('payments.write') && (
             <button type="button" onClick={() => setShowPayForm((s) => !s)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
               <IndianRupee className="w-4 h-4" /> Record Payment
             </button>
@@ -467,16 +489,29 @@ export function InvoiceDetailPage() {
 
           <AttachmentsPanel entityType="SALES_INVOICE" entityId={invoice.id} canEdit={can('sales.write')} />
 
-          {isRevenue && (
+          {payable && (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5 flex flex-col gap-3">
               <h3 className="font-title text-title-md">Payments</h3>
+              {Number(partyAdvance) > 0 && (
+                <p className="text-body-sm text-light-on-surface-variant">Customer advance not yet adjusted: <strong className="tabular-nums">{formatMoney(partyAdvance)}</strong></p>
+              )}
               {payments.length === 0 ? (
                 <p className="text-body-sm text-light-on-surface-variant">No payments recorded yet.</p>
               ) : (
                 payments.map((p) => (
-                  <div key={p.id} className="p-3 rounded-md bg-success-container/50 text-on-success-container text-body-sm">
-                    <div className="font-medium tabular-nums">{formatMoney(p.amount)} via {p.payment_mode}</div>
+                  <div key={p.allocation_id ? `a${p.allocation_id}` : p.id} className="p-3 rounded-md bg-success-container/50 text-on-success-container text-body-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-medium tabular-nums">
+                        {formatMoney(p.amount)} {p.via_advance ? 'adjusted from advance' : `via ${p.payment_mode}`}
+                      </div>
+                      {p.via_advance && can('records.delete') && (
+                        <button type="button" disabled={busy} onClick={() => handleUndoAllocation(p)} className="text-label-sm underline hover:no-underline">
+                          Undo
+                        </button>
+                      )}
+                    </div>
                     <div>{formatDate(p.payment_date)} {p.reference_no ? `· Ref: ${p.reference_no}` : ''}</div>
+                    {p.via_advance && p.notes && <div className="text-label-sm opacity-80">{p.notes}</div>}
                   </div>
                 ))
               )}

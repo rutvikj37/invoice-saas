@@ -23,8 +23,10 @@ import {
   payloadFromStored,
   prepareSalesDocument,
   updateSalesDocument,
+  nextNumberForDate,
 } from '../services/salesDocumentService.js';
 import { FREQUENCIES, generateFromSchedule, runDueSchedules } from '../services/recurringService.js';
+import { releaseAllocations } from '../services/settlementService.js';
 
 const router = Router();
 
@@ -173,9 +175,11 @@ router.get('/next-number', async (req, res, next) => {
     const docType = ALL_DOC_TYPES.includes(req.query.docType) ? req.query.docType : 'TAX_INVOICE';
     const c = req.company;
     const isQuote = docType === 'QUOTATION' || docType === 'PROFORMA';
+    const next = req.query.date ? await nextNumberForDate(c, docType, String(req.query.date)) : { invoiceNumber: nextNumberFor(c, docType), financialYear: c.financial_year };
     res.json({
-      invoiceNumber: nextNumberFor(c, docType),
-      financialYear: c.financial_year,
+      invoiceNumber: next.invoiceNumber,
+      financialYear: next.financialYear,
+      companyFinancialYear: c.financial_year,
       dueDays: isQuote ? c.quotation_valid_days ?? 15 : c.invoice_due_days ?? 15,
       defaultTerms: isQuote ? c.quotation_terms || '' : c.invoice_terms || '',
     });
@@ -386,7 +390,27 @@ router.get('/:id', async (req, res, next) => {
   try {
     const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
     if (!doc) return res.status(404).json({ error: 'Document not found.' });
-    const payments = await query(`SELECT * FROM payments WHERE sales_invoice_id = ? ORDER BY payment_date DESC, id DESC`, [doc.invoice.id]);
+    const direct = await query(`SELECT * FROM payments WHERE sales_invoice_id = ? ORDER BY payment_date DESC, id DESC`, [doc.invoice.id]);
+    // Money applied from on-account receipts / advances.
+    const applied = await query(
+      `SELECT a.id AS allocation_id, a.amount, a.allocated_on, pay.id AS payment_id, pay.payment_date AS received_on, pay.payment_mode, pay.reference_no
+       FROM payment_allocations a JOIN payments pay ON pay.id = a.payment_id
+       WHERE a.company_id = ? AND a.sales_invoice_id = ? ORDER BY a.id DESC`,
+      [req.company.id, doc.invoice.id]
+    );
+    const payments = [
+      ...direct,
+      ...applied.map((a) => ({
+        id: a.payment_id, allocation_id: a.allocation_id, via_advance: true, amount: a.amount, payment_date: a.allocated_on,
+        payment_mode: a.payment_mode, reference_no: a.reference_no, notes: `Adjusted from on-account receipt of ${String(a.received_on instanceof Date ? a.received_on.toISOString() : a.received_on).slice(0, 10)}`,
+      })),
+    ];
+    const adv = await query(
+      `SELECT ROUND(COALESCE(SUM(pay.amount - COALESCE((SELECT SUM(x.amount) FROM payment_allocations x WHERE x.payment_id = pay.id), 0)), 0), 2) AS amt
+       FROM payments pay WHERE pay.company_id = ? AND pay.party_id = ? AND pay.direction = 'INCOMING' AND pay.sales_invoice_id IS NULL AND pay.purchase_bill_id IS NULL`,
+      [req.company.id, doc.invoice.party_id]
+    );
+    const partyAdvance = Number(adv[0]?.amt || 0);
     const auditLogs = await query(
       `SELECT * FROM audit_logs WHERE company_id = ? AND entity_type = 'SALES_INVOICE' AND entity_id = ? ORDER BY id DESC`,
       [req.company.id, String(doc.invoice.id)]
@@ -395,7 +419,7 @@ router.get('/:id', async (req, res, next) => {
       `SELECT id, doc_type, invoice_number, status FROM sales_invoices WHERE company_id = ? AND (source_doc_id = ? OR id = ?)`,
       [req.company.id, doc.invoice.id, doc.invoice.source_doc_id || 0]
     );
-    res.json({ invoice: doc.invoice, items: doc.items, payments, auditLogs, linked });
+    res.json({ invoice: doc.invoice, items: doc.items, payments, auditLogs, linked, partyAdvance });
   } catch (err) {
     next(err);
   }
@@ -574,6 +598,8 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
       }
     }
     await withTransaction(async (conn) => {
+      // Advances applied to this invoice go back to the customer's on-account balance.
+      await releaseAllocations(conn, req.company.id, { invoiceId: inv.id });
       if (inv.status === 'FINALIZED' && inv.doc_type === 'SALES_RECEIPT') {
         // A cancelled cash sale is refunded: remove its automatic receipt.
         await conn.execute(`DELETE FROM payments WHERE company_id = ? AND sales_invoice_id = ?`, [req.company.id, inv.id]);

@@ -7,6 +7,8 @@ import { query, withTransaction } from '../db/pool.js';
 import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { getStateName, INDIAN_STATES, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
+import { NUMBER_SERIES, currentFyLabel, fyStartYear, normalizeFyLabel, rolloverTo } from '../services/financialYearService.js';
+import { formatDocNumber } from '../services/docTypes.js';
 import { getMailStatus, sendMail, verifySmtpConnection } from '../services/mailService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -74,8 +76,8 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
       pincode = '',
       email = req.user.email,
       phone = req.user.phone || '',
-      financialYear = 'FY 2025-26',
-      invoicePrefix = 'INV-2025-',
+      financialYear = currentFyLabel(),
+      invoicePrefix = 'INV/{FY}/',
       nextInvoiceSeq = 1001,
       defaultPaymentTerms = 'Net 15 Days',
       defaultGstRate = 18,
@@ -169,7 +171,8 @@ const SETTINGS_FIELDS = {
   shipping_same_as_billing: 'bool', shipping_address: 'text', shipping_city: 'str', shipping_state_code: 'state', shipping_pincode: 'str',
   logo_url: 'str', tagline: 'str',
   // Numbering & terms
-  financial_year: 'str', number_digits: 'digits',
+  financial_year: 'fy', auto_fy_rollover: 'bool', number_digits: 'digits',
+  pr_prefix: 'str', next_pr_seq: 'seq', adj_prefix: 'str', next_adj_seq: 'seq',
   invoice_prefix: 'str', next_invoice_seq: 'seq', quotation_prefix: 'str', next_quotation_seq: 'seq',
   bos_prefix: 'str', next_bos_seq: 'seq', receipt_prefix: 'str', next_receipt_seq: 'seq',
   proforma_prefix: 'str', next_proforma_seq: 'seq', challan_prefix: 'str', next_challan_seq: 'seq', so_prefix: 'str', next_so_seq: 'seq',
@@ -198,6 +201,11 @@ function sanitizeSetting(kind, value) {
   if (value === undefined) return undefined;
   switch (kind) {
     case 'bool': return value ? 1 : 0;
+    case 'fy': {
+      const fy = normalizeFyLabel(value);
+      if (!fy) throw Object.assign(new Error('Financial year must look like FY 2026-27.'), { status: 400 });
+      return fy;
+    }
     case 'int0': return Math.max(0, Math.round(Number(value) || 0));
     case 'int1': return Math.max(1, Math.round(Number(value) || 1));
     case 'seq': return Math.max(1, Math.round(Number(value) || 1));
@@ -278,6 +286,59 @@ router.get('/list', requireAuth, async (req, res) => {
     })),
     activeCompanyId: req.company?.id || null,
   });
+});
+
+/** Financial-year status: current FY, today's FY, what a rollover would do, and past rollovers. */
+router.get('/financial-year', requireAuth, requireCompany, async (req, res, next) => {
+  try {
+    const c = req.company;
+    const todayFy = currentFyLabel();
+    const nextFy = normalizeFyLabel(String((fyStartYear(c.financial_year) || fyStartYear(todayFy)) + 1));
+    const series = NUMBER_SERIES.filter(([p]) => p in c).map(([prefixCol, seqCol, def, label]) => {
+      const prefix = c[prefixCol] || def;
+      const resets = /\{FY\}/i.test(prefix);
+      return {
+        series: label,
+        prefix,
+        resetsEachYear: resets,
+        nextNumber: formatDocNumber(prefix, c[seqCol] || 1, c.financial_year, c.number_digits ?? 3),
+        afterRollover: formatDocNumber(prefix, resets ? 1 : c[seqCol] || 1, nextFy, c.number_digits ?? 3),
+      };
+    });
+    const history = await query(
+      `SELECT r.id, r.from_fy, r.to_fy, r.trigger_type, r.created_at, u.full_name AS by_name
+       FROM fy_rollovers r LEFT JOIN users u ON u.id = r.created_by
+       WHERE r.company_id = ? ORDER BY r.id DESC LIMIT 10`,
+      [c.id]
+    );
+    res.json({
+      financialYear: c.financial_year,
+      todayFinancialYear: todayFy,
+      nextFinancialYear: nextFy,
+      behind: (fyStartYear(c.financial_year) || 0) < fyStartYear(todayFy),
+      autoRollover: Number(c.auto_fy_rollover ?? 1) === 1,
+      series,
+      history,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Start a new financial year now (moves the company FY and restarts {FY} series). */
+router.post('/financial-year/rollover', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
+  try {
+    const toFy = normalizeFyLabel(req.body?.toFy || String((fyStartYear(req.company.financial_year) || 0) + 1));
+    if (!toFy) return res.status(400).json({ error: 'Choose the financial year to start, e.g. FY 2027-28.' });
+    if (fyStartYear(toFy) > fyStartYear(currentFyLabel()) + 1) {
+      return res.status(400).json({ error: `${toFy} is too far ahead. You can start at most next year's FY.` });
+    }
+    const result = await rolloverTo(req.company.id, toFy, { userId: req.user.id, actorName: req.user.full_name });
+    const rows = await query(`SELECT * FROM companies WHERE id = ?`, [req.company.id]);
+    res.json({ ...result, company: rows[0] });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/reset-sequence', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
