@@ -552,33 +552,35 @@ function StatementModal({ account, onClose }) {
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2 hidden sm:table-cell">Type</th>
                   <th className="px-3 py-2">Particulars</th>
-                  <th className="px-3 py-2 text-right">In</th>
-                  <th className="px-3 py-2 text-right">Out</th>
+                  <th className="px-3 py-2 text-right sm:hidden">Amount</th>
+                  <th className="px-3 py-2 text-right hidden sm:table-cell">In</th>
+                  <th className="px-3 py-2 text-right hidden sm:table-cell">Out</th>
                   <th className="px-3 py-2 text-right">Balance</th>
                 </tr>
               </thead>
               <tbody>
                 <tr className="bg-light-surface-container-low font-medium">
-                  <td className="px-3 py-2 sm:hidden" colSpan={4}>Opening balance</td>
+                  <td className="px-3 py-2 sm:hidden" colSpan={3}>Opening balance</td>
                   <td className="px-3 py-2 hidden sm:table-cell" colSpan={5}>Opening balance</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.opening)}</td>
                 </tr>
                 {st.lines.map((l, i) => (
                   <tr key={i} className="border-t border-light-outline-variant">
-                    <td className="px-3 py-2 tabular-nums">{formatDate(l.date)}</td>
+                    <td className="px-3 py-2 tabular-nums whitespace-nowrap sm:whitespace-normal text-label-sm sm:text-body-sm">{formatDate(l.date)}</td>
                     <td className="px-3 py-2 hidden sm:table-cell">{l.type}</td>
                     <td className="px-3 py-2 text-light-on-surface-variant"><span className="sm:hidden font-medium text-light-on-surface">{l.type} · </span>{l.particulars}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-success">{l.inflow ? formatINR(l.inflow) : ''}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.outflow ? formatINR(l.outflow) : ''}</td>
+                    <td className={`px-3 py-2 text-right tabular-nums sm:hidden ${l.inflow ? 'text-success' : ''}`}>{l.inflow ? `+${formatINR(l.inflow)}` : `−${formatINR(l.outflow)}`}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-success hidden sm:table-cell">{l.inflow ? formatINR(l.inflow) : ''}</td>
+                    <td className="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{l.outflow ? formatINR(l.outflow) : ''}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.balance)}</td>
                   </tr>
                 ))}
                 {!st.lines.length && <tr><td colSpan={6} className="px-3 py-5 text-center text-light-on-surface-variant">No movements in this period.</td></tr>}
                 <tr className="border-t-2 border-light-outline-variant font-medium">
-                  <td className="px-3 py-2 sm:hidden" colSpan={2}>Closing</td>
+                  <td className="px-3 py-2 sm:hidden" colSpan={3}>Closing balance</td>
                   <td className="px-3 py-2 hidden sm:table-cell" colSpan={3}>Closing balance</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.totalIn)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.totalOut)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{formatINR(st.totalIn)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums hidden sm:table-cell">{formatINR(st.totalOut)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.closing)}</td>
                 </tr>
               </tbody>
