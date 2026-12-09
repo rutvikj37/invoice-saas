@@ -152,7 +152,7 @@ const systemPrompt = (company) =>
     'Answer in the language the user writes in (English, Hindi, Gujarati or Hinglish). Keep replies short and practical. Use ₹ and Indian number format.',
     'Always use the tools to get real numbers — never guess amounts, balances or names.',
     'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm.',
-    'If a customer, vendor or item is not found or several match, ask the user which one (or offer to add it) instead of guessing.',
+    'For invoices and payments the customer/vendor must already exist: if not found or several match, ask the user which one (or offer to add it) instead of guessing. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
     'You cannot delete, cancel, edit finalized invoices, change settings, file GST returns or send messages. Say so politely if asked.',
     'You are not a chartered accountant; for tax or legal judgement calls suggest confirming with their CA.',
   ].join('\n');
