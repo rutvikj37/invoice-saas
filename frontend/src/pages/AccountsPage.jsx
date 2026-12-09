@@ -113,13 +113,13 @@ export function AccountsPage() {
                 </button>
               )}
             </div>
-            <table className="w-full text-body-sm min-w-[620px]">
+            <table className="w-full text-body-sm">
               <thead className="bg-light-surface-container text-left text-label-md">
                 <tr>
                   <th className="px-4 py-2.5">Account</th>
-                  <th className="px-4 py-2.5">Type</th>
-                  <th className="px-4 py-2.5 text-right">Opening</th>
-                  <th className="px-4 py-2.5 text-right">Balance today</th>
+                  <th className="px-4 py-2.5 hidden sm:table-cell">Type</th>
+                  <th className="px-4 py-2.5 text-right hidden sm:table-cell">Opening</th>
+                  <th className="px-4 py-2.5 text-right">Balance</th>
                   <th className="px-4 py-2.5" />
                 </tr>
               </thead>
@@ -128,9 +128,10 @@ export function AccountsPage() {
                   <tr key={a.id} className={`border-t border-light-outline-variant ${a.active ? '' : 'opacity-60'}`}>
                     <td className="px-4 py-2.5">
                       <button type="button" onClick={() => setStatementOf(a)} className="font-medium text-light-primary hover:underline text-left">{a.name}</button>
+                      <div className="sm:hidden text-label-sm text-light-outline">{kindLabel[a.kind]}</div>
                     </td>
-                    <td className="px-4 py-2.5 text-light-on-surface-variant">{kindLabel[a.kind]}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">{formatINR(a.opening_balance)}</td>
+                    <td className="px-4 py-2.5 text-light-on-surface-variant hidden sm:table-cell">{kindLabel[a.kind]}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums hidden sm:table-cell">{formatINR(a.opening_balance)}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums font-medium">{formatINR(a.balance)}</td>
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
                       {canWrite && (
@@ -363,7 +364,7 @@ function EntriesTab({ canWrite, canDelete, onAdd, reloadKey, onChanged, setError
         <input type="date" value={range[1]} onChange={(e) => setRange([range[0], e.target.value])} className="h-9 px-2.5 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
       </div>
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
-        <table className="w-full text-body-sm min-w-[680px]">
+        <table className="w-full text-body-sm min-w-[560px]">
           <thead className="bg-light-surface-container text-left text-label-md">
             <tr>
               <th className="px-4 py-2.5">Date</th>
@@ -466,12 +467,12 @@ function OpeningTab({ data, canWrite, onSaved, setError, onEditAccount }) {
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
         <div className="px-4 py-3 border-b border-light-outline-variant font-title text-title-md">Cash, bank, capital, loans & assets</div>
-        <table className="w-full text-body-sm min-w-[520px]">
+        <table className="w-full text-body-sm">
           <tbody>
             {data.accounts.map((a) => (
               <tr key={a.id} className="border-t border-light-outline-variant first:border-t-0">
                 <td className="px-4 py-2.5 font-medium">{a.name}</td>
-                <td className="px-4 py-2.5 text-light-on-surface-variant">{data.kinds.find((k) => k.key === a.kind)?.label}</td>
+                <td className="px-4 py-2.5 text-light-on-surface-variant hidden sm:table-cell">{data.kinds.find((k) => k.key === a.kind)?.label}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{formatINR(a.opening_balance)}</td>
                 <td className="px-4 py-2.5 text-right">
                   {canWrite && <button type="button" onClick={() => onEditAccount(a)} className="text-label-sm text-light-primary underline">Edit</button>}
@@ -490,7 +491,7 @@ function OpeningTab({ data, canWrite, onSaved, setError, onEditAccount }) {
           </div>
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search party…" className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
         </div>
-        <table className="w-full text-body-sm min-w-[520px]">
+        <table className="w-full text-body-sm">
           <tbody>
             {shown.map((p) => (
               <tr key={p.id} className="border-t border-light-outline-variant first:border-t-0">
@@ -506,7 +507,7 @@ function OpeningTab({ data, canWrite, onSaved, setError, onEditAccount }) {
                     aria-label={`Opening balance for ${p.name}`}
                     value={edits[p.id] ?? Number(p.opening_balance || 0)}
                     onChange={(e) => setEdits({ ...edits, [p.id]: e.target.value })}
-                    className="h-8 w-40 px-2 rounded-md border border-light-outline-variant bg-light-surface text-right tabular-nums"
+                    className="h-8 w-28 sm:w-40 px-2 rounded-md border border-light-outline-variant bg-light-surface text-right tabular-nums"
                   />
                 </td>
               </tr>
@@ -545,11 +546,11 @@ function StatementModal({ account, onClose }) {
         {error && <div className="text-body-sm text-light-error">{error}</div>}
         {st && (
           <div className="border border-light-outline-variant rounded-lg overflow-x-auto">
-            <table className="w-full text-body-sm min-w-[640px]">
+            <table className="w-full text-body-sm">
               <thead className="bg-light-surface-container text-left text-label-md">
                 <tr>
                   <th className="px-3 py-2">Date</th>
-                  <th className="px-3 py-2">Type</th>
+                  <th className="px-3 py-2 hidden sm:table-cell">Type</th>
                   <th className="px-3 py-2">Particulars</th>
                   <th className="px-3 py-2 text-right">In</th>
                   <th className="px-3 py-2 text-right">Out</th>
@@ -558,14 +559,15 @@ function StatementModal({ account, onClose }) {
               </thead>
               <tbody>
                 <tr className="bg-light-surface-container-low font-medium">
-                  <td className="px-3 py-2" colSpan={5}>Opening balance</td>
+                  <td className="px-3 py-2 sm:hidden" colSpan={4}>Opening balance</td>
+                  <td className="px-3 py-2 hidden sm:table-cell" colSpan={5}>Opening balance</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.opening)}</td>
                 </tr>
                 {st.lines.map((l, i) => (
                   <tr key={i} className="border-t border-light-outline-variant">
                     <td className="px-3 py-2 tabular-nums">{formatDate(l.date)}</td>
-                    <td className="px-3 py-2">{l.type}</td>
-                    <td className="px-3 py-2 text-light-on-surface-variant">{l.particulars}</td>
+                    <td className="px-3 py-2 hidden sm:table-cell">{l.type}</td>
+                    <td className="px-3 py-2 text-light-on-surface-variant"><span className="sm:hidden font-medium text-light-on-surface">{l.type} · </span>{l.particulars}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-success">{l.inflow ? formatINR(l.inflow) : ''}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{l.outflow ? formatINR(l.outflow) : ''}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.balance)}</td>
@@ -573,7 +575,8 @@ function StatementModal({ account, onClose }) {
                 ))}
                 {!st.lines.length && <tr><td colSpan={6} className="px-3 py-5 text-center text-light-on-surface-variant">No movements in this period.</td></tr>}
                 <tr className="border-t-2 border-light-outline-variant font-medium">
-                  <td className="px-3 py-2" colSpan={3}>Closing balance</td>
+                  <td className="px-3 py-2 sm:hidden" colSpan={2}>Closing</td>
+                  <td className="px-3 py-2 hidden sm:table-cell" colSpan={3}>Closing balance</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.totalIn)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.totalOut)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(st.closing)}</td>
