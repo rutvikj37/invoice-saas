@@ -122,7 +122,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
     try {
       const history = next.filter((m) => !m.intro && !m.error).map((m) => ({ role: m.role, text: m.text }));
       const res = await apiRequest('/ai/agent/chat', { method: 'POST', body: { history } });
-      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply, actions: res.actions || [] }]);
+      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply, actions: res.actions || [], records: res.records || [] }]);
     } catch (err) {
       setMessages((prev) => [...prev, { role: 'assistant', text: err.message, error: true }]);
     } finally {
@@ -167,6 +167,26 @@ export function AiChat({ compact = false, onCreditsChange }) {
               )}
               <p className="text-body-md whitespace-pre-line">{m.text}</p>
             </div>
+            {m.records?.length > 0 && (
+              <div className="w-full max-w-[92%] flex flex-col gap-1.5">
+                {m.records.map((r) => (
+                  <Link
+                    key={`${r.id}-${r.title}`}
+                    to={r.link}
+                    className="px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant hover:border-light-primary flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-body-sm truncate">{r.title}</div>
+                      {r.subtitle && <div className="text-[12px] text-light-outline truncate">{r.subtitle}</div>}
+                    </div>
+                    <div className="flex items-center gap-1.5 font-medium tabular-nums text-body-sm text-light-primary shrink-0">
+                      <span>{r.amountLabel || formatINR(r.amount)}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
             {m.actions?.length > 0 && (
               <div className="w-full max-w-[92%] flex flex-col">
                 {m.actions.map((a) => <ActionCard key={a.id} action={a} onDone={onCreditsChange} />)}

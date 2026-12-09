@@ -323,7 +323,7 @@ async function synthesizeWithLlm(prompt, snapshot) {
 }
 
 /** Answers any natural-language question strictly from the active company's database. */
-export async function answerAssistantQuery({ company, prompt }) {
+export async function answerAssistantQuery({ company, prompt, noFallback = false }) {
   const q = String(prompt || '').toLowerCase();
   const cid = company.id;
 
@@ -599,6 +599,7 @@ export async function answerAssistantQuery({ company, prompt }) {
   }
 
   // 9. Full tenant database snapshot + optional LLM synthesis (or deterministic summary)
+  if (noFallback) return null;
   const snapshot = await fetchTenantSnapshot(company);
   const aiOut = await synthesizeWithLlm(prompt, snapshot);
 

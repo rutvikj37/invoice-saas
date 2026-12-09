@@ -51,7 +51,7 @@ export function AiChatLauncher() {
                 <div className="min-w-0">
                   <div className="font-title text-title-sm leading-tight">TechX AI Assistant</div>
                   <div className="text-[11px] text-white/80 leading-tight">
-                    {credits === null ? 'Questions free · 1 credit per confirmed action' : `${credits} credits left · questions free`}
+                    {credits === null ? 'TechX AI' : `${credits} AI credits left`}
                   </div>
                 </div>
               </div>

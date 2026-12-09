@@ -17,7 +17,7 @@ export function AiToolsPage() {
       <div>
         <h1 className="font-headline text-headline-lg">TechX AI Assistant</h1>
         <p className="text-body-md text-light-on-surface-variant">
-          Ask questions or tell it what to do. Questions are free; each confirmed action uses 1 AI credit.
+          Ask questions about your business or tell it what to do — in English, Hindi or Gujarati.
         </p>
       </div>
 
@@ -41,7 +41,7 @@ export function AiToolsPage() {
               <div className="h-full bg-light-primary rounded-full" style={{ width: `${pct}%` }} />
             </div>
             <div className="text-body-sm text-light-on-surface-variant">
-              <strong>1 scanned bill page = 1 credit. 1 confirmed AI action = 1 credit.</strong> Questions to the assistant, manual entry and GST invoicing use 0 credits. Unused credits expire with your plan.
+              <strong>1 scanned bill page = 1 credit. 1 confirmed AI action = 1 credit.</strong> Most assistant questions use no credits; very long or complex conversations may use 1. Manual entry & GST invoicing always use 0 credits. Unused credits expire with your plan.
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Link to="/purchases/scanner" className="h-9 rounded-md bg-light-primary-container text-light-primary font-label text-label-md inline-flex items-center justify-center">

@@ -4,6 +4,7 @@ import { requireAuth, requireCompany } from '../middleware/auth.js';
 import { answerAssistantQuery } from '../services/assistantService.js';
 import { recordAiUsage } from '../services/aiTelemetryService.js';
 import { runAgent } from '../services/aiAgentService.js';
+import { quickAnswer } from '../services/aiQuickAnswer.js';
 import { env } from '../config/env.js';
 
 const router = Router();
@@ -100,6 +101,8 @@ router.post('/draft-invoice', async (req, res, next) => {
 // ---------------------------------------------------------------- TechX AI assistant (chat + confirm)
 const AGENT_DAILY_MESSAGES = Number(process.env.AI_AGENT_DAILY_MESSAGES || 60);
 const AGENT_ACTION_CREDITS = 1;
+// A single reply that needs a lot of AI work (long chats, many lookups) uses 1 credit.
+const AGENT_LARGE_REPLY_TOKENS = Number(process.env.AI_AGENT_LARGE_REPLY_TOKENS || 15000);
 
 function creditsLeft(sub) {
   if (!sub || sub.status !== 'ACTIVE' || (sub.expires_at && new Date(sub.expires_at) < new Date())) return 0;
@@ -120,11 +123,17 @@ router.post('/agent/chat', async (req, res, next) => {
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
     if (!history.length || !String(history[history.length - 1]?.text || '').trim()) return res.status(400).json({ error: 'Type a message.' });
     const [{ cnt }] = await query(
-      `SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE company_id = ? AND request_type = 'AGENT_CHAT' AND created_at >= CURDATE()`,
+      `SELECT COUNT(*) AS cnt FROM ai_usage_logs WHERE company_id = ? AND request_type = 'AGENT_CHAT' AND provider <> 'ledger' AND created_at >= CURDATE()`,
       [req.company.id]
     );
     if (Number(cnt) >= AGENT_DAILY_MESSAGES) {
       return res.status(429).json({ error: `Daily limit of ${AGENT_DAILY_MESSAGES} AI messages reached. It resets at midnight.` });
+    }
+    // Database first: questions the rules can answer exactly never reach the AI.
+    const quick = await quickAnswer({ company: req.company, history }).catch(() => null);
+    if (quick) {
+      await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: 'ledger', totalTokens: 0, creditsUsed: 0 });
+      return res.json({ reply: quick.reply, records: quick.records, actions: [], source: 'database', creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
     }
     let out;
     try {
@@ -133,8 +142,14 @@ router.post('/agent/chat', async (req, res, next) => {
       await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', status: 'FAILED' });
       throw err;
     }
-    await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: out.provider, modelId: out.modelId, totalTokens: out.tokens, creditsUsed: 0 });
-    res.json({ reply: out.reply, actions: out.actions, creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
+    const sub = req.subscription;
+    let chatCredits = 0;
+    if (out.tokens > AGENT_LARGE_REPLY_TOKENS && sub?.id && creditsLeft(sub) >= 1) {
+      await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + 1 WHERE id = ?`, [sub.id]);
+      chatCredits = 1;
+    }
+    await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: out.provider, modelId: out.modelId, totalTokens: out.tokens, creditsUsed: chatCredits });
+    res.json({ reply: out.reply, actions: out.actions, creditsRemaining: Math.max(0, creditsLeft(sub) - chatCredits), creditsPerAction: AGENT_ACTION_CREDITS });
   } catch (err) {
     next(err);
   }
