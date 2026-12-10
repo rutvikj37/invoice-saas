@@ -189,7 +189,7 @@ const SETTINGS_FIELDS = {
   email_subject_template: 'str', email_body_template: 'text', email_attach_pdf: 'bool',
   // Currency & format
   currency_code: 'upper', show_currency_symbol: 'bool', show_currency_code: 'bool', multi_currency_enabled: 'bool',
-  decimal_places: 'decimals', number_system: 'numberSystem', date_format: 'dateFormat', document_language: 'lang', timezone: 'str',
+  decimal_places: 'decimals', number_system: 'numberSystem', date_format: 'dateFormat', document_language: 'lang', timezone: 'str', ai_voice_language: 'voiceLang',
   // Design, signature & editor
   invoice_template: 'template', show_signature: 'bool', signature_image: 'signature', signatory_name: 'str',
   pdf_settings_json: 'json', invoice_field_settings_json: 'json',
@@ -220,6 +220,7 @@ function sanitizeSetting(kind, value) {
     case 'numberSystem': return value === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIAN';
     case 'dateFormat': return DATE_FORMATS.includes(value) ? value : 'DD/MM/YYYY';
     case 'lang': return ['en', 'hi', 'gu', 'mr'].includes(value) ? value : 'en';
+    case 'voiceLang': return ['auto', 'en', 'hi', 'gu', 'mr'].includes(value) ? value : 'auto';
     case 'signature': {
       if (!value) return null;
       const v = String(value);

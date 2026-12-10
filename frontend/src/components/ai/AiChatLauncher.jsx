@@ -1,14 +1,56 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Maximize2, Sparkles, X } from 'lucide-react';
+import { Maximize2, Mic, Sparkles, X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { apiRequest } from '../../api/client.js';
-import { AiChat } from './AiChat.jsx';
+import { AiChat, useVoice } from './AiChat.jsx';
 
 /** Floating TechX AI button on every app page; opens the assistant in a side panel (full screen on phones). */
 export function AiChatLauncher() {
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const [credits, setCredits] = useState(null);
+  const { company } = useAuth();
+  const [heard, setHeard] = useState('');
+  const [autoAsk, setAutoAsk] = useState(null);
+  const [cancel, setCancel] = useState(false);
+  const voice = useVoice({
+    lang: company?.ai_voice_language,
+    onInterim: setHeard,
+    onFinal: (t) => {
+      setHeard('');
+      setAutoAsk({ id: Date.now(), text: t });
+      setOpen(true);
+    },
+  });
+  // Long press (~0.4 s) on Ask AI = talk; release to send; slide away to cancel. A tap just opens the chat.
+  const press = useRef({ timer: null, voice: false, x: 0, y: 0 });
+  const onDown = (e) => {
+    if (!voice.supported) return;
+    press.current = { x: e.clientX, y: e.clientY, voice: false, timer: setTimeout(() => {
+      press.current.voice = true;
+      navigator.vibrate?.(30);
+      voice.setHold(true);
+      voice.start();
+    }, 400) };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e) => {
+    if (!press.current.voice) return;
+    setCancel(Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 80);
+  };
+  const onUp = () => {
+    clearTimeout(press.current.timer);
+    if (!press.current.voice) return; // short tap → onClick opens the chat
+    voice.setHold(false);
+    if (cancel) { voice.cancel(); setHeard(''); } else voice.stop();
+    setCancel(false);
+  };
+  const onClick = () => {
+    if (press.current.voice) { press.current.voice = false; return; }
+    setOpen(true);
+  };
+
   const loadCredits = () => apiRequest('/ai/usage').then((u) => setCredits(u.creditsRemaining)).catch(() => {});
 
   useEffect(() => {
@@ -26,15 +68,33 @@ export function AiChatLauncher() {
   return (
     <div className="no-print">
       {!open && (
+        <>
+        {(voice.listening || voice.error) && (
+          <div className="fixed z-40 right-4 lg:right-6 bottom-36 lg:bottom-24 max-w-[80vw] w-72 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-floating px-4 py-3">
+            <div className={`text-label-sm font-semibold ${voice.error ? 'text-light-error' : cancel ? 'text-light-outline' : 'text-light-error'}`}>
+              {voice.error || (cancel ? 'Release to cancel' : 'Listening… release to send')}
+            </div>
+            {heard && <div className="mt-1 text-body-sm">{heard}</div>}
+            {!voice.error && <div className="mt-1 text-[11px] text-light-outline">Slide away to cancel</div>}
+          </div>
+        )}
         <button
           type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open TechX AI assistant"
+          onClick={onClick}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ touchAction: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
+          title="Tap to open. Press and hold to speak."
+          aria-label="Open TechX AI assistant (press and hold to speak)"
           className="fixed z-40 right-4 bottom-20 lg:bottom-6 lg:right-6 h-14 pl-4 pr-5 rounded-full bg-gradient-to-r from-light-primary to-[#7C3AED] text-white shadow-floating inline-flex items-center gap-2 font-label text-label-lg hover:scale-[1.03] transition-transform"
         >
-          <Sparkles className="w-5 h-5" />
-          <span>Ask AI</span>
+          {voice.listening ? <Mic className="w-5 h-5 animate-pulse" /> : <Sparkles className="w-5 h-5" />}
+          <span>{voice.listening ? 'Listening…' : 'Ask AI'}</span>
         </button>
+        </>
       )}
 
       {open && (
@@ -65,7 +125,7 @@ export function AiChatLauncher() {
               </div>
             </div>
             <div className="flex-1 min-h-0">
-              <AiChat compact onCreditsChange={loadCredits} />
+              <AiChat compact onCreditsChange={loadCredits} autoAsk={autoAsk} />
             </div>
           </div>
         </>

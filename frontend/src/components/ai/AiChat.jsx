@@ -258,31 +258,42 @@ export function RemindersCard({ reminders }) {
  * (like Google voice search). Language follows the device (Hindi / Gujarati /
  * English-India); Indian English recognition also understands Hinglish.
  */
-function pickLang() {
+const VOICE_LANGS = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN', mr: 'mr-IN' };
+function pickLang(setting) {
+  if (VOICE_LANGS[setting]) return VOICE_LANGS[setting];
   const langs = (navigator.languages || [navigator.language || '']).map((l) => String(l).toLowerCase());
   if (langs.some((l) => l.startsWith('gu'))) return 'gu-IN';
   if (langs.some((l) => l.startsWith('hi'))) return 'hi-IN';
+  if (langs.some((l) => l.startsWith('mr'))) return 'mr-IN';
   return 'en-IN';
 }
-function useVoice({ onInterim, onFinal }) {
+export function useVoice({ onInterim, onFinal, lang }) {
   const Rec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
   const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
   const recRef = useRef(null);
   const textRef = useRef('');
+  const holdRef = useRef(false); // true while the button is held down
+  const silence = useRef(null);
+  // Quick tap: stop after a short pause. Holding: keep listening until release.
+  const armSilence = (ms) => {
+    clearTimeout(silence.current);
+    silence.current = setTimeout(() => { if (!holdRef.current) recRef.current?.stop(); }, ms);
+  };
   const start = () => {
     if (!Rec || listening) return;
     setError('');
     textRef.current = '';
     const rec = new Rec();
-    rec.lang = pickLang();
+    rec.lang = pickLang(lang);
     rec.interimResults = true;
-    rec.continuous = false; // stops by itself after a pause
+    rec.continuous = true;
     rec.maxAlternatives = 1;
     rec.onresult = (e) => {
       const t = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim();
       textRef.current = t;
       onInterim(t);
+      armSilence(1500);
     };
     rec.onerror = (e) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setError('Allow microphone access in your browser to use voice.');
@@ -290,20 +301,84 @@ function useVoice({ onInterim, onFinal }) {
       else if (e.error !== 'aborted') setError('Voice did not work. Please try again.');
     };
     rec.onend = () => {
+      clearTimeout(silence.current);
       setListening(false);
       const t = textRef.current.trim();
       if (t) onFinal(t);
     };
     recRef.current = rec;
     setListening(true);
-    try { rec.start(); } catch { setListening(false); }
+    try { rec.start(); armSilence(6000); } catch { setListening(false); }
   };
   const stop = () => recRef.current?.stop();
-  return { supported: Boolean(Rec), listening, error, start, stop };
+  const cancel = () => {
+    textRef.current = '';
+    onInterim('');
+    recRef.current?.abort();
+  };
+  const setHold = (v) => { holdRef.current = v; if (!v) armSilence(1500); };
+  return { supported: Boolean(Rec), listening, error, start, stop, cancel, setHold };
+}
+
+/**
+ * Mic like WhatsApp / Google: press and hold to talk, release to send, slide
+ * away to cancel. A quick tap also works: it listens until you pause.
+ */
+function MicButton({ voice }) {
+  const downAt = useRef(0);
+  const startPt = useRef(null);
+  const [held, setHeld] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  voice.held = held;
+  voice.cancelling = cancelling;
+  const onDown = (e) => {
+    e.preventDefault();
+    if (voice.listening) { voice.stop(); return; } // tap while listening = send now
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    downAt.current = Date.now();
+    startPt.current = { x: e.clientX, y: e.clientY };
+    setCancelling(false);
+    navigator.vibrate?.(20);
+    voice.setHold(true);
+    voice.start();
+  };
+  const onMove = (e) => {
+    if (!startPt.current) return;
+    if (!held && Date.now() - downAt.current > 300) { setHeld(true); voice.setHold(true); }
+    const far = Math.hypot(e.clientX - startPt.current.x, e.clientY - startPt.current.y) > 80;
+    if (far !== cancelling) setCancelling(far);
+  };
+  const onUp = () => {
+    if (!startPt.current) return;
+    const wasHold = Date.now() - downAt.current > 300;
+    startPt.current = null;
+    setHeld(false);
+    voice.setHold(false);
+    if (cancelling) { setCancelling(false); voice.cancel(); return; }
+    if (wasHold) voice.stop(); // released after holding: send what was said
+    // quick tap: keep listening; it sends by itself after a pause
+  };
+  return (
+    <button
+      type="button"
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onContextMenu={(e) => e.preventDefault()}
+      aria-label={voice.listening ? 'Stop and send' : 'Hold to talk, or tap and speak'}
+      title="Hold to talk, release to send. Or tap once and speak."
+      style={{ touchAction: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
+      className={`relative h-11 w-11 shrink-0 rounded-full inline-flex items-center justify-center transition-all ${voice.listening ? (cancelling ? 'bg-light-outline text-white' : 'bg-light-error text-white scale-125') : 'border border-light-outline-variant text-light-primary hover:bg-light-surface-container'}`}
+    >
+      {voice.listening && !cancelling && <span className="absolute inset-0 rounded-full bg-light-error/40 animate-ping" />}
+      <Mic className="relative w-4 h-4" />
+    </button>
+  );
 }
 
 /** The chat itself. Shared by the AI Assistant page and the floating chat button (same conversation). */
-export function AiChat({ compact = false, onCreditsChange }) {
+export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState(loadChat);
   const [asking, setAsking] = useState(false);
@@ -332,7 +407,16 @@ export function AiChat({ compact = false, onCreditsChange }) {
     }
   };
   const clear = () => setMessages([INTRO]);
-  const voice = useVoice({ onInterim: (t) => setPrompt(t), onFinal: (t) => ask(t) });
+  // Text spoken on the floating button (long press) is sent once the chat opens.
+  const askedRef = useRef(null);
+  useEffect(() => {
+    if (autoAsk?.text && askedRef.current !== autoAsk.id) {
+      askedRef.current = autoAsk.id;
+      ask(autoAsk.text);
+    }
+  }, [autoAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { company: co } = useAuth();
+  const voice = useVoice({ onInterim: (t) => setPrompt(t), onFinal: (t) => ask(t), lang: co?.ai_voice_language });
 
   // Morning summary: once a day, the first time the chat opens.
   useEffect(() => {
@@ -470,18 +554,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
         >
           {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
         </button>
-        {voice.supported && (
-          <button
-            type="button"
-            onClick={voice.listening ? voice.stop : voice.start}
-            aria-label={voice.listening ? 'Stop listening' : 'Speak your message'}
-            title="Tap and speak — it is sent to the AI when you stop"
-            className={`relative h-11 w-11 shrink-0 rounded-full inline-flex items-center justify-center transition-colors ${voice.listening ? 'bg-light-error text-white' : 'border border-light-outline-variant text-light-primary hover:bg-light-surface-container'}`}
-          >
-            {voice.listening && <span className="absolute inset-0 rounded-full bg-light-error/40 animate-ping" />}
-            {voice.listening ? <MicOff className="relative w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          </button>
-        )}
+        {voice.supported && <MicButton voice={voice} />}
         <input
           type="text"
           value={prompt}
@@ -502,7 +575,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
       </form>
       {(voice.listening || voice.error) && (
         <div className={`px-3 pb-2 -mt-1 text-label-sm ${voice.error ? 'text-light-error' : 'text-light-on-surface-variant'}`}>
-          {voice.error || 'Listening… speak now. It is sent to the AI as soon as you stop.'}
+          {voice.error || (voice.held ? (voice.cancelling ? 'Release to cancel' : 'Listening… release to send · slide away to cancel') : 'Listening… speak now. It is sent to the AI as soon as you stop.')}
         </div>
       )}
       {messages.length > 1 && (

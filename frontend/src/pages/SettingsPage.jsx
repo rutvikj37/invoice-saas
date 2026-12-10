@@ -101,6 +101,7 @@ export function SettingsPage() {
           ].join('\n'),
         tagline: company.tagline || 'TECHNOLOGY SOLUTIONS THAT DELIVER',
         whatsapp_enabled: company.whatsapp_enabled !== undefined ? Boolean(company.whatsapp_enabled) : true,
+        ai_voice_language: company.ai_voice_language || 'auto',
         whatsapp_invoice_template: company.whatsapp_invoice_template || DEFAULT_WHATSAPP_INVOICE_TEMPLATE,
         whatsapp_reminder_template: company.whatsapp_reminder_template || DEFAULT_WHATSAPP_REMINDER_TEMPLATE,
       });
@@ -954,6 +955,18 @@ export function SettingsPage() {
                   {form.whatsapp_enabled ? 'Deep Link Active' : 'Disabled'}
                 </Badge>
               </div>
+
+              <label className="flex flex-col gap-1 text-[13px] font-medium text-light-on-surface max-w-md">
+                <span>AI voice language (mic in Ask AI)</span>
+                <select value={form.ai_voice_language || 'auto'} onChange={(e) => setForm({ ...form, ai_voice_language: e.target.value })} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface text-[13px]">
+                  <option value="auto">Same as the phone / browser language</option>
+                  <option value="gu">ગુજરાતી — Gujarati</option>
+                  <option value="hi">हिंदी — Hindi (also Hinglish)</option>
+                  <option value="mr">मराठी — Marathi</option>
+                  <option value="en">English (India)</option>
+                </select>
+                <span className="text-[11.5px] font-normal text-light-outline">Pick the language you speak. Many phones are set to English even when owners speak Gujarati or Hindi.</span>
+              </label>
 
               <label className="flex items-center gap-2.5 text-[13px] font-medium text-light-on-surface cursor-pointer">
                 <input

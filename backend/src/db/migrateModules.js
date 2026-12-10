@@ -32,6 +32,9 @@ export async function ensureModulesSchema() {
   if (si.get('doc_type') && !si.get('doc_type').includes("'SALES_ORDER'")) {
     await query(`ALTER TABLE sales_invoices MODIFY COLUMN doc_type ENUM(${SALES_DOC_ENUM.map((v) => `'${v}'`).join(', ')}) NOT NULL DEFAULT 'TAX_INVOICE'`);
   }
+  await addColumns('companies', [
+    ['ai_voice_language', "ADD COLUMN ai_voice_language VARCHAR(8) NOT NULL DEFAULT 'auto'"],
+  ]);
   await addColumns('expenses', [
     ['reverse_charge', 'ADD COLUMN reverse_charge TINYINT(1) NOT NULL DEFAULT 0'],
   ]);
