@@ -106,7 +106,11 @@ test('buildTallyPrimeXml emits balanced Tally Prime voucher XML with GSTIN and r
   });
 
   assert.ok(xml.includes('<ENVELOPE>'));
-  assert.ok(xml.includes('<SVCURRENTCOMPANY>TechX Solutions Pvt Ltd</SVCURRENTCOMPANY>'));
+  assert.ok(xml.includes('TechX Solutions Pvt Ltd'));
+  assert.ok(xml.includes('<LEDGER NAME="Acme &amp; Co">'), 'party ledger master is created');
+  assert.ok(xml.includes('<PARENT>Sundry Debtors</PARENT>'));
+  assert.ok(xml.includes('<GSTDUTYHEAD>Integrated Tax</GSTDUTYHEAD>'));
+  assert.ok(xml.includes('<BILLTYPE>New Ref</BILLTYPE>'));
   assert.ok(xml.includes('<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'));
   assert.ok(xml.includes('<PARTYGSTIN>27AABCA1111B1Z2</PARTYGSTIN>'));
   assert.ok(xml.includes('<LEDGERNAME>Acme &amp; Co</LEDGERNAME>'));
@@ -156,4 +160,41 @@ test('buildTallyPrimeXml balances TDS and TCS ledgers against net party amount',
   assert.ok(xml.includes('-10918.00'));
   assert.ok(xml.includes('<LEDGERNAME>TDS Payable</LEDGERNAME>'));
   assert.ok(xml.includes('<AMOUNT>5400.00</AMOUNT>'));
+});
+
+/** Sum of ledger amounts in each voucher (bill allocations excluded) must be zero. */
+function voucherSums(xml) {
+  return [...xml.matchAll(/<VOUCHER [\s\S]*?<\/VOUCHER>/g)].map((m) => {
+    const body = m[0].replace(/<BILLALLOCATIONS\.LIST>[\s\S]*?<\/BILLALLOCATIONS\.LIST>/g, '');
+    const amts = [...body.matchAll(/<ALLLEDGERENTRIES\.LIST>[\s\S]*?<AMOUNT>(-?[\d.]+)<\/AMOUNT>/g)].map((a) => Number(a[1]));
+    return Math.round(amts.reduce((x, y) => x + y, 0) * 100) / 100;
+  });
+}
+
+test('buildTallyPrimeXml adds receipts, payments and expenses as balanced vouchers with their ledgers', () => {
+  const xml = buildTallyPrimeXml({
+    company: { name: 'TechX' },
+    sales: [{ doc_type: 'TAX_INVOICE', invoice_number: 'INV-1', invoice_date: '2026-12-01', party_name: 'Client Ltd', taxable_total: 1000, cgst_total: 90, sgst_total: 90, igst_total: 0, round_off: 0, grand_total: 1180 }],
+    payments: [
+      { id: 7, direction: 'INCOMING', party_name: 'Client Ltd', payment_date: '2026-12-05', amount: 1180, payment_mode: 'UPI', invoice_number: 'INV-1', account_name: 'HDFC Current' },
+      { id: 8, direction: 'OUTGOING', party_name: 'Steel Co', payment_date: '2026-12-06', amount: 500, payment_mode: 'CASH' },
+    ],
+    expenses: [
+      { id: 3, category: 'Rent', vendor_name: 'Landlord', expense_date: '2026-12-02', taxable_amount: 10000, cgst_amount: 900, sgst_amount: 900, igst_amount: 0, total_amount: 11800, payment_mode: 'NEFT_RTGS', itc_eligible: 1 },
+      { id: 4, category: 'Food', vendor_name: 'Cafe', expense_date: '2026-12-02', taxable_amount: 100, cgst_amount: 2.5, sgst_amount: 2.5, igst_amount: 0, total_amount: 105, payment_mode: 'CASH', itc_eligible: 0 },
+    ],
+    accounts: [{ name: 'HDFC Current', kind: 'BANK' }],
+  });
+  assert.deepEqual(voucherSums(xml), [0, 0, 0, 0, 0]);
+  assert.ok(xml.includes('<VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>'));
+  assert.ok(xml.includes('<BILLTYPE>Agst Ref</BILLTYPE>'));
+  assert.ok(xml.includes('<LEDGER NAME="HDFC Current">'));
+  assert.ok(xml.includes('<LEDGER NAME="Rent Expenses">'));
+  assert.ok(xml.includes('<LEDGER NAME="Steel Co">') && xml.includes('<PARENT>Sundry Creditors</PARENT>'));
+  assert.ok(xml.includes('<LEDGER NAME="Cash">'));
+  assert.ok(!xml.includes('SVCURRENTCOMPANY'));
+  // Food expense without ITC books the whole 105 to the expense head.
+  assert.ok(xml.includes('<LEDGERNAME>Food Expenses</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-105.00</AMOUNT>'));
+  const mastersOnly = buildTallyPrimeXml({ sales: [{ party_name: 'A', invoice_number: '1', grand_total: 1 }], part: 'masters' });
+  assert.ok(mastersOnly.includes('<REPORTNAME>All Masters</REPORTNAME>') && !mastersOnly.includes('<VOUCHER '));
 });

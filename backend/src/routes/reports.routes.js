@@ -8,6 +8,10 @@ import { REPORT_CATALOG, reportsToCsv, runBusinessReport } from '../services/bus
 import { parseGstr2bInput, reconcileGstr2bWithPurchases } from '../services/gstr2bService.js';
 import { sendReportEmail } from '../services/mailService.js';
 import { buildTallyPrimeXml } from '../services/tallyXmlService.js';
+import { buildGstr1Json, checkGstr1 } from '../services/gstr1Service.js';
+import { logAudit } from '../services/auditService.js';
+import { getStateName, validateGstin } from '../services/gstEngine.js';
+import { verifyGstinChecksum } from '../services/gstValidationService.js';
 import { buildBulkEinvoiceIrnJson } from '../services/einvoiceService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
 import { loadRenderableInvoice } from '../services/salesDocumentService.js';
@@ -354,161 +358,54 @@ router.get('/gstr1', async (req, res, next) => {
   }
 });
 
+/** Finalized GST documents of the period with their lines, plus every issued / cancelled number (Table 13). */
+async function loadGstr1Data(cid, period) {
+  const invoices = await query(
+    `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
+     FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+     WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+       AND si.invoice_date BETWEEN ? AND ?
+     ORDER BY si.invoice_date ASC, si.id ASC`,
+    [cid, period.from, period.to]
+  );
+  const items = await query(
+    `SELECT sii.* FROM sales_invoice_items sii JOIN sales_invoices si ON si.id = sii.invoice_id
+     WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
+       AND si.invoice_date BETWEEN ? AND ?`,
+    [cid, period.from, period.to]
+  );
+  const allDocs = await query(
+    `SELECT doc_type, invoice_number, status FROM sales_invoices
+     WHERE company_id = ? AND status IN ('FINALIZED', 'CANCELLED') AND doc_type NOT IN (${NON_GST_RETURN_SQL})
+       AND invoice_date BETWEEN ? AND ?`,
+    [cid, period.from, period.to]
+  );
+  return { invoices, items, allDocs };
+}
+
 router.get('/gstr1/json', async (req, res, next) => {
   try {
-    const cid = req.company.id;
     const period = gstPeriod(req);
-    const invoices = await query(
-      `SELECT si.*, p.gstin AS party_gstin, p.name AS party_name
-       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
-         AND si.invoice_date BETWEEN ? AND ?
-       ORDER BY si.invoice_date ASC`,
-      [cid, period.from, period.to]
-    );
-    const allItems = await query(
-      `SELECT sii.*, si.invoice_number
-       FROM sales_invoice_items sii
-       JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type NOT IN (${NON_GST_RETURN_SQL})
-         AND si.invoice_date BETWEEN ? AND ?`,
-      [cid, period.from, period.to]
-    );
-    const itemsByInv = new Map();
-    for (const it of allItems) {
-      if (!itemsByInv.has(it.invoice_id)) itemsByInv.set(it.invoice_id, []);
-      itemsByInv.get(it.invoice_id).push(it);
-    }
-
-    const b2bMap = new Map();
-    const b2csMap = new Map();
-    const expList = [];
-    const nilMap = new Map();
-    const cdnrMap = new Map();
-    const hsnMap = new Map();
-    const b2clMap = new Map();
-
-    for (const inv of invoices) {
-      const invItems = itemsByInv.get(inv.id) || [];
-      const itemPayload = invItems.map((it, i) => ({
-        num: i + 1,
-        itm_det: {
-          txval: Number(it.taxable_amount || 0),
-          rt: Number(it.gst_rate || 0),
-          camt: Number(it.cgst_amount || 0),
-          samt: Number(it.sgst_amount || 0),
-          iamt: Number(it.igst_amount || 0),
-          csamt: 0,
-        },
-      }));
-
-      for (const it of invItems) {
-        const key = `${it.hsn_sac || '9983'}::${it.unit || 'NOS'}::${Number(it.gst_rate || 0)}`;
-        const prev = hsnMap.get(key) || {
-          hsn_sc: it.hsn_sac || '9983',
-          uqc: String(it.unit || 'NOS').toUpperCase().slice(0, 3),
-          rt: Number(it.gst_rate || 0),
-          qty: 0,
-          txval: 0,
-          iamt: 0,
-          camt: 0,
-          samt: 0,
-          val: 0,
-        };
-        const sign = inv.doc_type === 'CREDIT_NOTE' ? -1 : 1;
-        prev.qty += sign * Number(it.qty || 0);
-        prev.txval += sign * Number(it.taxable_amount || 0);
-        prev.iamt += sign * Number(it.igst_amount || 0);
-        prev.camt += sign * Number(it.cgst_amount || 0);
-        prev.samt += sign * Number(it.sgst_amount || 0);
-        prev.val += sign * Number(it.line_total || 0);
-        hsnMap.set(key, prev);
-      }
-
-      if (inv.doc_type === 'BILL_OF_SUPPLY') {
-        const intra = inv.supply_type !== 'INTER_STATE';
-        const sply = `${intra ? 'INTRA' : 'INTR'}${inv.party_gstin ? 'B2B' : 'B2C'}`;
-        const prev = nilMap.get(sply) || { sply_ty: sply, expt_amt: 0, nil_amt: 0, ngsup_amt: 0 };
-        prev.expt_amt += Number(inv.grand_total || 0);
-        nilMap.set(sply, prev);
-      } else if (inv.doc_type === 'EXPORT') {
-        expList.push({
-          exp_typ: 'WOPAY',
-          inv: [{ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload }],
-        });
-      } else if ((inv.doc_type === 'CREDIT_NOTE' || inv.doc_type === 'DEBIT_NOTE') && inv.party_gstin) {
-        const ctin = inv.party_gstin;
-        if (!cdnrMap.has(ctin)) cdnrMap.set(ctin, []);
-        cdnrMap.get(ctin).push({
-          ntty: inv.doc_type === 'CREDIT_NOTE' ? 'C' : 'D',
-          nt_num: inv.invoice_number,
-          nt_dt: fmtGstDate(inv.invoice_date),
-          val: Number(inv.grand_total || 0),
-          pos: String(inv.place_of_supply_code || '27').padStart(2, '0'),
-          itms: itemPayload,
-        });
-      } else if (isB2cl(inv)) {
-        const pos = String(inv.place_of_supply_code || '27').padStart(2, '0');
-        if (!b2clMap.has(pos)) b2clMap.set(pos, []);
-        b2clMap.get(pos).push({ inum: inv.invoice_number, idt: fmtGstDate(inv.invoice_date), val: Number(inv.grand_total || 0), itms: itemPayload });
-      } else if (inv.party_gstin) {
-        const ctin = inv.party_gstin;
-        if (!b2bMap.has(ctin)) b2bMap.set(ctin, []);
-        b2bMap.get(ctin).push({
-          inum: inv.invoice_number,
-          idt: fmtGstDate(inv.invoice_date),
-          val: Number(inv.grand_total || 0),
-          pos: String(inv.place_of_supply_code || '27').padStart(2, '0'),
-          rchrg: 'N',
-          inv_typ: 'R',
-          itms: itemPayload,
-        });
-      } else {
-        // B2C others; credit / debit notes to unregistered customers adjust the same B2CS rows.
-        const sgn = inv.doc_type === 'CREDIT_NOTE' ? -1 : 1;
-        for (const it of invItems) {
-          const pos = String(inv.place_of_supply_code || '27').padStart(2, '0');
-          const rt = Number(it.gst_rate || 0);
-          const k = `${pos}::${rt}::${inv.supply_type}`;
-          const prev = b2csMap.get(k) || {
-            sply_ty: inv.supply_type === 'INTER_STATE' ? 'INTER' : 'INTRA',
-            pos,
-            typ: 'OE',
-            rt,
-            txval: 0,
-            iamt: 0,
-            camt: 0,
-            samt: 0,
-            csamt: 0,
-          };
-          prev.txval = Math.round((prev.txval + sgn * Number(it.taxable_amount || 0)) * 100) / 100;
-          prev.iamt = Math.round((prev.iamt + sgn * Number(it.igst_amount || 0)) * 100) / 100;
-          prev.camt = Math.round((prev.camt + sgn * Number(it.cgst_amount || 0)) * 100) / 100;
-          prev.samt = Math.round((prev.samt + sgn * Number(it.sgst_amount || 0)) * 100) / 100;
-          b2csMap.set(k, prev);
-        }
-      }
-    }
-
-    const { fp } = period;
-    const payload = {
-      gstin: req.company.gstin || '',
-      fp,
-      version: 'GST3.0.4',
-      b2b: Array.from(b2bMap.entries()).map(([ctin, inv]) => ({ ctin, inv })),
-      ...(b2clMap.size ? { b2cl: Array.from(b2clMap.entries()).map(([pos, inv]) => ({ pos, inv })) } : {}),
-      b2cs: Array.from(b2csMap.values()),
-      exp: expList,
-      cdnr: Array.from(cdnrMap.entries()).map(([ctin, nt]) => ({ ctin, nt })),
-      ...(nilMap.size ? { nil: { inv: Array.from(nilMap.values()).map((n) => ({ ...n, expt_amt: Math.round(n.expt_amt * 100) / 100 })) } } : {}),
-      hsn: {
-        data: Array.from(hsnMap.values()).map((h, i) => ({ num: i + 1, ...h })),
-      },
-    };
-
+    const data = await loadGstr1Data(req.company.id, period);
+    const payload = buildGstr1Json({ gstin: req.company.gstin, fp: period.fp, ...data });
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="gstr1-${fp}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="gstr1-${period.fp}.json"`);
     res.send(JSON.stringify(payload, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Pre-filing check: what the GST portal would reject, with where to fix it. */
+router.get('/gstr1/check', async (req, res, next) => {
+  try {
+    const period = gstPeriod(req);
+    const data = await loadGstr1Data(req.company.id, period);
+    res.json({
+      period: { from: period.from, to: period.to, fp: period.fp },
+      documents: data.invoices.length,
+      ...checkGstr1({ companyGstin: req.company.gstin, companyStateCode: req.company.state_code, ...data }),
+    });
   } catch (err) {
     next(err);
   }
@@ -555,6 +452,9 @@ router.post('/business/:key/email', async (req, res, next) => {
   }
 });
 
+/** A YYYY-MM-DD date as a SQL literal (already validated by the regex). */
+const escapeDate = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `'${d}'` : 'NULL');
+
 router.get('/export/tally-xml', async (req, res, next) => {
   try {
     const cid = req.company.id;
@@ -586,15 +486,34 @@ router.get('/export/tally-xml', async (req, res, next) => {
     if (to) { retSql += ` AND pr.return_date <= ?`; retParams.push(to); }
     retSql += ` ORDER BY pr.return_date ASC, pr.id ASC`;
 
-    const [sales, purchases, purchaseReturns] = await Promise.all([
-      type === 'purchases' ? Promise.resolve([]) : query(salesSql, salesParams),
-      type === 'sales' ? Promise.resolve([]) : query(purSql, purParams),
-      type === 'sales' ? Promise.resolve([]) : query(retSql, retParams),
+    const dateFilter = (col) => `${from ? ` AND ${col} >= ${escapeDate(from)}` : ''}${to ? ` AND ${col} <= ${escapeDate(to)}` : ''}`;
+    const paySql = `SELECT pay.*, p.name AS party_name, la.name AS account_name, si.invoice_number, pb.bill_number, pb.vendor_invoice_no
+       FROM payments pay JOIN parties p ON p.id = pay.party_id
+       LEFT JOIN ledger_accounts la ON la.id = pay.account_id AND la.company_id = pay.company_id
+       LEFT JOIN sales_invoices si ON si.id = pay.sales_invoice_id
+       LEFT JOIN purchase_bills pb ON pb.id = pay.purchase_bill_id
+       WHERE pay.company_id = ?${dateFilter('pay.payment_date')} ORDER BY pay.payment_date, pay.id`;
+    const expSql = `SELECT e.*, la.name AS account_name FROM expenses e
+       LEFT JOIN ledger_accounts la ON la.id = e.account_id AND la.company_id = e.company_id
+       WHERE e.company_id = ?${dateFilter('e.expense_date')} ORDER BY e.expense_date, e.id`;
+    const wantSales = ['all', 'sales'].includes(type);
+    const wantPurchases = ['all', 'purchases'].includes(type);
+    const wantMoney = ['all', 'payments'].includes(type);
+
+    const [sales, purchases, purchaseReturns, payments, expenses, parties, accounts] = await Promise.all([
+      wantSales ? query(salesSql, salesParams) : [],
+      wantPurchases ? query(purSql, purParams) : [],
+      wantPurchases ? query(retSql, retParams) : [],
+      wantMoney ? query(paySql, [cid]) : [],
+      wantMoney ? query(expSql, [cid]) : [],
+      query(`SELECT name, gstin, state_name, billing_address FROM parties WHERE company_id = ?`, [cid]),
+      query(`SELECT name, kind, account_no FROM ledger_accounts WHERE company_id = ? AND active = 1`, [cid]).catch(() => []),
     ]);
 
-    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases, purchaseReturns });
+    const part = ['masters', 'vouchers'].includes(req.query.part) ? req.query.part : 'all';
+    const xml = buildTallyPrimeXml({ company: req.company, sales, purchases, purchaseReturns, payments, expenses, parties, accounts, part });
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="techx-tally-prime-${type}.xml"`);
+    res.setHeader('Content-Disposition', `attachment; filename="techx-tally-${part === 'all' ? type : part}${from ? `-${from}` : ''}${to ? `-to-${to}` : ''}.xml"`);
     res.send(xml);
   } catch (err) {
     next(err);
@@ -778,8 +697,43 @@ router.post('/gstr2b/reconcile', uploadGstr2b.single('file'), async (req, res, n
     sql += ` ORDER BY pb.bill_date DESC, pb.id DESC`;
 
     const purchaseBills = await query(sql, params);
-    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills);
+    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills, { periodTo: toDate });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** One-click fixes suggested by the 2B reconciliation: correct a bill's supplier invoice number or a supplier's GSTIN. */
+router.post('/gstr2b/apply-fix', requirePermission('purchases.write'), async (req, res, next) => {
+  try {
+    const { type, billId, partyId } = req.body || {};
+    const value = String(req.body?.value || '').trim();
+    const cid = req.company.id;
+    if (type === 'SET_INVOICE_NO') {
+      if (!value || value.length > 50) return res.status(400).json({ error: 'Invoice number must be 1–50 characters.' });
+      const [bill] = await query(`SELECT id, vendor_id, vendor_invoice_no, bill_number FROM purchase_bills WHERE id = ? AND company_id = ?`, [billId, cid]);
+      if (!bill) return res.status(404).json({ error: 'Purchase bill not found.' });
+      const dup = await query(
+        `SELECT bill_number FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND id <> ? AND UPPER(vendor_invoice_no) = UPPER(?) LIMIT 1`,
+        [cid, bill.vendor_id, bill.id, value]
+      );
+      if (dup.length) return res.status(409).json({ error: `Bill ${dup[0].bill_number} already uses supplier invoice ${value}.` });
+      await query(`UPDATE purchase_bills SET vendor_invoice_no = ? WHERE id = ? AND company_id = ?`, [value, bill.id, cid]);
+      await logAudit({ companyId: cid, userId: req.user.id, actorName: req.user.full_name, entityType: 'PURCHASE_BILL', entityId: bill.id, action: 'GSTR2B_FIX_INVOICE_NO', details: { from: bill.vendor_invoice_no, to: value } });
+      return res.json({ ok: true, message: `${bill.bill_number}: supplier invoice no. changed to ${value}.` });
+    }
+    if (type === 'SET_VENDOR_GSTIN') {
+      const g = value.toUpperCase();
+      const v = validateGstin(g);
+      if (!v.valid || !verifyGstinChecksum(g)) return res.status(400).json({ error: `${g} is not a valid GSTIN.` });
+      const [party] = await query(`SELECT id, name, gstin FROM parties WHERE id = ? AND company_id = ?`, [partyId, cid]);
+      if (!party) return res.status(404).json({ error: 'Supplier not found.' });
+      await query(`UPDATE parties SET gstin = ?, state_code = ?, state_name = ? WHERE id = ? AND company_id = ?`, [g, v.stateCode, getStateName(v.stateCode), party.id, cid]);
+      await logAudit({ companyId: cid, userId: req.user.id, actorName: req.user.full_name, entityType: 'PARTY', entityId: party.id, action: 'GSTR2B_FIX_GSTIN', details: { from: party.gstin, to: g } });
+      return res.json({ ok: true, message: `${party.name}: GSTIN updated to ${g}.` });
+    }
+    return res.status(400).json({ error: 'Unknown fix.' });
   } catch (err) {
     next(err);
   }

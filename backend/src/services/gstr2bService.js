@@ -200,10 +200,69 @@ export function parseGstr2bJsonObject(parsed) {
   return out;
 }
 
+const itcOf = (cg, sg, ig) => round2(Number(cg || 0) + Number(sg || 0) + Number(ig || 0));
+/** "INV-0012", "inv/12", "12" all become "12". */
+const digitsKey = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, '');
+const dayDiff = (a, b) => {
+  const da = Date.parse(String(a || '').slice(0, 10));
+  const db = Date.parse(String(b || '').slice(0, 10));
+  return Number.isNaN(da) || Number.isNaN(db) ? Infinity : Math.abs(da - db) / 86400000;
+};
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Plain-language next step (and a safe one-click fix where there is one) for each row. */
+function suggestionFor(row, { r, book, periodTo }) {
+  switch (row.status) {
+    case 'MATCHED':
+      return { text: 'Matches. ITC can be claimed.' };
+    case 'PROBABLE_MATCH':
+      if (row.matchReason === 'GSTIN_DIFFERENT') {
+        return {
+          text: `Same invoice, but your supplier's GSTIN in books is ${book.vendor_gstin || 'blank'} and the supplier filed under ${row.gstin}. Update the supplier GSTIN so ITC matches.`,
+          action: book.vendor_id ? { type: 'SET_VENDOR_GSTIN', partyId: book.vendor_id, value: row.gstin, label: 'Update supplier GSTIN' } : null,
+        };
+      }
+      return {
+        text:
+          row.matchReason === 'INVOICE_NO_FORMAT'
+            ? `Same bill, number typed differently: books "${book.vendor_invoice_no}", supplier filed "${r.invoiceNumber}".`
+            : `Same supplier, amount and date, but a different number: books "${book.vendor_invoice_no}", supplier filed "${r.invoiceNumber}". Check it is the same bill.`,
+        action: { type: 'SET_INVOICE_NO', billId: book.id, value: r.invoiceNumber, label: 'Use 2B invoice number' },
+      };
+    case 'AMOUNT_MISMATCH': {
+      const headClash = (row.twoBIgst > 0) !== (row.bookIgst > 0) && (row.twoBIgst > 0 || row.bookIgst > 0);
+      if (headClash) {
+        return { text: `Supplier charged ${row.twoBIgst > 0 ? 'IGST' : 'CGST + SGST'} but your bill has ${row.bookIgst > 0 ? 'IGST' : 'CGST + SGST'}. The place of supply differs; correct your bill or ask the supplier to amend.` };
+      }
+      if (row.bookItc > row.twoBItc) {
+        return { text: `Supplier reported ${inr(row.bookItc - row.twoBItc)} less tax than your bill. Claim only ${inr(row.twoBItc)} this month, or ask the supplier to amend their GSTR-1.` };
+      }
+      return { text: `Supplier filed ${inr(row.twoBItc - row.bookItc)} more tax than your bill. Check the bill entry (rate, quantity, missing line) and edit it.` };
+    }
+    case 'MISSING_IN_BOOKS':
+      return {
+        text: `Supplier filed this bill but it is not in your purchases. Record it to claim ${inr(row.twoBItc)} ITC (or ignore if it is not your purchase).`,
+        action: { type: 'RECORD_BILL', link: '/purchases/manual', label: 'Record bill' },
+      };
+    case 'MISSING_IN_2B': {
+      const late = periodTo && dayDiff(row.invoiceDate, periodTo) <= 20;
+      return {
+        text: late
+          ? `Dated near the period end; the supplier may report it next month. Check next month's 2B before claiming ${inr(row.bookItc)}.`
+          : `Supplier has not reported this bill. Hold ${inr(row.bookItc)} ITC and follow up with ${row.supplierName || 'the supplier'} to file their GSTR-1.`,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 /**
  * Reconciles GSTR-2B supplier invoices against approved company purchase_bills.
+ * Exact match on GSTIN + invoice number, then a second pass for probable matches
+ * (number typed differently, same amount and date, or a wrong supplier GSTIN).
  */
-export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = []) {
+export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = [], { periodTo = null } = {}) {
   const booksByKey = new Map();
   const matchedBookIds = new Set();
 
@@ -217,75 +276,123 @@ export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = []
   }
 
   const results = [];
+  const unmatched2b = [];
   let itcIn2b = 0;
   let itcInBooks = 0;
   let itcAtRisk = 0;
 
-  for (const r of gstr2bRows) {
-    const gstin = String(r.gstin || '').trim().toUpperCase();
-    const invKey = normalizeInv(r.invoiceNumber || '');
-    const key = `${gstin}|${invKey}`;
-    const candidates = booksByKey.get(key) || [];
-    const book = candidates.find((c) => !matchedBookIds.has(c.id)) || null;
-
-    const rItc = round2(Number(r.cgst || 0) + Number(r.sgst || 0) + Number(r.igst || 0));
-    itcIn2b = round2(itcIn2b + rItc);
-
-    if (!book) {
-      itcAtRisk = round2(itcAtRisk + rItc);
-      results.push({
-        status: 'MISSING_IN_BOOKS',
-        gstin,
-        supplierName: r.supplierName,
-        invoiceNumber: r.invoiceNumber,
-        invoiceDate: r.invoiceDate || '',
-        twoBTaxable: round2(r.taxable),
-        twoBItc: rItc,
-        twoBTotal: round2(r.grandTotal),
-        bookBillNumber: null,
-        bookTaxable: 0,
-        bookItc: 0,
-        bookTotal: 0,
-        itcVariance: rItc,
-      });
-      continue;
-    }
-
-    matchedBookIds.add(book.id);
-    const bItc = round2(Number(book.cgst_total || 0) + Number(book.sgst_total || 0) + Number(book.igst_total || 0));
-    const bTaxable = round2(Number(book.taxable_total || 0));
-    const bTotal = round2(Number(book.grand_total || 0));
-    const itcDiff = round2(Math.abs(rItc - bItc));
-    const taxableDiff = round2(Math.abs(Number(r.taxable || 0) - bTaxable));
-    const status = itcDiff <= 2.0 && taxableDiff <= 2.0 ? 'MATCHED' : 'AMOUNT_MISMATCH';
-
-    if (status === 'AMOUNT_MISMATCH') {
-      itcAtRisk = round2(itcAtRisk + itcDiff);
-    }
-
-    results.push({
+  const pairRow = (r, book, status, extra = {}) => {
+    const rItc = itcOf(r.cgst, r.sgst, r.igst);
+    const bItc = itcOf(book.cgst_total, book.sgst_total, book.igst_total);
+    const row = {
       status,
-      gstin,
+      ...extra,
+      gstin: String(r.gstin || '').trim().toUpperCase(),
       supplierName: r.supplierName || book.vendor_name,
       invoiceNumber: r.invoiceNumber || book.vendor_invoice_no,
       invoiceDate: r.invoiceDate || String(book.bill_date || '').slice(0, 10),
       twoBTaxable: round2(r.taxable),
       twoBItc: rItc,
+      twoBIgst: round2(r.igst),
       twoBTotal: round2(r.grandTotal),
+      bookBillId: book.id,
       bookBillNumber: book.bill_number,
-      bookTaxable: bTaxable,
+      bookInvoiceNumber: book.vendor_invoice_no,
+      bookTaxable: round2(Number(book.taxable_total || 0)),
       bookItc: bItc,
-      bookTotal: bTotal,
+      bookIgst: round2(book.igst_total),
+      bookTotal: round2(Number(book.grand_total || 0)),
       itcVariance: round2(bItc - rItc),
-    });
+    };
+    row.suggestion = suggestionFor(row, { r, book, periodTo });
+    results.push(row);
+    return row;
+  };
+
+  // Pass 1: exact GSTIN + invoice number.
+  for (const r of gstr2bRows) {
+    const gstin = String(r.gstin || '').trim().toUpperCase();
+    const key = `${gstin}|${normalizeInv(r.invoiceNumber || '')}`;
+    const book = (booksByKey.get(key) || []).find((c) => !matchedBookIds.has(c.id)) || null;
+    const rItc = itcOf(r.cgst, r.sgst, r.igst);
+    itcIn2b = round2(itcIn2b + rItc);
+    if (!book) {
+      unmatched2b.push(r);
+      continue;
+    }
+    matchedBookIds.add(book.id);
+    const bItc = itcOf(book.cgst_total, book.sgst_total, book.igst_total);
+    const itcDiff = round2(Math.abs(rItc - bItc));
+    const taxableDiff = round2(Math.abs(Number(r.taxable || 0) - Number(book.taxable_total || 0)));
+    const headSame = (Number(r.igst || 0) > 0) === (Number(book.igst_total || 0) > 0) || (rItc === 0 && bItc === 0);
+    const status = itcDiff <= 2.0 && taxableDiff <= 2.0 && headSame ? 'MATCHED' : 'AMOUNT_MISMATCH';
+    if (status === 'AMOUNT_MISMATCH') itcAtRisk = round2(itcAtRisk + (itcDiff || rItc));
+    pairRow(r, book, status);
+  }
+
+  // Pass 2: probable matches among what is left.
+  const leftBooks = () => purchaseBills.filter((b) => !matchedBookIds.has(b.id));
+  const stillMissing = [];
+  for (const r of unmatched2b) {
+    const gstin = String(r.gstin || '').trim().toUpperCase();
+    const rItc = itcOf(r.cgst, r.sgst, r.igst);
+    const sameAmount = (b) => Math.abs(Number(r.taxable || 0) - Number(b.taxable_total || 0)) <= 2 && Math.abs(rItc - itcOf(b.cgst_total, b.sgst_total, b.igst_total)) <= 2;
+    const pool = leftBooks();
+    const sameGstin = pool.filter((b) => String(b.vendor_gstin || '').trim().toUpperCase() === gstin);
+    const dk = digitsKey(r.invoiceNumber);
+    let book = null;
+    let reason = null;
+    if (dk) {
+      book = sameGstin.find((b) => digitsKey(b.vendor_invoice_no) === dk) || null;
+      if (book) reason = 'INVOICE_NO_FORMAT';
+    }
+    if (!book) {
+      book = sameGstin.find((b) => sameAmount(b) && dayDiff(b.bill_date, r.invoiceDate) <= 5) || null;
+      if (book) reason = 'INVOICE_NO_DIFFERENT';
+    }
+    if (!book) {
+      const ik = normalizeInv(r.invoiceNumber);
+      book = pool.find((b) => ik && normalizeInv(b.vendor_invoice_no) === ik && sameAmount(b)) || null;
+      if (book) reason = 'GSTIN_DIFFERENT';
+    }
+    if (!book) {
+      stillMissing.push(r);
+      continue;
+    }
+    matchedBookIds.add(book.id);
+    const row = pairRow(r, book, 'PROBABLE_MATCH', { matchReason: reason });
+    itcAtRisk = round2(itcAtRisk + Math.abs(row.itcVariance));
+  }
+
+  for (const r of stillMissing) {
+    const rItc = itcOf(r.cgst, r.sgst, r.igst);
+    itcAtRisk = round2(itcAtRisk + rItc);
+    const row = {
+      status: 'MISSING_IN_BOOKS',
+      gstin: String(r.gstin || '').trim().toUpperCase(),
+      supplierName: r.supplierName,
+      invoiceNumber: r.invoiceNumber,
+      invoiceDate: r.invoiceDate || '',
+      twoBTaxable: round2(r.taxable),
+      twoBItc: rItc,
+      twoBIgst: round2(r.igst),
+      twoBTotal: round2(r.grandTotal),
+      bookBillNumber: null,
+      bookTaxable: 0,
+      bookItc: 0,
+      bookTotal: 0,
+      itcVariance: rItc,
+    };
+    row.suggestion = suggestionFor(row, { r, periodTo });
+    results.push(row);
   }
 
   for (const b of purchaseBills) {
-    const bItc = round2(Number(b.cgst_total || 0) + Number(b.sgst_total || 0) + Number(b.igst_total || 0));
+    const bItc = itcOf(b.cgst_total, b.sgst_total, b.igst_total);
     itcInBooks = round2(itcInBooks + bItc);
     if (matchedBookIds.has(b.id)) continue;
     itcAtRisk = round2(itcAtRisk + bItc);
-    results.push({
+    const row = {
       status: 'MISSING_IN_2B',
       gstin: String(b.vendor_gstin || '').trim().toUpperCase(),
       supplierName: b.vendor_name,
@@ -294,21 +401,26 @@ export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = []
       twoBTaxable: 0,
       twoBItc: 0,
       twoBTotal: 0,
+      bookBillId: b.id,
       bookBillNumber: b.bill_number,
       bookTaxable: round2(Number(b.taxable_total || 0)),
       bookItc: bItc,
       bookTotal: round2(Number(b.grand_total || 0)),
       itcVariance: bItc,
-    });
+    };
+    row.suggestion = suggestionFor(row, { book: b, periodTo });
+    results.push(row);
   }
 
+  const count = (st) => results.filter((r) => r.status === st).length;
   const summary = {
     total2bCount: gstr2bRows.length,
     totalBooksCount: purchaseBills.length,
-    matchedCount: results.filter((r) => r.status === 'MATCHED').length,
-    mismatchCount: results.filter((r) => r.status === 'AMOUNT_MISMATCH').length,
-    missingInBooksCount: results.filter((r) => r.status === 'MISSING_IN_BOOKS').length,
-    missingIn2bCount: results.filter((r) => r.status === 'MISSING_IN_2B').length,
+    matchedCount: count('MATCHED'),
+    probableCount: count('PROBABLE_MATCH'),
+    mismatchCount: count('AMOUNT_MISMATCH'),
+    missingInBooksCount: count('MISSING_IN_BOOKS'),
+    missingIn2bCount: count('MISSING_IN_2B'),
     itcIn2b,
     itcInBooks,
     itcAtRisk,

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Download, FileCode2, FileJson, FileUp, Info } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, CheckCircle2, Download, FileCode2, FileJson, FileUp, Info, XCircle } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
@@ -29,6 +29,26 @@ function GstReports({ initialTab = 'GSTR1' }) {
   const [g2bBusy, setG2bBusy] = useState(false);
   const [g2bErr, setG2bErr] = useState('');
   const [g2bResult, setG2bResult] = useState(null);
+  const [fixBusy, setFixBusy] = useState(null);
+  const applyFix = async (row, idx) => {
+    const a = row.suggestion?.action;
+    if (!a) return;
+    const what = a.type === 'SET_INVOICE_NO' ? `Change supplier invoice no. on ${row.bookBillNumber} from "${row.bookInvoiceNumber}" to "${a.value}"?` : `Change ${row.supplierName}'s GSTIN to ${a.value}?`;
+    if (!window.confirm(what)) return;
+    setFixBusy(idx);
+    try {
+      const res = await apiRequest('/reports/gstr2b/apply-fix', { method: 'POST', body: a });
+      setG2bResult((prev) => {
+        const rows = prev.rows.map((r) => (r === row ? { ...r, status: 'MATCHED', fixed: true, suggestion: { text: `Fixed: ${res.message}` } } : r));
+        const count = (st) => rows.filter((r) => r.status === st).length;
+        return { ...prev, rows, summary: { ...prev.summary, matchedCount: count('MATCHED'), probableCount: count('PROBABLE_MATCH') } };
+      });
+    } catch (err) {
+      alert(err.message || 'Could not apply the fix.');
+    } finally {
+      setFixBusy(null);
+    }
+  };
   const [g2bFilter, setG2bFilter] = useState('ALL');
   const [zipBusy, setZipBusy] = useState(false);
 
@@ -104,11 +124,11 @@ function GstReports({ initialTab = 'GSTR1' }) {
 
   const exportG2bCsv = () => {
     if (!g2bResult?.rows?.length) return;
-    const header = 'Status,GSTIN,Supplier,Invoice No,Date,2B Taxable,2B ITC,Book Bill #,Book Taxable,Book ITC,ITC Variance\n';
+    const header = 'Status,GSTIN,Supplier,Invoice No,Date,2B Taxable,2B ITC,Book Bill #,Book Taxable,Book ITC,ITC Variance,What to do\n';
     const body = g2bResult.rows
       .map(
         (r) =>
-          `"${r.status}","${r.gstin || ''}","${r.supplierName || ''}","${r.invoiceNumber || ''}","${r.invoiceDate || ''}",${r.twoBTaxable},${r.twoBItc},"${r.bookBillNumber || ''}",${r.bookTaxable},${r.bookItc},${r.itcVariance}`
+          `"${r.status}","${r.gstin || ''}","${r.supplierName || ''}","${r.invoiceNumber || ''}","${r.invoiceDate || ''}",${r.twoBTaxable},${r.twoBItc},"${r.bookBillNumber || ''}",${r.bookTaxable},${r.bookItc},${r.itcVariance},"${String(r.suggestion?.text || '').replace(/"/g, '""')}"`
       )
       .join('\n');
     triggerDownload(header + body, 'techx-gstr2b-reconciliation.csv', 'text/csv;charset=utf-8;');
@@ -118,7 +138,17 @@ function GstReports({ initialTab = 'GSTR1' }) {
   useEffect(() => {
     setData(null);
     apiRequest(`/reports/gstr1?month=${gstMonth}`).then(setData).catch(() => {});
+    setCheck(null);
+    apiRequest(`/reports/gstr1/check?month=${gstMonth}`).then(setCheck).catch(() => {});
   }, [gstMonth]);
+  const [check, setCheck] = useState(null);
+  const [showAllIssues, setShowAllIssues] = useState(false);
+  const fyStart = () => {
+    const d = new Date();
+    const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${y}-04-01`;
+  };
+  const [tally, setTally] = useState({ open: false, from: fyStart(), to: new Date().toISOString().slice(0, 10), type: 'all', busy: false });
 
   const exportCsv = async (type) => {
     const csv = await apiRequest(`/reports/export/csv?type=${type}`, { rawText: true });
@@ -135,9 +165,17 @@ function GstReports({ initialTab = 'GSTR1' }) {
     triggerDownload(jsonText, 'techx-einvoice-irn.json', 'application/json;charset=utf-8;');
   };
 
-  const exportTallyXml = async () => {
-    const xml = await apiRequest('/reports/export/tally-xml', { rawText: true });
-    triggerDownload(xml, 'techx-tally-prime-vouchers.xml', 'application/xml;charset=utf-8;');
+  const exportTallyXml = async (part = 'all') => {
+    setTally((t) => ({ ...t, busy: true }));
+    try {
+      const q = new URLSearchParams({ type: tally.type, part, from: tally.from, to: tally.to });
+      const xml = await apiRequest(`/reports/export/tally-xml?${q}`, { rawText: true });
+      triggerDownload(xml, `tally-${part === 'masters' ? 'ledgers' : tally.type}-${tally.from}-to-${tally.to}.xml`, 'application/xml;charset=utf-8;');
+    } catch (err) {
+      alert(err.message || 'Unable to export Tally XML.');
+    } finally {
+      setTally((t) => ({ ...t, busy: false }));
+    }
   };
 
   const exportInvoicesZip = async () => {
@@ -182,7 +220,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
           <button type="button" onClick={exportEinvoiceJson} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-md">
             <FileJson className="w-4 h-4 text-light-primary" /> e-Invoice (IRN) JSON
           </button>
-          <button type="button" onClick={exportTallyXml} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+          <button type="button" onClick={() => setTally((t) => ({ ...t, open: !t.open }))} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
             <FileCode2 className="w-4 h-4" /> Tally Prime XML
           </button>
           <button
@@ -196,6 +234,41 @@ function GstReports({ initialTab = 'GSTR1' }) {
         </div>
       </div>
 
+      {tally.open && (
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 flex flex-col gap-3">
+          <div>
+            <div className="font-title text-title-md">Export to Tally Prime (for your CA)</div>
+            <p className="text-body-sm text-light-on-surface-variant">
+              One XML file with the ledgers (customers, suppliers, GST, bank / cash, expense heads) and the vouchers (sales, purchases, returns, receipts, payments, expenses) with bill-wise references.
+              In Tally Prime: <strong>Import → Transactions</strong>, pick the file, and choose <em>Ignore duplicates</em> for existing ledgers.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 font-label text-label-sm">From
+              <input type="date" value={tally.from} onChange={(e) => setTally({ ...tally, from: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+            </label>
+            <label className="flex flex-col gap-1 font-label text-label-sm">To
+              <input type="date" value={tally.to} onChange={(e) => setTally({ ...tally, to: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+            </label>
+            <label className="flex flex-col gap-1 font-label text-label-sm">Include
+              <select value={tally.type} onChange={(e) => setTally({ ...tally, type: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+                <option value="all">Everything</option>
+                <option value="sales">Sales &amp; notes only</option>
+                <option value="purchases">Purchases &amp; returns only</option>
+                <option value="payments">Receipts, payments &amp; expenses only</option>
+              </select>
+            </label>
+            <button type="button" disabled={tally.busy} onClick={() => exportTallyXml('all')} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-md disabled:opacity-60">
+              <Download className="w-4 h-4" /> {tally.busy ? 'Preparing…' : 'Download XML'}
+            </button>
+            <button type="button" disabled={tally.busy} onClick={() => exportTallyXml('masters')} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-md border border-light-outline-variant font-label text-label-md disabled:opacity-60">
+              Ledgers only
+            </button>
+          </div>
+          <p className="text-body-sm text-light-on-surface-variant">If Tally says a ledger does not exist, import the <em>Ledgers only</em> file first (Import → Masters), then the full file.</p>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 font-label text-label-md">
           Return period
@@ -204,12 +277,43 @@ function GstReports({ initialTab = 'GSTR1' }) {
         <span className="text-body-sm text-light-on-surface-variant">GSTR-1, GSTR-3B, HSN and the JSON export cover only documents dated in this month.</span>
       </div>
 
-      <div className="p-4 rounded-lg bg-info-container text-on-info-container flex items-start gap-3 text-body-sm">
-        <Info className="w-5 h-5 shrink-0 mt-0.5" />
-        <div>
-          <strong>GSTR-1 / GSTR-3B & Tally Preparation:</strong> Organizes your finalized outward supplies, HSN codes, and approved input tax credit (ITC) for CA review and offline GSTN/Tally import.
+      {check && (
+        <div className={`p-4 rounded-lg border flex flex-col gap-2 text-body-sm ${check.errors ? 'border-light-error/40 bg-light-error/5' : check.warnings ? 'border-warning/40 bg-warning/5' : 'border-success/40 bg-success/5'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-title text-title-sm">
+              {check.errors ? <XCircle className="w-5 h-5 text-light-error" /> : check.warnings ? <AlertTriangle className="w-5 h-5 text-warning" /> : <CheckCircle2 className="w-5 h-5 text-success" />}
+              {check.errors
+                ? `GSTR-1 check: ${check.errors} problem${check.errors > 1 ? 's' : ''} the GST portal will reject`
+                : check.warnings
+                  ? `GSTR-1 check: ready to file, ${check.warnings} thing${check.warnings > 1 ? 's' : ''} to review`
+                  : `GSTR-1 check: no problems in ${check.documents} document${check.documents === 1 ? '' : 's'}. Ready to file.`}
+            </div>
+            <button type="button" onClick={exportGstr1Json} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm">
+              <FileJson className="w-4 h-4" /> {check.errors ? 'Download JSON anyway' : 'Download GSTR-1 JSON'}
+            </button>
+          </div>
+          {check.issues.length > 0 && (
+            <ul className="flex flex-col divide-y divide-light-outline-variant">
+              {(showAllIssues ? check.issues : check.issues.slice(0, 6)).map((i, idx) => (
+                <li key={idx} className="py-2 flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
+                  <span className={`shrink-0 text-label-sm font-semibold ${i.level === 'error' ? 'text-light-error' : 'text-warning'}`}>{i.level === 'error' ? 'Fix' : 'Check'}</span>
+                  <span className="shrink-0 font-mono text-mono-sm sm:w-36 truncate">{i.ref}</span>
+                  <span className="flex-1">
+                    {i.message} <span className="text-light-on-surface-variant">{i.fix}</span>
+                  </span>
+                  {i.link && <Link to={i.link} className="shrink-0 text-light-primary font-label text-label-sm hover:underline">Open →</Link>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {check.issues.length > 6 && (
+            <button type="button" onClick={() => setShowAllIssues((v) => !v)} className="self-start text-light-primary font-label text-label-sm hover:underline">
+              {showAllIssues ? 'Show fewer' : `Show all ${check.issues.length}`}
+            </button>
+          )}
+          <p className="text-light-on-surface-variant">Upload the JSON at gst.gov.in → Returns → GSTR-1 → Prepare offline → Upload. Includes B2B, B2CL, B2CS, credit / debit notes, exports, nil-rated, HSN (B2B and B2C tabs) and Table 13 documents issued.</p>
         </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4">
@@ -525,6 +629,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
                 {[
                   { id: 'ALL', label: `All (${g2bResult.rows.length})` },
                   { id: 'MATCHED', label: `Matched (${g2bResult.summary.matchedCount})` },
+                  { id: 'PROBABLE_MATCH', label: `Probable match (${g2bResult.summary.probableCount || 0})` },
                   { id: 'AMOUNT_MISMATCH', label: `Mismatch (${g2bResult.summary.mismatchCount})` },
                   { id: 'MISSING_IN_BOOKS', label: `Missing in Books (${g2bResult.summary.missingInBooksCount})` },
                   { id: 'MISSING_IN_2B', label: `Missing in 2B (${g2bResult.summary.missingIn2bCount})` },
@@ -555,17 +660,18 @@ function GstReports({ initialTab = 'GSTR1' }) {
                       <th className="p-3 text-right">2B ITC</th>
                       <th className="p-3 text-right">Book ITC</th>
                       <th className="p-3 text-right">Variance</th>
+                      <th className="p-3 min-w-[260px]">What to do</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant">
                     {g2bFilteredRows.length === 0 ? (
-                      <tr><td colSpan={7} className="p-6 text-center text-light-on-surface-variant">No rows match this status.</td></tr>
+                      <tr><td colSpan={8} className="p-6 text-center text-light-on-surface-variant">No rows match this status.</td></tr>
                     ) : (
                       g2bFilteredRows.map((r, i) => (
                         <tr key={i}>
                           <td className="p-3">
-                            <Badge variant={r.status === 'MATCHED' ? 'success' : r.status === 'AMOUNT_MISMATCH' ? 'warning' : 'error'}>
-                              {r.status.replace(/_/g, ' ')}
+                            <Badge variant={r.status === 'MATCHED' ? 'success' : ['AMOUNT_MISMATCH', 'PROBABLE_MATCH'].includes(r.status) ? 'warning' : 'error'}>
+                              {r.fixed ? 'FIXED' : r.status.replace(/_/g, ' ')}
                             </Badge>
                           </td>
                           <td className="p-3">
@@ -577,6 +683,17 @@ function GstReports({ initialTab = 'GSTR1' }) {
                           <td className="p-3 text-right tabular-nums">{formatINR(r.twoBItc)}</td>
                           <td className="p-3 text-right tabular-nums">{formatINR(r.bookItc)}</td>
                           <td className="p-3 text-right tabular-nums font-medium">{formatINR(r.itcVariance)}</td>
+                          <td className="p-3 text-body-sm">
+                            <div className="text-light-on-surface-variant">{r.suggestion?.text}</div>
+                            {r.suggestion?.action?.link && (
+                              <Link to={r.suggestion.action.link} className="inline-block mt-1 text-light-primary font-label text-label-sm hover:underline">{r.suggestion.action.label} →</Link>
+                            )}
+                            {r.suggestion?.action && !r.suggestion.action.link && (
+                              <button type="button" disabled={fixBusy === i} onClick={() => applyFix(r, i)} className="mt-1 h-7 px-2.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-60">
+                                {fixBusy === i ? 'Fixing…' : r.suggestion.action.label}
+                              </button>
+                            )}
+                          </td>
                         </tr>
                       ))
                     )}

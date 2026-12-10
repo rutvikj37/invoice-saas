@@ -14,6 +14,7 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "build:frontend": "npm --prefix frontend run build",
     "test:backend": "npm --prefix backend test",
+    "test:e2e": "npm --prefix e2e test",
     "start": "npm --prefix backend start"
   },
   "dependencies": {

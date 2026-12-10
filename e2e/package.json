@@ -1,0 +1,13 @@
+{
+  "name": "techx-invoice-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests: create invoice, print, manual purchase, GST check. Needs MySQL (see backend .env).",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}
