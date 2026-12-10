@@ -429,7 +429,7 @@ export function AppShell({ children }) {
     <div className="min-h-screen flex bg-light-surface text-light-on-surface">
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 bg-light-surface-container-lowest border-r border-light-outline-variant min-h-screen transition-all duration-150 no-print ${
+        className={`hidden lg:flex flex-col shrink-0 bg-light-surface-container-lowest border-r border-light-outline-variant sticky top-0 h-screen self-start transition-all duration-150 no-print ${
           collapsed ? 'w-16' : 'w-60'
         }`}
       >
