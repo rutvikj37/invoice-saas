@@ -5,6 +5,7 @@ import { apiRequest } from '../api/client.js';
 import { formatINR } from '../utils/format.js';
 import { launchDirectRazorpay } from '../utils/razorpayCheckout.js';
 import { PlanPicker } from '../components/billing/PlanPicker.jsx';
+import { BuyerDetailsFields, validateBuyerDetails } from '../components/billing/BuyerDetailsModal.jsx';
 
 export function PricingCheckoutPage() {
   const navigate = useNavigate();
@@ -15,6 +16,8 @@ export function PricingCheckoutPage() {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState('');
+  const [buyer, setBuyer] = useState({ fullName: '', email: '', phone: '', companyName: '', gstin: '' });
+  const [buyerErrors, setBuyerErrors] = useState({});
   const [searchParams] = useSearchParams();
   const [plans, setPlans] = useState([]);
   const [planCode, setPlanCode] = useState(searchParams.get('plan') || '');
@@ -78,8 +81,15 @@ export function PricingCheckoutPage() {
   const gst = appliedPromo ? Number(appliedPromo.gstAmount) : Number(((subtotal * gstPct) / 100).toFixed(2));
   const total = appliedPromo ? Number(appliedPromo.totalAmount) : Number((subtotal + gst).toFixed(2));
 
-  const startPay = () =>
-    launchDirectRazorpay({ navigate, setBusy, setError, promoCode: appliedPromo?.code || '', planCode: plan.code });
+  const startPay = () => {
+    const { errors, clean } = validateBuyerDetails(buyer);
+    setBuyerErrors(errors);
+    if (Object.keys(errors).length) {
+      setError('Please fill in your details before paying.');
+      return;
+    }
+    launchDirectRazorpay({ navigate, setBusy, setError, prefill: clean, promoCode: appliedPromo?.code || '', planCode: plan.code });
+  };
 
   return (
     <div className="min-h-screen bg-light-surface flex flex-col">
@@ -206,6 +216,14 @@ export function PricingCheckoutPage() {
               </div>
             )}
             {promoError && <div className="text-xs text-red-600">{promoError}</div>}
+          </div>
+
+          <div className="rounded-lg border border-light-outline-variant bg-light-surface p-4 flex flex-col gap-3">
+            <div>
+              <h2 className="font-title text-title-md">Your details</h2>
+              <p className="text-body-sm text-light-on-surface-variant">Your receipt and account activation link will be sent to this email.</p>
+            </div>
+            <BuyerDetailsFields values={buyer} onChange={setBuyer} errors={buyerErrors} disabled={busy} />
           </div>
 
           <button

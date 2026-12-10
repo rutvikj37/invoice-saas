@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BuyerDetailsModal } from '../components/billing/BuyerDetailsModal.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { launchDirectRazorpay, loadRazorpayScript } from '../utils/razorpayCheckout.js';
@@ -88,6 +89,7 @@ export function LandingPage() {
   const userManuallyMutedRef = useRef(false);
   const [rzpBusy, setRzpBusy] = useState(false);
   const [rzpError, setRzpError] = useState('');
+  const [pendingCheckout, setPendingCheckout] = useState(null); // { promoCode, planCode } while asking buyer details
   const [activePromo, setActivePromo] = useState(null);
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState(null);
@@ -136,12 +138,8 @@ export function LandingPage() {
         setShowPromoPopup(false);
       }
       if (buyAfterApply) {
-        launchDirectRazorpay({
-          navigate,
-          setBusy: setRzpBusy,
-          setError: setRzpError,
-          promoCode: res.promo.code,
-        });
+        setRzpError('');
+        setPendingCheckout({ promoCode: res.promo.code, planCode: selPlan?.code || '' });
       } else if (scrollToPricing) {
         document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -159,13 +157,22 @@ export function LandingPage() {
     setPromoInput('');
   };
 
+  // Ask the buyer for their own details first; Razorpay otherwise shows a
+  // contact remembered from an earlier payment on this browser.
   const handleBuyNow = () => {
+    setRzpError('');
+    setPendingCheckout({ promoCode: appliedPromo?.code || '', planCode: selPlan?.code || '' });
+  };
+
+  const startCheckoutWithBuyer = (buyer) => {
+    if (!pendingCheckout) return;
     launchDirectRazorpay({
       navigate,
       setBusy: setRzpBusy,
       setError: setRzpError,
-      promoCode: appliedPromo?.code || '',
-      planCode: selPlan?.code || '',
+      prefill: buyer,
+      promoCode: pendingCheckout.promoCode,
+      planCode: pendingCheckout.planCode,
     });
   };
 
@@ -536,6 +543,13 @@ export function LandingPage() {
     <div
       style={{ fontFamily: 'Inter, system-ui, sans-serif', color: '#0B1B3F', background: '#fff', minHeight: '100vh', position: 'relative', overflowX: 'clip' }}
     >
+      <BuyerDetailsModal
+        open={Boolean(pendingCheckout)}
+        busy={rzpBusy}
+        error={rzpError}
+        onClose={() => setPendingCheckout(null)}
+        onSubmit={startCheckoutWithBuyer}
+      />
       {/* Launch Offer Sticky Countdown Bar */}
       <div
         role="region"

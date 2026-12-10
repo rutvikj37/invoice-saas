@@ -793,27 +793,25 @@ async function fetchRazorpayOrderNotes(orderId) {
   }
 }
 
-export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer = {}, trustedPlanCode = null }) {
-  let resolvedEmail = String(buyer.email || '').trim().toLowerCase();
-  let resolvedPhone = String(buyer.phone || '').trim();
-  if ((!resolvedEmail || !resolvedPhone) && paymentId && env.razorpayKeyId && env.razorpayKeySecret) {
-    try {
-      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
-      const payInfoRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
-        headers: { Authorization: `Basic ${auth}` },
-      });
-      if (payInfoRes.ok) {
-        const payInfo = await payInfoRes.json();
-        if (!resolvedEmail && payInfo.email) resolvedEmail = String(payInfo.email).trim().toLowerCase();
-        if (!resolvedPhone && payInfo.contact) resolvedPhone = String(payInfo.contact).trim();
-      }
-    } catch {
-      // Non-blocking enrichment
-    }
-  }
-
+export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer: buyerIn = {}, trustedPlanCode = null }) {
   // The plan always comes from the Razorpay order (created server-side), never from the browser.
   const orderNotes = await fetchRazorpayOrderNotes(orderId);
+  // Buyer details typed on our checkout form: sent by the browser, and also saved in
+  // the order notes at create-order time (used when the browser didn't send them).
+  const buyer = {
+    ...buyerIn,
+    fullName: buyerIn.fullName || orderNotes.buyerName || '',
+    email: buyerIn.email || orderNotes.buyerEmail || '',
+    phone: buyerIn.phone || orderNotes.buyerPhone || '',
+    companyName: buyerIn.companyName || orderNotes.buyerCompany || '',
+    gstin: buyerIn.gstin || orderNotes.buyerGstin || '',
+  };
+  // Only the email/phone the buyer typed on our site are trusted. Razorpay Checkout
+  // pre-fills the last contact used on that browser, so the payment's email/contact
+  // can belong to a different (earlier) customer — never send activation there.
+  const resolvedEmail = String(buyer.email || '').trim().toLowerCase();
+  const resolvedPhone = String(buyer.phone || '').trim();
+
   const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
   const promoCode = String(buyer.promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
   let discountVal = Number(buyer.discountInr ?? orderNotes.discountInr ?? 0);
@@ -1123,8 +1121,8 @@ router.post('/razorpay/webhook', async (req, res, next) => {
             trustedPlanCode: notes.planCode || null,
             buyer: {
               fullName: notes.buyerName || '',
-              email: notes.buyerEmail || payEntity.email || '',
-              phone: notes.buyerPhone || payEntity.contact || '',
+              email: notes.buyerEmail || '',
+              phone: notes.buyerPhone || '',
               companyName: notes.buyerCompany || '',
               gstin: notes.buyerGstin || '',
               promoCode: notes.promoCode || '',
