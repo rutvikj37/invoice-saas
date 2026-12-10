@@ -253,34 +253,53 @@ export function RemindersCard({ reminders }) {
   );
 }
 
-/** Voice typing via the browser's speech recognition (Chrome / Edge / Safari). */
-const LANGS = [['en-IN', 'EN'], ['hi-IN', 'हिं'], ['gu-IN', 'ગુ']];
-function useVoice(onText) {
+/**
+ * Voice: tap once, speak, and the message goes to the AI by itself when you stop
+ * (like Google voice search). Language follows the device (Hindi / Gujarati /
+ * English-India); Indian English recognition also understands Hinglish.
+ */
+function pickLang() {
+  const langs = (navigator.languages || [navigator.language || '']).map((l) => String(l).toLowerCase());
+  if (langs.some((l) => l.startsWith('gu'))) return 'gu-IN';
+  if (langs.some((l) => l.startsWith('hi'))) return 'hi-IN';
+  return 'en-IN';
+}
+function useVoice({ onInterim, onFinal }) {
   const Rec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
   const [listening, setListening] = useState(false);
-  const [lang, setLang] = useState(() => localStorage.getItem('techx_voice_lang') || 'en-IN');
+  const [error, setError] = useState('');
   const recRef = useRef(null);
+  const textRef = useRef('');
   const start = () => {
-    if (!Rec) return;
+    if (!Rec || listening) return;
+    setError('');
+    textRef.current = '';
     const rec = new Rec();
-    rec.lang = lang;
-    rec.interimResults = false;
+    rec.lang = pickLang();
+    rec.interimResults = true;
+    rec.continuous = false; // stops by itself after a pause
     rec.maxAlternatives = 1;
-    rec.onresult = (e) => onText(Array.from(e.results).map((r) => r[0].transcript).join(' '));
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onresult = (e) => {
+      const t = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim();
+      textRef.current = t;
+      onInterim(t);
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setError('Allow microphone access in your browser to use voice.');
+      else if (e.error === 'no-speech') setError('Didn\u2019t hear anything. Tap the mic and try again.');
+      else if (e.error !== 'aborted') setError('Voice did not work. Please try again.');
+    };
+    rec.onend = () => {
+      setListening(false);
+      const t = textRef.current.trim();
+      if (t) onFinal(t);
+    };
     recRef.current = rec;
     setListening(true);
-    rec.start();
+    try { rec.start(); } catch { setListening(false); }
   };
   const stop = () => recRef.current?.stop();
-  const cycleLang = () => {
-    const i = LANGS.findIndex(([k]) => k === lang);
-    const next = LANGS[(i + 1) % LANGS.length][0];
-    setLang(next);
-    try { localStorage.setItem('techx_voice_lang', next); } catch { /* ignore */ }
-  };
-  return { supported: Boolean(Rec), listening, start, stop, lang, langLabel: (LANGS.find(([k]) => k === lang) || LANGS[0])[1], cycleLang };
+  return { supported: Boolean(Rec), listening, error, start, stop };
 }
 
 /** The chat itself. Shared by the AI Assistant page and the floating chat button (same conversation). */
@@ -289,7 +308,6 @@ export function AiChat({ compact = false, onCreditsChange }) {
   const [messages, setMessages] = useState(loadChat);
   const [asking, setAsking] = useState(false);
   const endRef = useRef(null);
-  const voice = useVoice((t) => setPrompt((p) => (p ? `${p} ${t}` : t)));
 
   useEffect(() => {
     sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-40)));
@@ -314,6 +332,7 @@ export function AiChat({ compact = false, onCreditsChange }) {
     }
   };
   const clear = () => setMessages([INTRO]);
+  const voice = useVoice({ onInterim: (t) => setPrompt(t), onFinal: (t) => ask(t) });
 
   // Morning summary: once a day, the first time the chat opens.
   useEffect(() => {
@@ -452,25 +471,22 @@ export function AiChat({ compact = false, onCreditsChange }) {
           {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
         </button>
         {voice.supported && (
-          <div className="flex items-center shrink-0 rounded-md border border-light-outline-variant overflow-hidden">
-            <button
-              type="button"
-              onClick={voice.listening ? voice.stop : voice.start}
-              aria-label={voice.listening ? 'Stop voice typing' : 'Speak your message'}
-              className={`h-11 w-11 inline-flex items-center justify-center ${voice.listening ? 'bg-light-error text-white animate-pulse' : 'text-light-primary hover:bg-light-surface-container'}`}
-            >
-              {voice.listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-            <button type="button" onClick={voice.cycleLang} aria-label="Voice language" title="Voice language" className="h-11 px-2 border-l border-light-outline-variant text-label-sm text-light-on-surface-variant hover:bg-light-surface-container">
-              {voice.langLabel}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={voice.listening ? voice.stop : voice.start}
+            aria-label={voice.listening ? 'Stop listening' : 'Speak your message'}
+            title="Tap and speak — it is sent to the AI when you stop"
+            className={`relative h-11 w-11 shrink-0 rounded-full inline-flex items-center justify-center transition-colors ${voice.listening ? 'bg-light-error text-white' : 'border border-light-outline-variant text-light-primary hover:bg-light-surface-container'}`}
+          >
+            {voice.listening && <span className="absolute inset-0 rounded-full bg-light-error/40 animate-ping" />}
+            {voice.listening ? <MicOff className="relative w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
         )}
         <input
           type="text"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder={voice.listening ? 'Listening… speak now' : 'Type or tap the mic and speak'}
+          placeholder={voice.listening ? 'Listening… speak now' : 'Type, or tap the mic and speak'}
           aria-label="Message TechX AI"
           className="flex-1 min-w-0 h-11 px-3.5 rounded-md border border-light-outline-variant bg-light-surface text-body-md"
         />
@@ -484,6 +500,11 @@ export function AiChat({ compact = false, onCreditsChange }) {
           {!compact && <span className="hidden sm:inline">Send</span>}
         </button>
       </form>
+      {(voice.listening || voice.error) && (
+        <div className={`px-3 pb-2 -mt-1 text-label-sm ${voice.error ? 'text-light-error' : 'text-light-on-surface-variant'}`}>
+          {voice.error || 'Listening… speak now. It is sent to the AI as soon as you stop.'}
+        </div>
+      )}
       {messages.length > 1 && (
         <button type="button" onClick={clear} className="self-center mb-2 text-label-sm text-light-outline hover:text-light-on-surface">
           Start a new chat
