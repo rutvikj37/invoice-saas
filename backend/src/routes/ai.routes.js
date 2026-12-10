@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany } from '../middleware/auth.js';
 import { answerAssistantQuery } from '../services/assistantService.js';
@@ -119,6 +120,34 @@ const ACTION_LINK = {
   ITEM: () => '/items',
   STOCK: () => '/items/adjustments',
 };
+
+// Voice: audio recorded in the browser → text. The model detects the language itself
+// (Gujarati, Hindi, English or a mix), so users never pick one.
+const voiceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+const voiceCount = new Map(); // companyId:day -> count (simple abuse guard)
+const VOICE_DAILY_LIMIT = Number(process.env.AI_VOICE_DAILY_LIMIT || 150);
+router.post('/transcribe', voiceUpload.single('audio'), async (req, res, next) => {
+  try {
+    if (!env.openaiApiKey) return res.status(503).json({ error: 'Voice is not available right now.' });
+    if (!req.file?.buffer?.length) return res.status(400).json({ error: 'No audio received.' });
+    const k = `${req.company.id}:${todayIST()}`;
+    const used = voiceCount.get(k) || 0;
+    if (used >= VOICE_DAILY_LIMIT) return res.status(429).json({ error: 'Daily voice limit reached. Please type your message.' });
+    voiceCount.set(k, used + 1);
+    const fd = new FormData();
+    const type = req.file.mimetype || 'audio/webm';
+    const ext = type.includes('mp4') ? 'mp4' : type.includes('ogg') ? 'ogg' : type.includes('wav') ? 'wav' : 'webm';
+    fd.append('file', new Blob([req.file.buffer], { type }), `voice.${ext}`);
+    fd.append('model', process.env.AI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe');
+    fd.append('prompt', 'Indian small business owner talking about invoices, GST, payments, expenses, stock and customers. May speak Gujarati, Hindi, Marathi, English or a mix. Amounts in rupees.');
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${env.openaiApiKey}` }, body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return res.status(502).json({ error: 'Could not understand the audio. Please try again.' });
+    res.json({ text: String(j.text || '').trim() });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.post('/agent/chat', async (req, res, next) => {
   try {

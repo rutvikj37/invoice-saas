@@ -254,70 +254,99 @@ export function RemindersCard({ reminders }) {
 }
 
 /**
- * Voice: tap once, speak, and the message goes to the AI by itself when you stop
- * (like Google voice search). Language follows the device (Hindi / Gujarati /
- * English-India); Indian English recognition also understands Hinglish.
+ * Voice: records in the browser and the server turns it into text. The language
+ * (Gujarati, Hindi, English or a mix) is detected automatically — nothing to set.
+ * Hold = keeps recording until release. Quick tap = stops by itself after ~1.5 s of quiet.
  */
-const VOICE_LANGS = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN', mr: 'mr-IN' };
-function pickLang(setting) {
-  if (VOICE_LANGS[setting]) return VOICE_LANGS[setting];
-  const langs = (navigator.languages || [navigator.language || '']).map((l) => String(l).toLowerCase());
-  if (langs.some((l) => l.startsWith('gu'))) return 'gu-IN';
-  if (langs.some((l) => l.startsWith('hi'))) return 'hi-IN';
-  if (langs.some((l) => l.startsWith('mr'))) return 'mr-IN';
-  return 'en-IN';
-}
-export function useVoice({ onInterim, onFinal, lang }) {
-  const Rec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+export function useVoice({ onInterim, onFinal }) {
+  const supported = typeof window !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [error, setError] = useState('');
-  const recRef = useRef(null);
-  const textRef = useRef('');
-  const holdRef = useRef(false); // true while the button is held down
-  const silence = useRef(null);
-  // Quick tap: stop after a short pause. Holding: keep listening until release.
-  const armSilence = (ms) => {
-    clearTimeout(silence.current);
-    silence.current = setTimeout(() => { if (!holdRef.current) recRef.current?.stop(); }, ms);
+  const r = useRef({});
+  const holdRef = useRef(false);
+
+  const cleanup = () => {
+    const x = r.current;
+    cancelAnimationFrame(x.raf);
+    clearTimeout(x.maxTimer);
+    x.stream?.getTracks().forEach((t) => t.stop());
+    x.ctx?.close().catch(() => {});
+    r.current = {};
   };
-  const start = () => {
-    if (!Rec || listening) return;
-    setError('');
-    textRef.current = '';
-    const rec = new Rec();
-    rec.lang = pickLang(lang);
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 1;
-    rec.onresult = (e) => {
-      const t = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim();
-      textRef.current = t;
-      onInterim(t);
-      armSilence(1500);
-    };
-    rec.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setError('Allow microphone access in your browser to use voice.');
-      else if (e.error === 'no-speech') setError('Didn\u2019t hear anything. Tap the mic and try again.');
-      else if (e.error !== 'aborted') setError('Voice did not work. Please try again.');
-    };
-    rec.onend = () => {
-      clearTimeout(silence.current);
-      setListening(false);
-      const t = textRef.current.trim();
-      if (t) onFinal(t);
-    };
-    recRef.current = rec;
-    setListening(true);
-    try { rec.start(); armSilence(6000); } catch { setListening(false); }
-  };
-  const stop = () => recRef.current?.stop();
-  const cancel = () => {
-    textRef.current = '';
+
+  const send = async (blob) => {
+    if (blob.size < 2000) { setError('Didn\u2019t hear anything. Hold the mic and speak.'); return; }
+    setTranscribing(true);
     onInterim('');
-    recRef.current?.abort();
+    try {
+      const fd = new FormData();
+      fd.append('audio', blob, 'voice.webm');
+      const res = await fetch('/api/ai/transcribe', { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` }, body: fd });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || 'Voice did not work. Please try again.');
+      if (j.text) onFinal(j.text);
+      else setError('Didn\u2019t catch that. Please try again.');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setTranscribing(false);
+    }
   };
-  const setHold = (v) => { holdRef.current = v; if (!v) armSilence(1500); };
-  return { supported: Boolean(Rec), listening, error, start, stop, cancel, setHold };
+
+  const start = async () => {
+    if (!supported || listening || transcribing) return;
+    setError('');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      setError('Allow microphone access in your browser to use voice.');
+      return;
+    }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      const cancelled = r.current.cancelled;
+      const type = rec.mimeType || 'audio/webm';
+      cleanup();
+      setListening(false);
+      if (!cancelled) send(new Blob(chunks, { type }));
+    };
+    // Silence detection for quick taps.
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    let spoke = false;
+    let quietSince = Date.now();
+    const startedAt = Date.now();
+    const tick = () => {
+      analyser.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const now = Date.now();
+      if (peak > 12) { spoke = true; quietSince = now; }
+      if (!holdRef.current && rec.state === 'recording') {
+        if ((spoke && now - quietSince > 1500) || (!spoke && now - startedAt > 6000)) { rec.stop(); return; }
+      }
+      r.current.raf = requestAnimationFrame(tick);
+    };
+    r.current = { rec, stream, ctx, raf: requestAnimationFrame(tick), maxTimer: setTimeout(() => rec.state === 'recording' && rec.stop(), 60000) };
+    rec.start();
+    setListening(true);
+    onInterim('');
+  };
+  const stop = () => { if (r.current.rec?.state === 'recording') r.current.rec.stop(); };
+  const cancel = () => {
+    if (r.current.rec?.state === 'recording') { r.current.cancelled = true; r.current.rec.stop(); }
+    onInterim('');
+  };
+  const setHold = (v) => { holdRef.current = v; };
+  return { supported, listening, transcribing, error, start, stop, cancel, setHold };
 }
 
 /**
@@ -415,8 +444,7 @@ export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
       ask(autoAsk.text);
     }
   }, [autoAsk]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { company: co } = useAuth();
-  const voice = useVoice({ onInterim: (t) => setPrompt(t), onFinal: (t) => ask(t), lang: co?.ai_voice_language });
+  const voice = useVoice({ onInterim: (t) => setPrompt(t), onFinal: (t) => ask(t) });
 
   // Morning summary: once a day, the first time the chat opens.
   useEffect(() => {
@@ -559,7 +587,7 @@ export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
           type="text"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder={voice.listening ? 'Listening… speak now' : 'Type, or tap the mic and speak'}
+          placeholder={voice.listening ? 'Listening… speak in any language' : voice.transcribing ? 'Understanding…' : 'Type, or hold the mic and speak'}
           aria-label="Message TechX AI"
           className="flex-1 min-w-0 h-11 px-3.5 rounded-md border border-light-outline-variant bg-light-surface text-body-md"
         />
@@ -573,9 +601,9 @@ export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
           {!compact && <span className="hidden sm:inline">Send</span>}
         </button>
       </form>
-      {(voice.listening || voice.error) && (
+      {(voice.listening || voice.transcribing || voice.error) && (
         <div className={`px-3 pb-2 -mt-1 text-label-sm ${voice.error ? 'text-light-error' : 'text-light-on-surface-variant'}`}>
-          {voice.error || (voice.held ? (voice.cancelling ? 'Release to cancel' : 'Listening… release to send · slide away to cancel') : 'Listening… speak now. It is sent to the AI as soon as you stop.')}
+          {voice.error || (voice.transcribing ? 'Understanding what you said…' : voice.held ? (voice.cancelling ? 'Release to cancel' : 'Listening… release to send · slide away to cancel') : 'Listening… speak now. It is sent to the AI as soon as you stop.')}
         </div>
       )}
       {messages.length > 1 && (

@@ -15,7 +15,6 @@ export function AiChatLauncher() {
   const [autoAsk, setAutoAsk] = useState(null);
   const [cancel, setCancel] = useState(false);
   const voice = useVoice({
-    lang: company?.ai_voice_language,
     onInterim: setHeard,
     onFinal: (t) => {
       setHeard('');
@@ -69,13 +68,13 @@ export function AiChatLauncher() {
     <div className="no-print">
       {!open && (
         <>
-        {(voice.listening || voice.error) && (
+        {(voice.listening || voice.transcribing || voice.error) && (
           <div className="fixed z-40 right-4 lg:right-6 bottom-36 lg:bottom-24 max-w-[80vw] w-72 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-floating px-4 py-3">
             <div className={`text-label-sm font-semibold ${voice.error ? 'text-light-error' : cancel ? 'text-light-outline' : 'text-light-error'}`}>
-              {voice.error || (cancel ? 'Release to cancel' : 'Listening… release to send')}
+              {voice.error || (voice.transcribing ? 'Understanding…' : cancel ? 'Release to cancel' : 'Listening… speak in any language, release to send')}
             </div>
             {heard && <div className="mt-1 text-body-sm">{heard}</div>}
-            {!voice.error && <div className="mt-1 text-[11px] text-light-outline">Slide away to cancel</div>}
+            {voice.listening && <div className="mt-1 text-[11px] text-light-outline">Slide away to cancel</div>}
           </div>
         )}
         <button
