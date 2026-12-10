@@ -31,6 +31,12 @@ export function loadRazorpayScript() {
 
 export async function launchDirectRazorpay({ navigate, setBusy, setError, prefill = {}, promoCode = '', planCode = '' }) {
   setError?.('');
+  // Never open Razorpay without the buyer's own details: with empty prefill,
+  // Razorpay shows the contact remembered from an earlier payment on this browser.
+  if (!String(prefill.email || '').includes('@') || !String(prefill.phone || '').trim()) {
+    setError?.('Please enter your email and mobile number before paying.');
+    return;
+  }
   setBusy?.(true);
   try {
     const cleanPromo = String(promoCode || '').trim().toUpperCase();
@@ -59,6 +65,10 @@ export async function launchDirectRazorpay({ navigate, setBusy, setError, prefil
         email: prefill.email || '',
         contact: prefill.phone || '',
       },
+      // Keep Razorpay's record matching what the buyer typed on our form,
+      // and don't remember this buyer for the next person on the same device.
+      readonly: { email: true, contact: true },
+      remember_customer: false,
       theme: {
         color: '#1D4ED8',
       },

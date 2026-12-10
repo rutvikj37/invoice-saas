@@ -73,7 +73,8 @@ export function BillingPage() {
         name: 'TechX Invoice AI',
         description: `${order.plan.name} plan renewal · ${order.plan.durationLabel || ''}${order.promoCode ? ` (${order.promoCode})` : ''}`,
         order_id: order.orderId,
-        prefill: { name: user?.full_name || '', email: user?.email || '' },
+        prefill: { name: user?.full_name || '', email: user?.email || '', contact: user?.phone || '' },
+        remember_customer: false,
         theme: { color: '#1D4ED8' },
         handler: async (resp) => {
           await apiRequest('/billing/subscription/renew/verify', {
@@ -112,7 +113,8 @@ export function BillingPage() {
         name: 'TechX Invoice AI',
         description: `${pack.name} (+${pack.gstPct}% GST)`,
         order_id: order.orderId,
-        prefill: { name: user?.full_name || '', email: user?.email || '' },
+        prefill: { name: user?.full_name || '', email: user?.email || '', contact: user?.phone || '' },
+        remember_customer: false,
         theme: { color: '#1D4ED8' },
         modal: {
           ondismiss: () => setBuyingPack(''),
