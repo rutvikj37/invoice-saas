@@ -308,7 +308,7 @@ export async function ensureModulesSchema() {
     ) ENGINE=InnoDB
   `);
   const usageType = await query(`SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_usage_logs' AND COLUMN_NAME = 'request_type'`);
-  if (usageType.length && !String(usageType[0].t).includes('AGENT_CHAT')) {
-    await query(`ALTER TABLE ai_usage_logs MODIFY request_type ENUM('BILL_SCAN','ASSISTANT','AGENT_CHAT','AGENT_ACTION') NOT NULL`);
+  if (usageType.length && !String(usageType[0].t).includes("'VOICE'")) {
+    await query(`ALTER TABLE ai_usage_logs MODIFY request_type ENUM('BILL_SCAN','ASSISTANT','AGENT_CHAT','AGENT_ACTION','VOICE') NOT NULL`);
   }
 }

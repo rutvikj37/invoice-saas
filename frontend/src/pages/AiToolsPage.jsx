@@ -8,6 +8,8 @@ export function AiToolsPage() {
   const loadUsage = () => apiRequest('/ai/usage').then(setUsage).catch(() => {});
   useEffect(() => {
     loadUsage();
+    window.addEventListener('techx:credits-refresh', loadUsage);
+    return () => window.removeEventListener('techx:credits-refresh', loadUsage);
   }, []);
 
   const pct = usage && usage.creditsTotal ? Math.min(100, Math.round((usage.creditsUsed / usage.creditsTotal) * 100)) : 0;

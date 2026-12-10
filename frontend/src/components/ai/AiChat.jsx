@@ -43,6 +43,9 @@ const saveCard = (id, v) => {
 const AUTO_SAVE = new Set(['EXPENSE', 'PAYMENT']);
 const UNDO_SECONDS = 120;
 
+/** Tells the header, the chat panel and the AI page to re-read the credit balance. */
+export const creditsChanged = () => window.dispatchEvent(new Event('techx:credits-refresh'));
+
 export function ActionCard({ action, onDone }) {
   const remembered = readCards()[action.id];
   const [state, setState] = useState(remembered?.state || (action.status === 'PENDING' ? 'PENDING' : action.status));
@@ -63,6 +66,7 @@ export function ActionCard({ action, onDone }) {
       setUndoUntil(until);
       saveCard(action.id, { state: 'DONE', link: r.link, undoUntil: until });
       onDone?.(r.creditsRemaining);
+      creditsChanged();
     } catch (e) {
       setError(e.message);
       if (/already|expired/i.test(e.message)) setState('CLOSED');
@@ -78,6 +82,7 @@ export function ActionCard({ action, onDone }) {
       setState('UNDONE');
       saveCard(action.id, { state: 'UNDONE' });
       onDone?.(r.creditsRemaining);
+      creditsChanged();
     } catch (e) {
       setError(e.message);
       setUndoUntil(0);
@@ -285,6 +290,7 @@ export function useVoice({ onInterim, onFinal }) {
       const res = await fetch('/api/ai/transcribe', { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` }, body: fd });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || 'Voice did not work. Please try again.');
+      if (j.creditsUsed) creditsChanged();
       if (j.text) onFinal(j.text);
       else setError('Didn\u2019t catch that. Please try again.');
     } catch (e) {
@@ -418,6 +424,7 @@ export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, asking]);
 
+  const lastCredits = useRef(null);
   const ask = async (q) => {
     const text = (q ?? prompt).trim();
     if (!text || asking) return;
@@ -429,6 +436,8 @@ export function AiChat({ compact = false, onCreditsChange, autoAsk = null }) {
       const history = next.filter((m) => !m.intro && !m.error).map((m) => ({ role: m.role, text: m.text }));
       const res = await apiRequest('/ai/agent/chat', { method: 'POST', body: { history } });
       setMessages((prev) => [...prev, { role: 'assistant', text: res.reply, actions: res.actions || [], records: res.records || [], reminders: res.reminders || null }]);
+      if (lastCredits.current != null && res.creditsRemaining != null && res.creditsRemaining !== lastCredits.current) creditsChanged();
+      if (res.creditsRemaining != null) lastCredits.current = res.creditsRemaining;
     } catch (err) {
       setMessages((prev) => [...prev, { role: 'assistant', text: err.message, error: true }]);
     } finally {

@@ -56,6 +56,10 @@ export function AiChatLauncher() {
     if (open) loadCredits();
   }, [open]);
   useEffect(() => {
+    window.addEventListener('techx:credits-refresh', loadCredits);
+    return () => window.removeEventListener('techx:credits-refresh', loadCredits);
+  }, []);
+  useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && setOpen(false);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

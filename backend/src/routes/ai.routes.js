@@ -126,6 +126,8 @@ const ACTION_LINK = {
 const voiceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 const voiceCount = new Map(); // companyId:day -> count (simple abuse guard)
 const VOICE_DAILY_LIMIT = Number(process.env.AI_VOICE_DAILY_LIMIT || 150);
+// Credits per voice message (speech → text). Set AI_VOICE_CREDITS=0 to make voice free again.
+const VOICE_CREDITS = Math.max(0, Number(process.env.AI_VOICE_CREDITS ?? 1));
 router.post('/transcribe', voiceUpload.single('audio'), async (req, res, next) => {
   try {
     if (!env.openaiApiKey) return res.status(503).json({ error: 'Voice is not available right now.' });
@@ -133,6 +135,10 @@ router.post('/transcribe', voiceUpload.single('audio'), async (req, res, next) =
     const k = `${req.company.id}:${todayIST()}`;
     const used = voiceCount.get(k) || 0;
     if (used >= VOICE_DAILY_LIMIT) return res.status(429).json({ error: 'Daily voice limit reached. Please type your message.' });
+    const sub = req.subscription;
+    if (VOICE_CREDITS > 0 && creditsLeft(sub) < VOICE_CREDITS) {
+      return res.status(402).json({ error: 'No AI credits left for voice. Type your message, or buy a top-up under Billing.', creditsRemaining: creditsLeft(sub) });
+    }
     voiceCount.set(k, used + 1);
     const fd = new FormData();
     const type = req.file.mimetype || 'audio/webm';
@@ -142,8 +148,22 @@ router.post('/transcribe', voiceUpload.single('audio'), async (req, res, next) =
     fd.append('prompt', 'Indian small business owner talking about invoices, GST, payments, expenses, stock and customers. May speak Gujarati, Hindi, Marathi, English or a mix. Amounts in rupees.');
     const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${env.openaiApiKey}` }, body: fd });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return res.status(502).json({ error: 'Could not understand the audio. Please try again.' });
-    res.json({ text: String(j.text || '').trim() });
+    if (!r.ok) {
+      await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'VOICE', provider: 'openai', status: 'FAILED' });
+      return res.status(502).json({ error: 'Could not understand the audio. Please try again. No credit was used.' });
+    }
+    const text = String(j.text || '').trim();
+    // Charged only when something was understood; the update refuses to go past the plan's credits.
+    let charged = 0;
+    if (text && VOICE_CREDITS > 0 && sub?.id) {
+      const upd = await query(
+        `UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ? AND ai_credits_used + ? <= ai_credits_total`,
+        [VOICE_CREDITS, sub.id, VOICE_CREDITS]
+      );
+      if (upd.affectedRows) charged = VOICE_CREDITS;
+    }
+    await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'VOICE', provider: 'openai', modelId: process.env.AI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe', creditsUsed: charged });
+    res.json({ text, creditsUsed: charged, creditsRemaining: Math.max(0, creditsLeft(sub) - charged) });
   } catch (err) {
     next(err);
   }
