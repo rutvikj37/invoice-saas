@@ -407,6 +407,15 @@ router.post('/bills', async (req, res, next) => {
       return res.status(409).json({ error: `Duplicate vendor bill ${cleanVendorInvoiceNo} already exists.` });
     }
 
+    // Manual entry screen: every line needs a real name, quantity and rate (scanned / imported bills may carry free lines).
+    if (req.body.entryMode === 'MANUAL') {
+      for (let i = 0; i < items.length; i++) {
+        const name = String(items[i]?.itemName || '').trim();
+        if (name.length < 2 || !/[A-Za-z\u0900-\u0D7F]/.test(name)) return res.status(400).json({ error: `Line ${i + 1}: enter a proper item name (it cannot be only numbers).` });
+        if (!(Number(items[i]?.qty) > 0)) return res.status(400).json({ error: `Line ${i + 1}: quantity must be more than 0.` });
+        if (!(Number(items[i]?.rate) > 0)) return res.status(400).json({ error: `Line ${i + 1}: rate must be more than 0.` });
+      }
+    }
     const vendors = await query(`SELECT * FROM parties WHERE id = ? AND company_id = ? LIMIT 1`, [vendorId, req.company.id]);
     if (!vendors.length) return res.status(404).json({ error: 'Vendor not found.' });
     const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_BILL', req.body.customFields, { enforceRequired: status === 'APPROVED' });

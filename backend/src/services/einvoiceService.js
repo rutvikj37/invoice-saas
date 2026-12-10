@@ -1,5 +1,14 @@
 import { round2 } from './gstEngine.js';
 
+/** NIC schema rejects null for optional fields: drop null / undefined keys everywhere. */
+function stripNulls(v) {
+  if (Array.isArray(v)) return v.map(stripNulls);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined).map(([k, x]) => [k, stripNulls(x)]));
+  }
+  return v;
+}
+
 function toYmd(val) {
   if (!val) return '';
   if (val instanceof Date) {
@@ -126,13 +135,13 @@ export function buildEinvoiceIrnJson({ company = {}, invoice = {}, items = [] })
   const othChrg = round2(Number(invoice.shipping_cost || 0) + Number(invoice.shipping_tax_amount || 0));
   const totInvVal = round2(Number(invoice.grand_total || 0));
 
-  return {
+  return stripNulls({
     Version: '1.1',
     TranDtls: {
       TaxSch: 'GST',
       SupTyp: supplyTypeCode(invoice.doc_type, buyerGstin),
       RegRev: 'N',
-      EcmGstin: null,
+      // EcmGstin is optional; it is omitted unless supplied through an e-commerce operator (null fails portal validation).
       IgstOnIntra: 'N',
     },
     DocDtls: {
@@ -173,7 +182,7 @@ export function buildEinvoiceIrnJson({ company = {}, invoice = {}, items = [] })
       RndOffAmt: rndOffAmt,
       TotInvVal: totInvVal,
     },
-  };
+  });
 }
 
 export function buildBulkEinvoiceIrnJson({ company = {}, entries = [] }) {

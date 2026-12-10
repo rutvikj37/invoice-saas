@@ -67,6 +67,7 @@ router.post('/', async (req, res, next) => {
     const cleanName = String(name || '').trim();
     if (!cleanName) return res.status(400).json({ error: 'Item name is required.' });
     const type = itemType === 'SERVICE' ? 'SERVICE' : 'GOODS';
+    if (!(Number(salePrice) > 0)) return res.status(400).json({ error: `${type === 'SERVICE' ? 'Rate' : 'Sale price'} is required and must be more than 0.` });
     const cf = await sanitizeCustomFields(req.company.id, 'ITEM', req.body.customFields);
     if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
 

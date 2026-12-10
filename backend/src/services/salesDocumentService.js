@@ -17,6 +17,7 @@ const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHE
 function str(v, max = 255) {
   if (v === undefined || v === null) return null;
   const s = String(v).trim();
+  if (/^(undefined|null)$/i.test(s)) return null;
   return s ? s.slice(0, max) : null;
 }
 

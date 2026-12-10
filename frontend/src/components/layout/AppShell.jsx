@@ -55,6 +55,35 @@ export function AppShell({ children }) {
   const searchInputRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef(null);
+  // Close the notifications popup on an outside click / tap, Escape, or when the page scrolls.
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    const onDown = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+    };
+    const onKey = (e) => e.key === 'Escape' && setNotifOpen(false);
+    const onScroll = (e) => {
+      if (!notifRef.current?.contains(e.target)) setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown, { passive: true });
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [notifOpen]);
+  // The shell re-mounts on every page, so keep the sidebar where the user scrolled it.
+  const restoreSidebarScroll = (el) => {
+    if (el && !el.dataset.restored) {
+      el.dataset.restored = '1';
+      el.scrollTop = Number(sessionStorage.getItem('techx_sidebar_scroll') || 0);
+    }
+  };
 
   const creditsTotal = Number(subscription?.ai_credits_total || 0);
   const isSubExpired = !subscription || subscription.status !== 'ACTIVE' || (subscription.expires_at && new Date(subscription.expires_at) < new Date());
@@ -184,7 +213,11 @@ export function AppShell({ children }) {
         </button>
       </div>
 
-      <nav className="flex-1 p-3 flex flex-col gap-1 overflow-y-auto">
+      <nav
+        ref={restoreSidebarScroll}
+        onScroll={(e) => sessionStorage.setItem('techx_sidebar_scroll', String(e.currentTarget.scrollTop))}
+        className="flex-1 p-3 flex flex-col gap-1 overflow-y-auto"
+      >
         <NavLink to="/dashboard" className={navLinkClass}>
           <LayoutDashboard className="w-4 h-4 shrink-0" />
           {!collapsed && <span>Dashboard</span>}
@@ -614,7 +647,7 @@ export function AppShell({ children }) {
               <span className="hidden sm:inline">New Invoice</span>
             </Link>
 
-            <div className="relative">
+            <div className="relative" ref={notifRef}>
               <button
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}

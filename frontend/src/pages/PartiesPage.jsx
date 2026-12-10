@@ -17,6 +17,7 @@ const blankForm = () => ({
   email: '',
   phone: '',
   billingAddress: '',
+  shippingAddress: '',
   openingBalance: 0,
   customFields: {},
 });
@@ -80,6 +81,8 @@ export function PartiesPage() {
       email: p.email || '',
       phone: p.phone || '',
       billingAddress: p.billing_address || '',
+      // Shown empty when it is the same as billing, so removing the billing address clears both.
+      shippingAddress: p.shipping_address && p.shipping_address !== p.billing_address ? p.shipping_address : '',
       openingBalance: Number(p.opening_balance || 0),
       customFields: parseCustomValues(p.custom_fields_json),
     });
@@ -234,6 +237,10 @@ export function PartiesPage() {
             <label className="flex flex-col gap-1 sm:col-span-2">
               <span className="font-label text-label-md">Billing Address</span>
               <input type="text" value={form.billingAddress} onChange={(e) => setForm({ ...form, billingAddress: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
+            </label>
+            <label className="flex flex-col gap-1 sm:col-span-2">
+              <span className="font-label text-label-md">Shipping Address</span>
+              <input type="text" value={form.shippingAddress} placeholder="Leave empty if same as billing address" onChange={(e) => setForm({ ...form, shippingAddress: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
             </label>
             <CustomFieldsInputs fields={customFieldDefs} values={form.customFields} onChange={(v) => setForm({ ...form, customFields: v })} inputCls="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
           </div>

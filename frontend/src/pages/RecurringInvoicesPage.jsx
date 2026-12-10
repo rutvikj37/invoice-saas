@@ -369,22 +369,22 @@ export function RecurringInvoicesPage() {
               </select>
             ) : (
               <div className="flex flex-col gap-2">
-                <div className="grid grid-cols-12 gap-2 text-label-sm text-light-on-surface-variant px-0.5">
-                  <span className="col-span-4">Item</span>
+                <div className="hidden sm:grid grid-cols-12 gap-2 text-label-sm text-light-on-surface-variant px-0.5">
+                  <span className="col-span-3">Item</span>
                   <span className="col-span-2">HSN/SAC</span>
                   <span className="col-span-2">Qty</span>
                   <span className="col-span-2">Rate</span>
-                  <span className="col-span-1">GST %</span>
+                  <span className="col-span-2">GST %</span>
                   <span className="col-span-1 sr-only">Remove</span>
                 </div>
                 {form.items.map((it, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-end">
-                    <input aria-label="Item" placeholder="Item / service" value={it.itemName} onChange={(e) => updateItem(idx, { itemName: e.target.value })} className={`${inputCls} col-span-4`} />
-                    <input aria-label="HSN/SAC" placeholder="SAC" value={it.hsnSac} onChange={(e) => updateItem(idx, { hsnSac: e.target.value })} className={`${inputCls} col-span-2`} />
+                    <input aria-label="Item" placeholder="Item / service" value={it.itemName} onChange={(e) => updateItem(idx, { itemName: e.target.value })} className={`${inputCls} col-span-12 sm:col-span-3`} />
+                    <input aria-label="HSN/SAC" placeholder="SAC" value={it.hsnSac} onChange={(e) => updateItem(idx, { hsnSac: e.target.value })} className={`${inputCls} col-span-3 sm:col-span-2`} />
                     <input aria-label="Qty" type="number" min="0" value={it.qty} onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
-                    <input aria-label="Rate" type="number" min="0" value={it.rate} onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
-                    <select aria-label="GST %" value={it.gstRate} onChange={(e) => updateItem(idx, { gstRate: Number(e.target.value) })} className={`${inputCls} col-span-1 px-1`}>
-                      {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
+                    <input aria-label="Rate" type="number" min="0" value={it.rate} onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })} className={`${inputCls} col-span-3 sm:col-span-2`} />
+                    <select aria-label="GST %" value={String(Number(it.gstRate ?? 0))} onChange={(e) => updateItem(idx, { gstRate: Number(e.target.value) })} className={`${inputCls} col-span-3 sm:col-span-2 px-2`}>
+                      {[...new Set([0, 0.25, 3, 5, 12, 18, 28, Number(it.gstRate ?? 0)])].sort((a, b) => a - b).map((r) => <option key={r} value={String(r)}>{r}%</option>)}
                     </select>
                     <button type="button" aria-label="Remove line" disabled={form.items.length === 1} onClick={() => setForm({ ...form, items: form.items.filter((_, i) => i !== idx) })} className="col-span-1 h-9 inline-flex items-center justify-center text-light-error disabled:opacity-30">
                       <Trash2 className="w-4 h-4" />

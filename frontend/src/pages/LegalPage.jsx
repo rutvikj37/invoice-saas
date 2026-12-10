@@ -23,7 +23,7 @@ export function LegalPage({ type = 'privacy' }) {
   const titles = {
     privacy: 'Privacy Policy',
     terms: 'Terms of Service',
-    refund: 'Cancellation & 7-Day Refund Policy',
+    refund: 'Cancellation & Refund Policy',
   };
 
   return (
@@ -78,13 +78,13 @@ export function LegalPage({ type = 'privacy' }) {
               <p>
                 TechX Invoice AI provides cloud GST invoicing, purchase bill tracking, inventory, payment tracking, and GSTR-1 preparation reports for Indian businesses. Reports are structured for review by your Chartered Accountant and do not perform automated statutory filing on the GSTN portal.
               </p>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. Annual Subscription &amp; Expiry</h2>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. Subscription Plans &amp; Expiry</h2>
               <p>
-                The TechX Annual Plan is billed at ₹{price} per year plus {gst}% GST (₹{total} total) for 365 days of full access. Upon expiration, creating or modifying invoices, purchases, parties, or payments is paused until renewal, while read-only access and CSV/PDF report exports remain available.
+                Plans are prepaid for a fixed period (currently 6 months or 1 year) at the price shown at checkout, plus {gst}% GST. Payments are non-refundable (see the Cancellation &amp; Refund Policy). Upon expiration, creating or modifying invoices, purchases, parties, or payments is paused until renewal, while read-only access and CSV/PDF report exports remain available.
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">3. AI Bill Scanning Credits</h2>
               <p>
-                Each annual subscription includes an annual AI scan page allowance. Manual purchase entry and deterministic GST invoicing always consume 0 AI credits. Extracted AI bill fields must be reviewed and approved by an authorized user before posting.
+                Each plan includes an AI credit allowance for bill scanning and confirmed AI assistant actions. Manual purchase entry and deterministic GST invoicing always consume 0 AI credits. Extracted AI bill fields must be reviewed and approved by an authorized user before posting.
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">4. Contact</h2>
               <p>
@@ -95,17 +95,17 @@ export function LegalPage({ type = 'privacy' }) {
 
           {type === 'refund' && (
             <>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">1. 7-Day Money-Back Guarantee</h2>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">1. No refunds</h2>
               <p>
-                Every new TechX Annual Plan purchase (₹{price} + {gst}% GST = ₹{total}) is covered by a 7-day no-questions-asked refund policy from the date of Razorpay payment confirmation.
+                All TechX plan purchases and AI credit top-ups are final. We do not offer refunds, full or partial, once a payment is confirmed. Please watch the product demo, view the sample invoice, or contact us for a walkthrough before you buy.
               </p>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. How to Request a Refund</h2>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. Payment problems</h2>
               <p>
-                Email <strong className="text-light-on-surface">{supportEmail}</strong> within 7 days of purchase with your Razorpay Payment ID (`pay_...`) and registered email address. Approved refunds are processed back to the original payment method (UPI, Card, or Netbanking) via Razorpay within 5–7 business days.
+                If a payment failed but money was debited, or you were charged more than once for the same order, write to <strong className="text-light-on-surface">{supportEmail}</strong> with your Razorpay Payment ID (`pay_...`) and registered email address so we can look into it.
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">3. Cancellation</h2>
               <p>
-                Annual plans do not silently auto-charge without customer action. You may stop using the service anytime before renewal, and your historical accounting reports remain exportable in read-only mode.
+                Plans do not auto-renew or charge you again without your action. You may stop using the service at any time; your plan stays active until its end date, and your historical reports remain exportable in read-only mode afterwards.
               </p>
             </>
           )}

@@ -229,7 +229,13 @@ html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
   color: #94A3B8 !important;
 }
 
+#print-root {
+  display: none;
+}
 @media print {
+  #print-root {
+    display: block;
+  }
   .no-print {
     display: none !important;
   }
@@ -242,6 +248,33 @@ html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
     box-shadow: none !important;
     margin: 0 !important;
     width: 100% !important;
+    max-width: none !important;
+  }
+  /* Print only the copied sheet: nothing else takes space, so no blank extra page. */
+  body.printing-doc > *:not(#print-root) {
+    display: none !important;
+  }
+  html:has(body.printing-doc),
+  body.printing-doc {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  /* Never show scrollbars or cut columns inside a printed document. */
+  .tax-invoice-sheet .overflow-x-auto,
+  .tax-invoice-sheet .overflow-auto {
+    overflow: visible !important;
+  }
+  .tax-invoice-sheet table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .tax-invoice-sheet [class*='min-w-'] {
+    min-width: 0 !important;
+  }
+  .tax-invoice-sheet tr,
+  .tax-invoice-sheet img {
+    break-inside: avoid;
   }
   body:has(.print-voucher-root) * {
     visibility: hidden;

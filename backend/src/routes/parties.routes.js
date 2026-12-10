@@ -50,8 +50,12 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+/** Treats a stray "undefined" / "null" string from a client as an empty value. */
+const cleanText = (v) => (v === undefined || v === null ? v : /^(undefined|null)$/i.test(String(v).trim()) ? '' : v);
+
 router.post('/', async (req, res, next) => {
   try {
+    for (const k of ['billingAddress', 'shippingAddress', 'email', 'phone']) req.body[k] = cleanText(req.body[k]);
     const { type = 'CUSTOMER', name, gstin = '', stateCode = '27', email = '', phone = '', billingAddress = '', shippingAddress = '', openingBalance = 0 } = req.body;
     if (!name) return res.status(400).json({ error: 'Party name is required.' });
     const cf = await sanitizeCustomFields(req.company.id, 'PARTY', req.body.customFields);
@@ -89,6 +93,7 @@ router.post('/', async (req, res, next) => {
 
 router.put('/:id', async (req, res, next) => {
   try {
+    for (const k of ['billingAddress', 'shippingAddress', 'email', 'phone']) req.body[k] = cleanText(req.body[k]);
     const { type, name, gstin, stateCode, email, phone, billingAddress, shippingAddress } = req.body;
     let resolvedStateCode = stateCode ? String(stateCode).padStart(2, '0') : null;
     if (gstin) {

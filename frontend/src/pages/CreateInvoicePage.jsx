@@ -22,6 +22,9 @@ import {
   resolveFieldSettings,
 } from '../utils/docTypes.js';
 
+/** Empty, or a stray "undefined" / "null" left in old data, means no address. */
+const cleanAddr = (v) => (v === undefined || v === null || /^(undefined|null)$/i.test(String(v).trim()) ? '' : String(v));
+
 let uidCounter = 0;
 const uid = () => `l${Date.now().toString(36)}${(uidCounter += 1)}`;
 
@@ -174,7 +177,7 @@ export function CreateInvoicePage() {
             shippingMethod: inv.shipping_method || '',
             salesperson: inv.salesperson || '',
             recipientName: inv.recipient_name || '',
-            shippingAddress: inv.shipping_address || '',
+            shippingAddress: cleanAddr(inv.shipping_address),
           });
           setAdjust({
             invoiceDiscountType: inv.invoice_discount_type || 'PERCENT',
@@ -254,7 +257,7 @@ export function CreateInvoicePage() {
             const first = pRes.parties[0];
             setPartyId(String(first.id));
             setPlaceOfSupplyCode(first.state_code || company?.state_code || '27');
-            setHeader((h) => ({ ...h, shippingAddress: first.shipping_address || '' }));
+            setHeader((h) => ({ ...h, shippingAddress: cleanAddr(first.shipping_address) }));
           }
         }
         draftReady.current = true;
@@ -589,7 +592,7 @@ export function CreateInvoicePage() {
                     setPartyId(pid);
                     const p = parties.find((x) => String(x.id) === pid);
                     if (p?.state_code) setPlaceOfSupplyCode(p.state_code);
-                    setHeader((h) => ({ ...h, shippingAddress: p?.shipping_address || '' }));
+                    setHeader((h) => ({ ...h, shippingAddress: cleanAddr(p?.shipping_address) }));
                   }}
                   className={inputCls}
                 >

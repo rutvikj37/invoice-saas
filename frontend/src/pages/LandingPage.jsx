@@ -5,7 +5,7 @@ import { launchDirectRazorpay, loadRazorpayScript } from '../utils/razorpayCheck
 
 const IST_OFFSET_MS = 5.5 * 3600 * 1000;
 const DAY_MS = 86400 * 1000;
-/** Seconds until the next midnight in India (offer resets every day). */
+/** Seconds until the next midnight in India (drives the offer countdown). */
 function secondsToMidnightIST(now = Date.now()) {
   const istNow = now + IST_OFFSET_MS;
   return Math.max(0, Math.floor((Math.floor(istNow / DAY_MS) * DAY_MS + DAY_MS - istNow) / 1000));
@@ -516,7 +516,7 @@ export function LandingPage() {
     },
     {
       q: 'How much does it cost?',
-      a: `${plans.map((p) => `${p.name}: ₹${Number(p.priceInr).toLocaleString('en-IN')}`).join(' · ')} (+ ${gstPct}% GST). Every plan includes all features, with a 7-day money-back guarantee.`,
+      a: `${plans.map((p) => `${p.name}: ₹${Number(p.priceInr).toLocaleString('en-IN')}`).join(' · ')} (+ ${gstPct}% GST). Every plan includes all features.`,
     },
     {
       q: 'I already use Tally or another billing software. What happens to my old data?',
@@ -527,8 +527,8 @@ export function LandingPage() {
       a: 'Yes. Immediately after payment you receive a proper GST Tax Invoice with SAC 998314 and your GSTIN so your business can claim full 18% Input Tax Credit.',
     },
     {
-      q: 'How does the 7-day money-back guarantee work?',
-      a: 'Try TechX for 7 days across desktop and mobile. If it does not fit your workflow, message us on WhatsApp (+91 92270 48595) or email billing@techxsolutions.io within 7 days for a full refund.',
+      q: 'Can I see the software before I pay?',
+      a: 'Yes. Watch the product demo, open the sample GST invoice on this page, or message us on WhatsApp (+91 92270 48595) for a live walkthrough before you buy.',
     },
   ];
 
@@ -688,8 +688,7 @@ export function LandingPage() {
                     Offer ends in{' '}
                     <strong className="text-white tabular-nums">
                       {countdown.d}d : {countdown.h}h : {countdown.m}m : {countdown.s}s
-                    </strong>{' '}
-                    — resets at midnight
+                    </strong>
                   </span>
                 </span>
               </div>
@@ -715,7 +714,7 @@ export function LandingPage() {
               </div>
 
               <p className="mt-2.5 sm:mt-3 text-xs sm:text-[15px] text-[#DCE6FF]">
-                Only <b className="text-white">₹{monthlyEq}/month</b> · 7-day money-back guarantee · Instant activation
+                Only <b className="text-white">₹{monthlyEq}/month</b> · All features included · Instant activation
               </p>
 
               <div className="hidden sm:flex flex-wrap gap-2 mt-3.5">
@@ -1296,7 +1295,7 @@ export function LandingPage() {
                 Simple plans. Everything included.
               </h2>
               <p className="text-center text-[15px] sm:text-lg text-[#4B5875] mb-9 sm:mb-10">
-                Every feature in both plans · 7-day refund guarantee
+                Every feature in both plans · GST invoice for ITC
               </p>
             </Reveal>
 
@@ -1309,7 +1308,7 @@ export function LandingPage() {
                 <div className="bg-gradient-to-r from-[#0B1B3F] via-[#1E3A8A] to-[#0B1B3F] text-white px-5 sm:px-9 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <span className="bg-[#FACC15] text-[#0B1B3F] font-extrabold text-[11px] sm:text-xs tracking-wider px-2.5 py-1 rounded-full">LAUNCH OFFER</span>
-                    <span className="text-sm sm:text-[15px] font-semibold text-white/90">Today&apos;s price ends at midnight</span>
+                    <span className="text-sm sm:text-[15px] font-semibold text-white/90">Offer price ends in</span>
                   </div>
                   <div className="flex items-center gap-1.5" aria-label={`Offer ends in ${countdown.d} days ${countdown.h} hours ${countdown.m} minutes`}>
                     {[[countdown.d, 'days'], [countdown.h, 'hrs'], [countdown.m, 'min'], [countdown.s, 'sec']].map(([v, unit], i) => (
@@ -1517,15 +1516,6 @@ export function LandingPage() {
                   </a>
                 </div>
 
-                <div className="mt-5 flex gap-3.5 items-center bg-[#F5F8FF] rounded-2xl p-4">
-                  <div className="shrink-0 w-[56px] h-[56px] sm:w-[60px] sm:h-[60px] rounded-full border-[3px] border-[#1D4ED8] text-[#1D4ED8] flex flex-col items-center justify-center font-extrabold text-lg leading-none">
-                    7<span className="text-[10px]">DAYS</span>
-                  </div>
-                  <p className="m-0 text-sm sm:text-[15px] leading-relaxed">
-                    <b className="text-base">Zero-risk guarantee.</b> Use it for 7 days. Not happy? Read our{' '}
-                    <Link to="/refund" className="text-[#1D4ED8] font-semibold underline">7-day refund policy</Link>.
-                  </p>
-                </div>
                 </div>
               </div>
             </Reveal>

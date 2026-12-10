@@ -129,7 +129,7 @@ export const TOOLS = [
         hsnSac: S.str('HSN / SAC code'),
         openingQty: S.num('Opening stock quantity (goods only)'),
       },
-      ['name']
+      ['name', 'salePrice']
     ),
   },
   {
@@ -441,6 +441,7 @@ const PROPOSE = {
     if (!name) return { error: 'Item name is required.' };
     const dup = (await findItems(ctx.company.id, name)).find((i) => i.name.toLowerCase() === name.toLowerCase());
     if (dup) return { error: `"${dup.name}" already exists.` };
+    if (!(n(a.salePrice) > 0)) return { error: 'Ask the user for the sale price (it must be more than 0).' };
     const itemType = a.itemType === 'SERVICE' ? 'SERVICE' : 'GOODS';
     const body = { name, itemType, salePrice: n(a.salePrice), purchasePrice: n(a.purchasePrice), gstRate: a.gstRate === undefined ? 18 : n(a.gstRate), unit: a.unit || (itemType === 'SERVICE' ? 'Hrs' : 'Nos'), hsnSac: a.hsnSac || '', stockQty: itemType === 'GOODS' ? n(a.openingQty) : 0 };
     return saveProposal(ctx, 'ITEM', 'POST', '/items', body, {

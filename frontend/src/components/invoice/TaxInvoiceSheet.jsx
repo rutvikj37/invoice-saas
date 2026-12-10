@@ -10,8 +10,15 @@ function getStateLabel(code, fallbackName) {
   return INDIAN_STATES.find((s) => s.code === padded)?.name || '';
 }
 
+/** Text that is empty or a stray "undefined" / "null" from old data is treated as missing. */
+const clean = (v) => {
+  if (v === undefined || v === null) return '';
+  const s = String(v).trim();
+  return /^(undefined|null)$/i.test(s) ? '' : s;
+};
+
 function KVRow({ label, value, boldValue = false }) {
-  if (value === undefined || value === null || value === '') return null;
+  if (clean(value) === '') return null;
   return (
     <div className="grid grid-cols-[108px_10px_1fr] items-baseline leading-[1.45]">
       <span className="font-semibold">{label}</span>
@@ -81,7 +88,7 @@ export function TaxInvoiceSheet({
   const partyStateCode = invoice.party_state_code ? String(invoice.party_state_code).padStart(2, '0') : '';
   const partyStateName = getStateLabel(partyStateCode, invoice.party_state_name);
   const posName = invoice.place_of_supply_name || getStateLabel(invoice.place_of_supply_code);
-  const shipTo = invoice.shipping_address || '';
+  const shipTo = clean(invoice.shipping_address);
 
   const isIntra = invoice.supply_type === 'INTRA_STATE';
   const zeroTax = ['BILL_OF_SUPPLY', 'EXPORT'].includes(docType);

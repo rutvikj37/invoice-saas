@@ -784,16 +784,20 @@ export function ManualPurchasePage() {
       setError('Vendor invoice number must be 2–50 characters and use letters, numbers, spaces, or / - . # only.');
       return;
     }
-    const blankLine = items.findIndex((it) => !String(it.itemName || '').trim());
-    if (blankLine >= 0) {
-      setError(`Line ${blankLine + 1}: Item / product name is required.`);
-      return;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const name = String(it.itemName || '').trim();
+      if (!name) return setError(`Line ${i + 1}: Item / product name is required.`);
+      if (name.length < 2 || !/[A-Za-z\u0900-\u0D7F]/.test(name)) return setError(`Line ${i + 1}: Enter a proper item name (it cannot be only numbers).`);
+      if (!(Number(it.qty) > 0)) return setError(`Line ${i + 1}: Quantity must be more than 0.`);
+      if (!(Number(it.rate) > 0)) return setError(`Line ${i + 1}: Rate is required and must be more than 0.`);
     }
     setSubmitting(true);
     try {
       await apiRequest('/purchases/bills', {
         method: 'POST',
         body: {
+          entryMode: 'MANUAL',
           vendorId: Number(vendorId),
           vendorInvoiceNo: cleanInvoiceNo,
           billDate,
@@ -949,7 +953,7 @@ export function ManualPurchasePage() {
               </label>
               <label className="col-span-4 sm:col-span-2 flex flex-col gap-1">
                 <span className="font-label text-label-sm">Rate (₹)</span>
-                <input type="number" min="0" step="0.01" required value={it.rate} onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })} className="h-9 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
+                <input type="number" min="0.01" step="0.01" required value={it.rate} onChange={(e) => updateLine(idx, { rate: e.target.value === '' ? '' : Number(e.target.value) })} className="h-9 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
               </label>
               <label className="col-span-6 sm:col-span-2 flex flex-col gap-1">
                 <span className="font-label text-label-sm">GST %</span>

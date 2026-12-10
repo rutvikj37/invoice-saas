@@ -115,6 +115,14 @@ export function ItemsPage({ mode = 'GOODS' }) {
       setError(`${isService ? 'Service' : 'Product'} name is required.`);
       return;
     }
+    if (form.salePrice === '' || form.salePrice === null || !(Number(form.salePrice) > 0)) {
+      setError(`${isService ? 'Rate' : 'Sale price'} is required and must be more than 0.`);
+      return;
+    }
+    if (form.purchasePrice !== '' && form.purchasePrice !== null && Number(form.purchasePrice) < 0) {
+      setError('Purchase price cannot be negative.');
+      return;
+    }
     try {
       if (editing === 'new') await apiRequest('/items', { method: 'POST', body: form });
       else await apiRequest(`/items/${editing.id}`, { method: 'PUT', body: form });
@@ -359,7 +367,7 @@ export function ItemsPage({ mode = 'GOODS' }) {
             <datalist id="group-master">{masters.GROUP.map((g) => <option key={g} value={g} />)}</datalist>
           </Field>
           <Field label={isService ? 'Rate *' : 'Sale price *'}>
-            <input type="number" min="0" step="0.01" required value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} className={inputCls} />
+            <input type="number" min="0.01" step="0.01" required value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} className={inputCls} />
           </Field>
           <Field label={isService ? 'Cost (optional)' : 'Buy price'}>
             <input type="number" min="0" step="0.01" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} className={inputCls} />
