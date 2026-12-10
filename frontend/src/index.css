@@ -233,6 +233,9 @@ html.dark .text-slate-400:not(.tax-invoice-sheet):not(.tax-invoice-sheet *) {
   display: none;
 }
 @media print {
+  .fit-to-width { height: auto !important; overflow: visible !important; }
+  .fit-to-width-inner { transform: none !important; width: auto !important; }
+
   #print-root {
     display: block;
   }

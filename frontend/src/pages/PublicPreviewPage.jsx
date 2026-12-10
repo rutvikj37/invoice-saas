@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { CheckCircle2, Copy, CreditCard, Download, ExternalLink, PenLine, Printer, Smartphone } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { TaxInvoiceSheet } from '../components/invoice/TaxInvoiceSheet.jsx';
+import { FitToWidth } from '../components/invoice/FitToWidth.jsx';
 import { SignaturePad } from '../components/common/SignaturePad.jsx';
 import { formatMoney, setFormatSettings } from '../utils/format.js';
 import { printDocument } from '../utils/print.js';
@@ -129,7 +130,7 @@ export function PublicPreviewPage() {
   const hasBankInfo = Boolean(invoice.bank_account_no || invoice.upi_id || paymentLink);
 
   return (
-    <div className="min-h-screen bg-light-surface py-8 px-4">
+    <div className="min-h-screen bg-light-surface py-4 px-2 sm:py-8 sm:px-4">
       <div className="max-w-4xl mx-auto flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3 no-print">
           <div>
@@ -299,8 +300,8 @@ export function PublicPreviewPage() {
           </div>
         )}
 
-        <div className="bg-white border border-light-outline-variant rounded-xl p-4 sm:p-7 shadow-sm">
-          <TaxInvoiceSheet invoice={invoice} items={items} />
+        <div className="bg-white border border-light-outline-variant rounded-xl p-2 sm:p-7 shadow-sm">
+          <FitToWidth><TaxInvoiceSheet invoice={invoice} items={items} /></FitToWidth>
         </div>
 
         {canSign && (

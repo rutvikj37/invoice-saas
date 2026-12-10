@@ -6,6 +6,7 @@ import { apiRequest, openBlob } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { TaxInvoiceSheet } from '../components/invoice/TaxInvoiceSheet.jsx';
+import { FitToWidth } from '../components/invoice/FitToWidth.jsx';
 import { AttachmentsPanel } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatMoney } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
@@ -406,7 +407,7 @@ export function InvoiceDetailPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-8 print:col-span-12 bg-white border border-light-outline-variant rounded-xl p-4 sm:p-6 shadow-sm print:border-0 print:p-0 print:shadow-none">
-          <TaxInvoiceSheet company={company} invoice={invoice} items={items} />
+          <FitToWidth><TaxInvoiceSheet company={company} invoice={invoice} items={items} /></FitToWidth>
         </div>
 
         <div className="xl:col-span-4 flex flex-col gap-4 no-print">
