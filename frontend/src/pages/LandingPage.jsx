@@ -751,8 +751,8 @@ export function LandingPage() {
                   <div className="relative w-full h-full rounded-[24px] overflow-hidden bg-[#0B1B3F]">
                     <video
                       ref={videoRef}
-                      src="/demo-reel.mp4"
-                      poster="/demo-reel-poster.jpg"
+                      src="/demo-reel.mp4?v=2"
+                      poster="/demo-reel-poster.jpg?v=2"
                       autoPlay
                       muted={videoMuted}
                       loop
