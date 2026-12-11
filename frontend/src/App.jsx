@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppShell } from './components/layout/AppShell.jsx';
+import { FeedbackHost } from './components/ui/feedback.jsx';
 
 // After a deploy, tabs that were already open still point at the old page files,
 // which no longer exist. Reload once to pick up the new version instead of failing.
@@ -184,6 +185,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
+        <FeedbackHost />
       </BrowserRouter>
     </AuthProvider>
   </ThemeProvider>

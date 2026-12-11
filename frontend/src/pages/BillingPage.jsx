@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { CheckCircle2, FileDown, Mail, RefreshCw, Sparkles, Zap } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
 import { PlanPicker } from '../components/billing/PlanPicker.jsx';
@@ -30,7 +31,7 @@ export function BillingPage() {
   const [error, setError] = useState('');
 
   const [selectedPlan, setSelectedPlan] = useState('');
-  const load = () => apiRequest('/billing/subscription').then(setData).catch(() => {});
+  const load = () => apiRequest('/billing/subscription').then(setData).catch(loadError);
   useEffect(() => {
     load();
   }, []);

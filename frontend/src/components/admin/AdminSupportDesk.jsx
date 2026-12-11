@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { confirmAction, toast, loadError } from '../ui/feedback.jsx';
 import { ChevronDown, ChevronUp, Lock, MessageCircle, Pencil, Phone, Plus, RefreshCw, Save, Send, Tag, Trash2, UserCheck, X } from 'lucide-react';
 import { apiRequest } from '../../api/client.js';
 import { Badge } from '../ui/Badge.jsx';
@@ -60,7 +61,7 @@ function MacroManager({ macros, reload }) {
     } catch (ex) { setErr(ex.message); }
   };
   const remove = async (m) => {
-    if (!window.confirm(`Delete the saved reply “${m.title}”?`)) return;
+    if (!await confirmAction(`Delete the saved reply “${m.title}”?`)) return;
     await apiRequest(`/workspace/admin/support-macros/${m.id}`, { method: 'DELETE' }).catch((ex) => setErr(ex.message));
     reload();
   };
@@ -121,7 +122,7 @@ export function AdminSupportDesk() {
   const [macros, setMacros] = useState([]);
   const [panel, setPanel] = useState('');
 
-  const load = () => apiRequest('/workspace/admin/support-tickets').then(setData).catch(() => {});
+  const load = () => apiRequest('/workspace/admin/support-tickets').then(setData).catch(loadError);
   const loadMacros = () => apiRequest('/workspace/admin/support-macros').then((d) => setMacros(d.macros || [])).catch(() => {});
   useEffect(() => {
     load();

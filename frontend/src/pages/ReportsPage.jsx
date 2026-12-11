@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Download, FileCode2, FileJson, FileUp, Info, XCircle } from 'lucide-react';
 import { apiRequest, openBlob } from '../api/client.js';
@@ -34,7 +35,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
     const a = row.suggestion?.action;
     if (!a) return;
     const what = a.type === 'SET_INVOICE_NO' ? `Change supplier invoice no. on ${row.bookBillNumber} from "${row.bookInvoiceNumber}" to "${a.value}"?` : `Change ${row.supplierName}'s GSTIN to ${a.value}?`;
-    if (!window.confirm(what)) return;
+    if (!await confirmAction(what)) return;
     setFixBusy(idx);
     try {
       const res = await apiRequest('/reports/gstr2b/apply-fix', { method: 'POST', body: a });
@@ -44,7 +45,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
         return { ...prev, rows, summary: { ...prev.summary, matchedCount: count('MATCHED'), probableCount: count('PROBABLE_MATCH') } };
       });
     } catch (err) {
-      alert(err.message || 'Could not apply the fix.');
+      toast.error(err.message || 'Could not apply the fix.');
     } finally {
       setFixBusy(null);
     }
@@ -137,7 +138,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
   const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
   useEffect(() => {
     setData(null);
-    apiRequest(`/reports/gstr1?month=${gstMonth}`).then(setData).catch(() => {});
+    apiRequest(`/reports/gstr1?month=${gstMonth}`).then(setData).catch(loadError);
     setCheck(null);
     apiRequest(`/reports/gstr1/check?month=${gstMonth}`).then(setCheck).catch(() => {});
   }, [gstMonth]);
@@ -172,7 +173,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
       const xml = await apiRequest(`/reports/export/tally-xml?${q}`, { rawText: true });
       triggerDownload(xml, `tally-${part === 'masters' ? 'ledgers' : tally.type}-${tally.from}-to-${tally.to}.xml`, 'application/xml;charset=utf-8;');
     } catch (err) {
-      alert(err.message || 'Unable to export Tally XML.');
+      toast.error(err.message || 'Unable to export Tally XML.');
     } finally {
       setTally((t) => ({ ...t, busy: false }));
     }
@@ -183,7 +184,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
     try {
       await openBlob('/reports/export/invoices-zip', 'techx-finalized-invoices.zip');
     } catch (err) {
-      alert(err.message || 'Unable to export PDF ZIP.');
+      toast.error(err.message || 'Unable to export PDF ZIP.');
     } finally {
       setZipBusy(false);
     }

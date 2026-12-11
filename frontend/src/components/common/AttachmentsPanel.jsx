@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { confirmAction, toast, loadError } from '../ui/feedback.jsx';
 import { FileText, Paperclip, Trash2, Upload } from 'lucide-react';
 import { apiRequest, openBlob } from '../../api/client.js';
 
@@ -53,7 +54,7 @@ export function AttachmentsPanel({ entityType, entityId = null, pending = [], on
   };
 
   const remove = async (id) => {
-    if (!window.confirm('Remove this attachment?')) return;
+    if (!await confirmAction('Remove this attachment?')) return;
     await apiRequest(`/attachments/${id}`, { method: 'DELETE' }).catch((e) => setError(e.message));
     load();
   };

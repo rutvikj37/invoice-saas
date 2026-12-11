@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search, Trash2 } from 'lucide-react';
+import { confirmAction, toast, loadError, EmptyState, Skeleton } from '../components/ui/feedback.jsx';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRightLeft, Download, FileDown, FileText, FilePlus2, MessageCircle, Search, Trash2 } from 'lucide-react';
 import { apiRequest, downloadText, openBlob } from '../api/client.js';
 import { DOC_TYPES, allowedDocType } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -27,7 +28,8 @@ export function SalesListPage({ mode = 'SALES' }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [paymentFilter, setPaymentFilter] = useState('ALL');
+  const [urlParams] = useSearchParams();
+  const [paymentFilter, setPaymentFilter] = useState(() => urlParams.get('payment') || 'ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [noteTypeFilter, setNoteTypeFilter] = useState('CREDIT_NOTE');
@@ -68,7 +70,7 @@ export function SalesListPage({ mode = 'SALES' }) {
   }, [docTypeQuery, statusFilter, paymentFilter]);
 
   const handleDeleteOne = async (inv) => {
-    if (!window.confirm(`Permanently delete ${inv.invoice_number} (${inv.party_name})? This restores stock and removes linked payments.`)) return;
+    if (!await confirmAction(`Permanently delete ${inv.invoice_number} (${inv.party_name})? This restores stock and removes linked payments.`)) return;
     setError('');
     try {
       await apiRequest(`/sales/${inv.id}`, { method: 'DELETE' });
@@ -83,7 +85,7 @@ export function SalesListPage({ mode = 'SALES' }) {
       const res = await apiRequest(`/sales/${id}/convert-to-invoice`, { method: 'POST' });
       navigate(`/sales/${res.invoiceId}`);
     } catch (err) {
-      alert(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -310,7 +312,37 @@ export function SalesListPage({ mode = 'SALES' }) {
 
       {/* Table */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Phones: one card per document */}
+        <div className="md:hidden divide-y divide-light-outline-variant">
+          {loading ? (
+            <div className="p-4 flex flex-col gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
+          ) : invoices.length === 0 ? (
+            <EmptyState
+              icon={FileText}
+              title="No documents yet"
+              description="Documents you create will show up here."
+              action={can('sales.write') && <Link to={`/sales/new?docType=${createDocType}`} className="inline-flex h-9 px-4 items-center rounded-md bg-light-primary text-light-on-primary font-label text-label-md">Create one</Link>}
+            />
+          ) : (
+            listCtrl.paginatedRows.map((inv) => (
+              <Link key={inv.id} to={`/sales/${inv.id}`} className="flex items-start justify-between gap-3 px-4 py-3 active:bg-light-surface-container-low">
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-md font-medium truncate">{inv.party_name}</div>
+                  <div className="font-mono text-mono-sm text-light-primary">{inv.invoice_number}</div>
+                  <div className="text-body-sm text-light-on-surface-variant tabular-nums">{formatDate(inv.invoice_date)}</div>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <div className="font-medium tabular-nums">{formatINR(inv.grand_total)}</div>
+                  {Number(inv.balance_due) > 0 && <div className="text-label-sm text-light-on-surface-variant tabular-nums">Due {formatINR(inv.balance_due)}</div>}
+                  <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status)}>
+                    {inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status}
+                  </Badge>
+                </div>
+              </Link>
+            ))
+          )}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -338,7 +370,7 @@ export function SalesListPage({ mode = 'SALES' }) {
               {loading ? (
                 <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">Loading documents...</td></tr>
               ) : invoices.length === 0 ? (
-                <tr><td colSpan={canDelete ? 8 : 7} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No documents found.</td></tr>
+                <tr><td colSpan={canDelete ? 8 : 7}><EmptyState icon={FileText} title="No documents found" description="Try a different filter, or create a new document." action={can('sales.write') && <Link to={`/sales/new?docType=${createDocType}`} className="inline-flex h-9 px-4 items-center rounded-md bg-light-primary text-light-on-primary font-label text-label-md">Create document</Link>} /></td></tr>
               ) : (
                 listCtrl.paginatedRows.map((inv) => (
                   <tr key={inv.id} className="hover:bg-light-surface-container-low">
@@ -387,7 +419,7 @@ export function SalesListPage({ mode = 'SALES' }) {
                           type="button"
                           title="Download PDF"
                           aria-label={`Download PDF of ${inv.invoice_number}`}
-                          onClick={() => openBlob(`/sales/${inv.id}/pdf?download=1`, `${inv.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`).catch((e) => alert(e.message))}
+                          onClick={() => openBlob(`/sales/${inv.id}/pdf?download=1`, `${inv.invoice_number.replace(/[^\w.-]+/g, '_')}.pdf`).catch((e) => toast.error(e.message))}
                           className="p-1 rounded border border-light-outline-variant hover:bg-light-surface-container"
                         >
                           <FileDown className="w-3.5 h-3.5" />

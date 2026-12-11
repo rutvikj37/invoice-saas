@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useUnsavedGuard } from '../utils/useUnsavedGuard.js';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRightLeft, Ban, Download, FilePlus2, Mail, Package, Pencil, Printer, Search, Send, Trash2, Wrench } from 'lucide-react';
 import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
@@ -58,7 +60,7 @@ export function PurchaseOrdersPage() {
   const listCtrl = useListControls(filteredOrders, { defaultPageSize: 15 });
 
   const handleDeleteOrder = async (o) => {
-    if (!window.confirm(`Permanently delete purchase order ${o.po_number}?`)) return;
+    if (!await confirmAction(`Permanently delete purchase order ${o.po_number}?`)) return;
     setError('');
     try {
       await apiRequest(`/purchase-orders/${o.id}`, { method: 'DELETE' });
@@ -193,6 +195,7 @@ const line = (lineType = 'PRODUCT') => ({ key: `po${(k += 1)}`, lineType, itemId
 export function PurchaseOrderEditorPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { formRef: unsavedRef, markClean } = useUnsavedGuard();
   const { company } = useAuth();
   const isEdit = Boolean(id);
   const [vendors, setVendors] = useState([]);
@@ -238,7 +241,8 @@ export function PurchaseOrderEditorPage() {
     try {
       const body = { ...form, vendorId: Number(form.vendorId), status, items: lines.map(({ key, ...l }) => ({ ...l, itemId: l.itemId || null })) };
       const res = await apiRequest(isEdit ? `/purchase-orders/${id}` : '/purchase-orders', { method: isEdit ? 'PUT' : 'POST', body });
-      if (pending.length) await uploadPendingAttachments('PURCHASE_ORDER', res.order.id, pending).catch(() => {});
+      if (pending.length) await uploadPendingAttachments('PURCHASE_ORDER', res.order.id, pending).catch((e) => toast.error(`Saved, but attachments failed: ${e.message}`));
+      markClean();
       navigate(`/purchases/orders/${res.order.id}`);
     } catch (e) {
       setError(e.message);
@@ -248,7 +252,7 @@ export function PurchaseOrderEditorPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={unsavedRef} className="flex flex-col gap-5">
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <Link to="/purchases/orders" className="inline-flex items-center gap-1.5 text-label-md text-light-on-surface-variant"><ArrowLeft className="w-4 h-4" /> Purchase Orders</Link>
         <div className="flex gap-2">
@@ -401,8 +405,8 @@ export function PurchaseOrderDetailPage() {
           {canWrite && <button type="button" onClick={() => setEmailOpen(true)} className={btn}><Mail className="w-4 h-4" /> Email vendor</button>}
           {canWrite && editable && <Link to={`/purchases/orders/${id}/edit`} className={btn}><Pencil className="w-3.5 h-3.5" /> Edit</Link>}
           {canWrite && editable && <button type="button" onClick={() => setConvertOpen(true)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md"><ArrowRightLeft className="w-4 h-4" /> Convert to Bill</button>}
-          {canWrite && editable && <button type="button" disabled={busy} onClick={() => window.confirm('Cancel this purchase order?') && act(() => apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' }), 'Purchase order cancelled.')} className={`${btn} text-light-error`}><Ban className="w-4 h-4" /> Cancel</button>}
-          {can('records.delete') && po.status !== 'CONVERTED' && <button type="button" aria-label="Delete purchase order" onClick={async () => { if (window.confirm('Permanently delete this purchase order?')) { await apiRequest(`/purchase-orders/${id}`, { method: 'DELETE' }).catch((e) => setMsg(e.message)); navigate('/purchases/orders'); } }} className={`${btn} text-light-error`}><Trash2 className="w-4 h-4" /></button>}
+          {canWrite && editable && <button type="button" disabled={busy} onClick={async () => (await confirmAction('Cancel this purchase order?')) && act(() => apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' }), 'Purchase order cancelled.')} className={`${btn} text-light-error`}><Ban className="w-4 h-4" /> Cancel</button>}
+          {can('records.delete') && po.status !== 'CONVERTED' && <button type="button" aria-label="Delete purchase order" onClick={async () => { if (await confirmAction('Permanently delete this purchase order?')) { await apiRequest(`/purchase-orders/${id}`, { method: 'DELETE' }).catch((e) => setMsg(e.message)); navigate('/purchases/orders'); } }} className={`${btn} text-light-error`}><Trash2 className="w-4 h-4" /></button>}
         </div>
       </div>
       {msg && <div className="p-3 rounded-lg bg-light-primary-container text-light-on-primary-container text-body-sm no-print" role="status">{msg}</div>}

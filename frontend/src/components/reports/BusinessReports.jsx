@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../ui/feedback.jsx';
 import { BarChart3, Download, Mail, Printer, Send } from 'lucide-react';
 import { apiRequest, downloadText } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -62,7 +63,7 @@ export function BusinessReports({ initialReport = 'summary' }) {
   const [emailMsg, setEmailMsg] = useState('');
 
   useEffect(() => {
-    apiRequest('/reports/business/catalog').then((d) => setCatalog(d.catalog || [])).catch(() => {});
+    apiRequest('/reports/business/catalog').then((d) => setCatalog(d.catalog || [])).catch(loadError);
   }, []);
 
   useEffect(() => {

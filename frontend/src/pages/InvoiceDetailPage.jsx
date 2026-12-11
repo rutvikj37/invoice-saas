@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, ArrowRightLeft, Ban, CheckCircle2, Copy, Download, ExternalLink, FileJson, IndianRupee, Lock, Mail, MessageCircle, Pencil, PenLine, Printer, Send, Trash2, Undo2 } from 'lucide-react';
@@ -59,7 +60,7 @@ export function InvoiceDetailPage() {
           })
         );
       })
-      .catch(() => {})
+      .catch(loadError)
       .finally(() => setLoading(false));
   };
 
@@ -91,13 +92,13 @@ export function InvoiceDetailPage() {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm('Cancel this document? Stock from a finalized invoice is returned to inventory. This cannot be undone.')) return;
+    if (!await confirmAction('Cancel this document? Stock from a finalized invoice is returned to inventory. This cannot be undone.')) return;
     await run(() => apiRequest(`/sales/${id}/cancel`, { method: 'POST' }), 'Document cancelled.');
     load();
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('Permanently delete this draft? This cannot be undone.')) return;
+    if (!await confirmAction('Permanently delete this draft? This cannot be undone.')) return;
     const r = await run(() => apiRequest(`/sales/${id}`, { method: 'DELETE' }));
     if (r) navigate(docListPath(data.invoice.doc_type));
   };
@@ -134,7 +135,7 @@ export function InvoiceDetailPage() {
   };
 
   const handleUndoAllocation = async (p) => {
-    if (!window.confirm(`Undo the ${formatMoney(p.amount)} advance adjustment? The invoice becomes due again and the money goes back to the customer's advance.`)) return;
+    if (!await confirmAction(`Undo the ${formatMoney(p.amount)} advance adjustment? The invoice becomes due again and the money goes back to the customer's advance.`)) return;
     const r = await run(() => apiRequest(`/payments/allocations/${p.allocation_id}`, { method: 'DELETE' }), 'Advance adjustment removed.');
     if (r) load();
   };

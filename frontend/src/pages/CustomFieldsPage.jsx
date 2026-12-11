@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -63,8 +64,8 @@ export function CustomFieldsPage() {
   };
 
   const remove = async (f) => {
-    if (!window.confirm(`Delete the field “${f.label}”? Values already saved on documents stay in the database but are no longer shown.`)) return;
-    await apiRequest(`/custom-fields/${f.id}`, { method: 'DELETE' }).catch((e) => alert(e.message));
+    if (!await confirmAction(`Delete the field “${f.label}”? Values already saved on documents stay in the database but are no longer shown.`)) return;
+    await apiRequest(`/custom-fields/${f.id}`, { method: 'DELETE' }).catch((e) => toast.error(e.message));
     load();
   };
 

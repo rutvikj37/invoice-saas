@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useUnsavedGuard } from '../utils/useUnsavedGuard.js';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, GripVertical, Package, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -70,6 +72,7 @@ function Field({ label, children, className = '' }) {
 
 export function CreateInvoicePage() {
   const navigate = useNavigate();
+  const { formRef: unsavedRef, markClean } = useUnsavedGuard();
   const { id: editId } = useParams();
   const [searchParams] = useSearchParams();
   const { company, setCompany, can } = useAuth();
@@ -148,7 +151,7 @@ export function CreateInvoicePage() {
         setNumberFy(r.financialYear || fy);
         setInvoiceNumber(r.invoiceNumber);
       })
-      .catch(() => {});
+      .catch(loadError);
     return () => {
       alive = false;
     };
@@ -476,9 +479,10 @@ export function CreateInvoicePage() {
         },
       });
       if (pendingFiles.length) {
-        await uploadPendingAttachments('SALES_INVOICE', res.invoice.id, pendingFiles).catch((e) => alert(`Saved, but attachments failed: ${e.message}`));
+        await uploadPendingAttachments('SALES_INVOICE', res.invoice.id, pendingFiles).catch((e) => toast.error(`Saved, but attachments failed: ${e.message}`));
       }
       clearLocalDraft();
+      markClean();
       navigate(`/sales/${res.invoice.id}`);
     } catch (err) {
       setError(err.message);
@@ -493,7 +497,7 @@ export function CreateInvoicePage() {
       setCompany(res.company);
       setSettingsOpen(false);
     } catch (err) {
-      alert(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -503,7 +507,7 @@ export function CreateInvoicePage() {
   const dueLabel = docType === 'QUOTATION' || docType === 'PROFORMA' ? 'Valid Till' : docType === 'SALES_ORDER' ? 'Expected Delivery' : 'Due Date';
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={unsavedRef} className="flex flex-col gap-5">
       {/* Header bar */}
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookOpen, Landmark, Pencil, Plus, Scale, Trash2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -143,7 +144,7 @@ export function AccountsPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            if (!window.confirm(`Delete account ${a.name}?`)) return;
+                            if (!await confirmAction(`Delete account ${a.name}?`)) return;
                             try {
                               await apiRequest(`/accounts/${a.id}`, { method: 'DELETE' });
                               load();
@@ -388,7 +389,7 @@ function EntriesTab({ canWrite, canDelete, onAdd, reloadKey, onChanged, setError
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!window.confirm(`Delete this ${e.type_label.toLowerCase()} entry of ${formatINR(e.amount)}?`)) return;
+                        if (!await confirmAction(`Delete this ${e.type_label.toLowerCase()} entry of ${formatINR(e.amount)}?`)) return;
                         try {
                           await apiRequest(`/accounts/entries/${e.id}`, { method: 'DELETE' });
                           onChanged();

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { loadError } from '../components/ui/feedback.jsx';
 import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
 import {
   Building2,
@@ -109,7 +110,7 @@ export function SettingsPage() {
   }, [company]);
 
   useEffect(() => {
-    apiRequest('/company/team').then((d) => setMembers(d.members || [])).catch(() => {});
+    apiRequest('/company/team').then((d) => setMembers(d.members || [])).catch(loadError);
     apiRequest('/auth/sessions').then((d) => setSessions(d.sessions || [])).catch(() => {});
     apiRequest('/company/email-status')
       .then((d) => {

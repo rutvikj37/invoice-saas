@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Download, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { confirmAction, toast, loadError, EmptyState, Skeleton } from '../components/ui/feedback.jsx';
+import { BookOpen, Download, Pencil, Plus, Search, Trash2, X, UserPlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { apiRequest } from '../api/client.js';
@@ -57,7 +58,7 @@ export function PartiesPage() {
     if (search.trim()) params.set('search', search.trim());
     apiRequest(`/parties?${params.toString()}`)
       .then((d) => setParties(d.parties || []))
-      .catch(() => {});
+      .catch(loadError);
   }, [typeFilter, search]);
 
   useEffect(() => {
@@ -109,7 +110,7 @@ export function PartiesPage() {
   };
 
   const handleDelete = async (p) => {
-    if (!window.confirm(`Delete "${p.name}"? Parties with existing invoices or bills cannot be deleted.`)) return;
+    if (!await confirmAction(`Delete "${p.name}"? Parties with existing invoices or bills cannot be deleted.`)) return;
     setError('');
     try {
       await apiRequest(`/parties/${p.id}`, { method: 'DELETE' });
@@ -290,7 +291,27 @@ export function PartiesPage() {
       />
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="md:hidden divide-y divide-light-outline-variant">
+          {filteredParties.length === 0 ? (
+            <EmptyState icon={UserPlus} title="No parties found" description="Add your customers and suppliers to bill them faster." />
+          ) : (
+            listCtrl.paginatedRows.map((p) => (
+              <button key={p.id} type="button" onClick={() => openLedger(p.id)} className="w-full text-left flex items-start justify-between gap-3 px-4 py-3 active:bg-light-surface-container-low">
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-md font-medium truncate">{p.name}</div>
+                  <div className="text-body-sm text-light-on-surface-variant truncate">{p.phone || p.email || '—'}</div>
+                  <div className="font-mono text-mono-sm text-light-outline">{p.gstin || 'Unregistered'}</div>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <Badge variant={p.type === 'CUSTOMER' ? 'primary' : 'neutral'}>{p.type}</Badge>
+                  {Number(p.receivable_balance || 0) > 0 && <div className="text-label-sm tabular-nums">Receive {formatINR(p.receivable_balance)}</div>}
+                  {Number(p.payable_balance || 0) > 0 && <div className="text-label-sm text-warning tabular-nums">Pay {formatINR(p.payable_balance)}</div>}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -315,7 +336,7 @@ export function PartiesPage() {
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
               {filteredParties.length === 0 ? (
-                <tr><td colSpan={canDelete ? 7 : 6} className="px-4 py-8 text-center text-body-sm text-light-on-surface-variant">No matching parties found.</td></tr>
+                <tr><td colSpan={canDelete ? 7 : 6}><EmptyState icon={UserPlus} title="No matching parties" description="Add your customers and suppliers to bill them faster." /></td></tr>
               ) : (
                 listCtrl.paginatedRows.map((p) => (
                   <tr key={p.id} onClick={() => openLedger(p.id)} className="hover:bg-light-surface-container-low cursor-pointer">

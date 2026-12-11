@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Ban, ClipboardList, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -35,7 +36,7 @@ export function StockAdjustmentsPage() {
     if (reasonFilter) p.set('reason', reasonFilter);
     apiRequest(`/inventory/adjustments?${p}`).then((d) => setRows(d.adjustments || [])).catch((e) => setError(e.message));
   };
-  const loadItems = () => apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(() => {});
+  const loadItems = () => apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(loadError);
 
   useEffect(() => {
     apiRequest('/inventory/adjustments/reasons').then((d) => setReasons(d.reasons || [])).catch(() => {});
@@ -78,14 +79,14 @@ export function StockAdjustmentsPage() {
   };
 
   const cancelAdj = async (a) => {
-    if (!window.confirm(`Reverse ${a.adj_number}? Each item's quantity is changed back by the same amount.`)) return;
+    if (!await confirmAction(`Reverse ${a.adj_number}? Each item's quantity is changed back by the same amount.`)) return;
     try {
       await apiRequest(`/inventory/adjustments/${a.id}/cancel`, { method: 'POST' });
       setView(null);
       load();
       loadItems();
     } catch (e) {
-      alert(e.message);
+      toast.error(e.message);
     }
   };
 

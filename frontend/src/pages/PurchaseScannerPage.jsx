@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -735,8 +736,8 @@ export function PurchaseScannerPage() {
             {scans.length > 0 && scans.some((s) => s.status !== 'PROCESSING') && (
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm('Clear all uploaded scans from the queue? (Unstarted queued credits are refunded automatically.)')) {
+                onClick={async () => {
+                  if (await confirmAction('Clear all uploaded scans from the queue? (Unstarted queued credits are refunded automatically.)')) {
                     handleClearQueue('all');
                   }
                 }}

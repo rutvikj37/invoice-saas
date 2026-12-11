@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, CalendarClock, Mail, Pause, Pencil, Play, Plus, Search, Trash2, Zap } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -47,7 +48,7 @@ export function RecurringInvoicesPage() {
         setParties(r2.parties || []);
         setInvoices(r3.invoices || []);
       })
-      .catch(() => {});
+      .catch(loadError);
   };
 
   useEffect(load, []);
@@ -273,7 +274,7 @@ export function RecurringInvoicesPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => window.confirm(`Delete schedule "${s.title}"? Invoices already created are kept.`) && act(s.id, () => apiRequest(`/sales/recurring/${s.id}`, { method: 'DELETE' }))}
+                          onClick={async () => (await confirmAction(`Delete schedule "${s.title}"? Invoices already created are kept.`)) && act(s.id, () => apiRequest(`/sales/recurring/${s.id}`, { method: 'DELETE' }))}
                           aria-label="Delete schedule"
                           className="p-1.5 rounded border border-light-outline-variant text-light-error"
                         >

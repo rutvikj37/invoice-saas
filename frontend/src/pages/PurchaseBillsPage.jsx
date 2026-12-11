@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useUnsavedGuard } from '../utils/useUnsavedGuard.js';
+import { confirmAction, toast, loadError, EmptyState, Skeleton } from '../components/ui/feedback.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -10,8 +12,7 @@ import {
   ScanLine,
   Search,
   Trash2,
-  X,
-} from 'lucide-react';
+  X, ShoppingCart } from 'lucide-react';
 import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
 import { apiRequest } from '../api/client.js';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
@@ -142,7 +143,7 @@ export function PurchaseBillsPage() {
   };
 
   const handleDeleteBill = async (bill) => {
-    if (!window.confirm(`Delete purchase bill ${bill.bill_number} (${bill.vendor_invoice_no})? Linked payments will be removed and stock reversed.`)) {
+    if (!await confirmAction(`Delete purchase bill ${bill.bill_number} (${bill.vendor_invoice_no})? Linked payments will be removed and stock reversed.`)) {
       return;
     }
     setError('');
@@ -307,7 +308,28 @@ export function PurchaseBillsPage() {
       />
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="md:hidden divide-y divide-light-outline-variant">
+          {loading ? (
+            <div className="p-4 flex flex-col gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
+          ) : filteredBills.length === 0 ? (
+            <EmptyState icon={ShoppingCart} title="No purchase bills yet" description="Scan a supplier bill with AI or enter one manually." action={<Link to="/purchases/manual" className="inline-flex h-9 px-4 items-center rounded-md bg-light-primary text-light-on-primary font-label text-label-md">Add purchase bill</Link>} />
+          ) : (
+            listCtrl.paginatedRows.map((b) => (
+              <button key={b.id} type="button" onClick={() => openDetail(b.id)} className="w-full text-left flex items-start justify-between gap-3 px-4 py-3 active:bg-light-surface-container-low">
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-md font-medium truncate">{b.vendor_name}</div>
+                  <div className="font-mono text-mono-sm text-light-primary">{b.bill_number} · {b.vendor_invoice_no}</div>
+                  <div className="text-body-sm text-light-on-surface-variant tabular-nums">{formatDate(b.bill_date)}{b.due_date ? ` · Due ${formatDate(b.due_date)}` : ''}</div>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <div className="font-medium tabular-nums">{formatINR(b.grand_total)}</div>
+                  {Number(b.balance_due || 0) > 0 ? <div className="text-label-sm text-warning tabular-nums">Due {formatINR(b.balance_due)}</div> : <div className="text-label-sm text-success">Paid</div>}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -336,7 +358,7 @@ export function PurchaseBillsPage() {
               {loading ? (
                 <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm">Loading purchase bills...</td></tr>
               ) : filteredBills.length === 0 ? (
-                <tr><td colSpan={canDelete ? 9 : 8} className="px-4 py-8 text-center text-body-sm">No purchase bills recorded.</td></tr>
+                <tr><td colSpan={canDelete ? 9 : 8}><EmptyState icon={ShoppingCart} title="No purchase bills found" description="Scan a supplier bill with AI or enter one manually." action={<Link to="/purchases/manual" className="inline-flex h-9 px-4 items-center rounded-md bg-light-primary text-light-on-primary font-label text-label-md">Add purchase bill</Link>} /></td></tr>
               ) : (
                 listCtrl.paginatedRows.map((b) => (
                   <tr key={b.id} onClick={() => openDetail(b.id)} className="hover:bg-light-surface-container-low cursor-pointer">
@@ -722,6 +744,7 @@ const emptyPurchaseLine = () => ({
 
 export function ManualPurchasePage() {
   const navigate = useNavigate();
+  const { formRef: unsavedRef, markClean } = useUnsavedGuard();
   const [vendors, setVendors] = useState([]);
   const [catalog, setCatalog] = useState([]);
   const [vendorId, setVendorId] = useState('');
@@ -820,6 +843,7 @@ export function ManualPurchasePage() {
           })),
         },
       });
+      markClean();
       navigate('/purchases/bills');
     } catch (err) {
       setError(err.message);
@@ -829,7 +853,7 @@ export function ManualPurchasePage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-5">
+    <div ref={unsavedRef} className="max-w-4xl mx-auto flex flex-col gap-5">
       <div>
         <h1 className="font-headline text-headline-lg">Manual Purchase Entry</h1>
         <p className="text-body-md text-light-on-surface-variant">Uses 0 AI credits. Unlimited multi-line GST purchase recording with stock auto-update.</p>

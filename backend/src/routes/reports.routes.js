@@ -117,6 +117,35 @@ router.get('/dashboard', async (req, res, next) => {
        FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED'`,
       [cid]
     );
+    // Last 6 months of finalized sales vs approved purchases, for the dashboard trend chart.
+    const salesByMonth = await query(
+      `SELECT DATE_FORMAT(invoice_date, '%Y-%m') AS ym, COALESCE(SUM(grand_total), 0) AS total
+       FROM sales_invoices
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})
+         AND invoice_date >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)
+       GROUP BY ym`,
+      [cid]
+    );
+    const purchasesByMonth = await query(
+      `SELECT DATE_FORMAT(bill_date, '%Y-%m') AS ym, COALESCE(SUM(grand_total), 0) AS total
+       FROM purchase_bills
+       WHERE company_id = ? AND status = 'APPROVED'
+         AND bill_date >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)
+       GROUP BY ym`,
+      [cid]
+    );
+    const monthlyTrend = [];
+    {
+      const now = new Date();
+      const sMap = Object.fromEntries(salesByMonth.map((r) => [r.ym, Number(r.total || 0)]));
+      const pMap = Object.fromEntries(purchasesByMonth.map((r) => [r.ym, Number(r.total || 0)]));
+      for (let i = 5; i >= 0; i -= 1) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        monthlyTrend.push({ month: ym, sales: sMap[ym] || 0, purchases: pMap[ym] || 0 });
+      }
+    }
+
     const outputGst = Number(salesKpi.output_gst || 0);
     const totalItc = Number(purchaseKpi.input_gst || 0) + Number(expenseKpi.expense_itc || 0) - Number(returnKpi.tax || 0);
 
@@ -136,6 +165,7 @@ router.get('/dashboard', async (req, res, next) => {
         approvedBillsCount: purchaseKpi.approved_bills_count,
       },
       recentInvoices,
+      monthlyTrend,
       pendingScans,
       lowStockItems,
     });
