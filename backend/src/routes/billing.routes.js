@@ -898,11 +898,16 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
       if (!subscriptionFallback) return { notFound: true };
       const allPacks = await getConfiguredTopupPacks({ includeDisabled: true });
       const pack = allPacks.find((p) => p.code === packCode) || allPacks[0] || TOPUP_PACKS[0];
+      // Same pricing as /topup/create-order: pack price + GST (the customer was charged the GST-inclusive total).
+      const plan = await getActivePlan().catch(() => null);
+      const gstPct = Number(plan?.gstPct ?? 18);
+      const fbGst = Number(((pack.priceInr * gstPct) / 100).toFixed(2));
+      const fbTotal = Number((pack.priceInr + fbGst).toFixed(2));
       const [ins] = await conn.execute(
         `INSERT INTO ai_credit_topups
            (company_id, user_id, subscription_id, pack_code, pack_name, credits_added, amount_inr, gst_inr, total_inr, razorpay_order_id, status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
-        [company?.id || null, subscriptionFallback.user_id, subscriptionFallback.id, pack.code, pack.name, pack.credits, pack.priceInr, 0, pack.priceInr, orderId]
+        [company?.id || null, subscriptionFallback.user_id, subscriptionFallback.id, pack.code, pack.name, pack.credits, pack.priceInr, fbGst, fbTotal, orderId]
       );
       const [created] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE id = ?`, [ins.insertId]);
       topup = created[0];
