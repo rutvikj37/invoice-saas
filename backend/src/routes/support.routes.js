@@ -4,9 +4,10 @@ import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { requireCompany, requireSuperAdmin } from '../middleware/auth.js';
 import {
-  TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES,
+  TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES, DONE_STATUSES, STATUS_LABEL, SLA_HOURS, AUTOMATION, SLA_SELECT,
   SUPPORT_MAX_BYTES, SUPPORT_MAX_FILES, checkSupportFiles, saveSupportFiles, supportFilePath,
-  adminView, clientView, getSupportContacts, notifyClientOfReply, parseMessages, ticketNumber,
+  adminView, clientView, cleanTags, getSupportContacts, notifyClientOfReply, notifyNewTicket, notifyTeamOfCustomerReply,
+  parseMessages, parseTags, ticketNumber,
 } from '../services/supportService.js';
 
 /** Mounted inside workspace.routes (requireAuth already applied). */
@@ -26,9 +27,25 @@ function sendFile(res, a, download) {
 }
 
 const clip = (s, n) => String(s ?? '').trim().slice(0, n);
+const who = (u) => u.full_name || u.email;
+const now = () => new Date().toISOString();
+const prettyStatus = (s) => STATUS_LABEL[s] || s;
+
+const ADMIN_SELECT = `SELECT t.*, ${SLA_SELECT}, c.legal_name AS client_name, c.gstin AS client_gstin,
+    u.full_name AS requester_name, u.email AS requester_email, u.phone AS requester_phone,
+    (SELECT COUNT(*) FROM support_tickets x WHERE x.company_id = t.company_id) AS client_ticket_count
+  FROM support_tickets t JOIN companies c ON c.id = t.company_id JOIN users u ON u.id = t.user_id`;
 
 async function ownTicket(req) {
-  const rows = await query(`SELECT * FROM support_tickets WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
+  const rows = await query(
+    `SELECT t.*, ${SLA_SELECT}, u.full_name AS requester_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
+     WHERE t.id = ? AND t.company_id = ? LIMIT 1`,
+    [req.params.id, req.company.id]
+  );
+  return rows[0] || null;
+}
+async function adminTicket(id) {
+  const rows = await query(`${ADMIN_SELECT} WHERE t.id = ? LIMIT 1`, [id]);
   return rows[0] || null;
 }
 
@@ -36,16 +53,20 @@ async function ownTicket(req) {
 
 router.get('/support/meta', requireCompany, async (_req, res, next) => {
   try {
-    res.json({ contacts: await getSupportContacts(), categories: TICKET_CATEGORIES, priorities: TICKET_PRIORITIES });
+    res.json({ contacts: await getSupportContacts(), categories: TICKET_CATEGORIES, priorities: TICKET_PRIORITIES, sla: SLA_HOURS, automation: AUTOMATION });
   } catch (err) { next(err); }
 });
 
 router.get('/support-tickets', requireCompany, async (req, res, next) => {
   try {
-    const rows = await query(`SELECT * FROM support_tickets WHERE company_id = ? ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC`, [req.company.id]);
+    const rows = await query(
+      `SELECT t.*, ${SLA_SELECT}, u.full_name AS requester_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
+       WHERE t.company_id = ? ORDER BY COALESCE(t.last_message_at, t.created_at) DESC, t.id DESC`,
+      [req.company.id]
+    );
     const tickets = rows.map((t) => {
       const v = clientView(t);
-      const last = v.messages[v.messages.length - 1];
+      const last = v.messages.filter((m) => m.role !== 'SYSTEM').pop();
       return { ...v, messages: undefined, message_count: v.messages.length, last_message: last ? { role: last.role, text: clip(last.text, 140), at: last.at } : null };
     });
     res.json({ tickets, unread: tickets.filter((t) => t.unread_by_user).length });
@@ -73,25 +94,30 @@ router.post('/support-tickets', requireCompany, maybeFiles, async (req, res, nex
     const category = TICKET_CATEGORIES.includes(b.category) ? b.category : 'Other';
     const priority = TICKET_PRIORITIES.includes(b.priority) ? b.priority : 'MEDIUM';
     const channel = ['IN_APP', 'PHONE', 'WHATSAPP'].includes(b.preferredChannel) ? b.preferredChannel : 'IN_APP';
+    const related = Number(b.relatedTicketId) || null;
     const context = {
       page: clip(ctxIn?.page, 200),
       userAgent: clip(req.headers['user-agent'], 250),
       plan: req.subscription?.plan_name || null,
       planStatus: req.subscription?.status || null,
+      ...(related ? { relatedTicket: ticketNumber(related) } : {}),
     };
-    const now = new Date().toISOString();
-    const messages = [{ sender: req.user.full_name || req.user.email, role: 'USER', text: message, at: now }];
+    const sla = SLA_HOURS[priority];
+    const messages = [{ sender: who(req.user), role: 'USER', text: message, at: now() }];
     const ins = await query(
-      `INSERT INTO support_tickets (company_id, user_id, subject, category, priority, status, messages_json, contact_phone, preferred_channel, context_json, unread_by_admin, unread_by_user, last_message_at, last_message_role)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, 1, 0, NOW(), 'USER')`,
-      [req.company.id, req.user.id, subject, category, priority, JSON.stringify(messages), clip(b.contactPhone || req.user.phone, 30) || null, channel, JSON.stringify(context)]
+      `INSERT INTO support_tickets (company_id, user_id, subject, category, priority, status, messages_json, contact_phone, preferred_channel, context_json,
+         unread_by_admin, unread_by_user, last_message_at, last_message_role, first_response_due_at, resolution_due_at)
+       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, 1, 0, NOW(), 'USER', DATE_ADD(NOW(), INTERVAL ? HOUR), DATE_ADD(NOW(), INTERVAL ? HOUR))`,
+      [req.company.id, req.user.id, subject, category, priority, JSON.stringify(messages), clip(b.contactPhone || req.user.phone, 30) || null, channel, JSON.stringify(context), sla.firstResponse, sla.resolution]
     );
     const files = await saveSupportFiles({ files: req.files, ticketId: ins.insertId, companyId: req.company.id, userId: req.user.id, role: 'USER' });
     if (files.length) {
       messages[0].attachments = files;
       await query(`UPDATE support_tickets SET messages_json = ? WHERE id = ?`, [JSON.stringify(messages), ins.insertId]);
     }
-    const [t] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [ins.insertId]);
+    req.params.id = ins.insertId;
+    const t = await ownTicket(req);
+    notifyNewTicket(t, { requester: req.user, companyName: req.company.legal_name || 'a client', message }).catch(() => {});
     res.status(201).json({ ticket: clientView(t), message: `Ticket ${ticketNumber(t.id)} created. Our team will reply here.` });
   } catch (err) { next(err); }
 });
@@ -104,17 +130,23 @@ router.post('/support-tickets/:id/reply', requireCompany, maybeFiles, async (req
     if (bad) return res.status(415).json({ error: bad });
     const t = await ownTicket(req);
     if (!t) return res.status(404).json({ error: 'Ticket not found.' });
+    if (t.status === 'CLOSED') return res.status(409).json({ error: `${ticketNumber(t.id)} is closed. Please open a new ticket and we will link it to this one.` });
     const files = await saveSupportFiles({ files: req.files, ticketId: t.id, companyId: t.company_id, userId: req.user.id, role: 'USER' });
     const msgs = parseMessages(t);
-    msgs.push({ sender: req.user.full_name || req.user.email, role: 'USER', text, at: new Date().toISOString(), ...(files.length ? { attachments: files } : {}) });
+    const reopening = t.status === 'RESOLVED';
+    if (reopening) msgs.push({ sender: who(req.user), role: 'SYSTEM', text: 'Ticket reopened by the customer.', at: now() });
+    msgs.push({ sender: who(req.user), role: 'USER', text, at: now(), ...(files.length ? { attachments: files } : {}) });
     // A client reply on a resolved or waiting ticket puts it back in the team's queue.
     const status = t.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'OPEN';
     await query(
-      `UPDATE support_tickets SET messages_json = ?, status = ?, unread_by_admin = 1, unread_by_user = 0, last_message_at = NOW(), last_message_role = 'USER', resolved_at = NULL WHERE id = ?`,
-      [JSON.stringify(msgs), status, t.id]
+      `UPDATE support_tickets SET messages_json = ?, status = ?, unread_by_admin = 1, unread_by_user = 0, last_message_at = NOW(), last_message_role = 'USER',
+         resolved_at = NULL, reminder_sent_at = NULL, reopened_count = reopened_count + ?,
+         resolution_due_at = IF(?, DATE_ADD(NOW(), INTERVAL ? HOUR), resolution_due_at)
+       WHERE id = ?`,
+      [JSON.stringify(msgs), status, reopening ? 1 : 0, reopening ? 1 : 0, (SLA_HOURS[t.priority] || SLA_HOURS.MEDIUM).resolution, t.id]
     );
-    const [u] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [t.id]);
-    res.json({ ticket: clientView(u) });
+    notifyTeamOfCustomerReply(t, { requester: req.user, text }).catch(() => {});
+    res.json({ ticket: clientView(await ownTicket(req)) });
   } catch (err) { next(err); }
 });
 
@@ -122,15 +154,28 @@ router.post('/support-tickets/:id/resolve', requireCompany, async (req, res, nex
   try {
     const t = await ownTicket(req);
     if (!t) return res.status(404).json({ error: 'Ticket not found.' });
+    if (DONE_STATUSES.includes(t.status)) return res.json({ ticket: clientView(t) });
     const rating = Number(req.body?.rating);
     const msgs = parseMessages(t);
-    msgs.push({ sender: req.user.full_name || req.user.email, role: 'SYSTEM', text: 'Marked as resolved by the customer.', at: new Date().toISOString() });
+    msgs.push({ sender: who(req.user), role: 'SYSTEM', text: 'Marked as resolved by the customer.', at: now() });
     await query(
-      `UPDATE support_tickets SET status = 'RESOLVED', resolved_at = NOW(), messages_json = ?, rating = ?, rating_comment = ?, unread_by_admin = 1 WHERE id = ?`,
+      `UPDATE support_tickets SET status = 'RESOLVED', resolved_at = NOW(), messages_json = ?, rating = COALESCE(?, rating), rating_comment = COALESCE(?, rating_comment), unread_by_admin = 1 WHERE id = ?`,
       [JSON.stringify(msgs), rating >= 1 && rating <= 5 ? rating : null, clip(req.body?.comment, 500) || null, t.id]
     );
-    const [u] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [t.id]);
-    res.json({ ticket: clientView(u) });
+    res.json({ ticket: clientView(await ownTicket(req)) });
+  } catch (err) { next(err); }
+});
+
+/** Customer satisfaction rating, once the ticket is resolved or closed. */
+router.post('/support-tickets/:id/rate', requireCompany, async (req, res, next) => {
+  try {
+    const t = await ownTicket(req);
+    if (!t) return res.status(404).json({ error: 'Ticket not found.' });
+    if (!DONE_STATUSES.includes(t.status)) return res.status(409).json({ error: 'You can rate a ticket once it is resolved.' });
+    const rating = Number(req.body?.rating);
+    if (!(rating >= 1 && rating <= 5)) return res.status(400).json({ error: 'Pick a rating from 1 to 5.' });
+    await query(`UPDATE support_tickets SET rating = ?, rating_comment = ?, unread_by_admin = 1 WHERE id = ?`, [Math.round(rating), clip(req.body?.comment, 500) || null, t.id]);
+    res.json({ ticket: clientView(await ownTicket(req)) });
   } catch (err) { next(err); }
 });
 
@@ -162,17 +207,59 @@ router.get('/admin/support-attachments/:aid', requireSuperAdmin, async (req, res
 router.get('/admin/support-tickets', requireSuperAdmin, async (req, res, next) => {
   try {
     const rows = await query(
-      `SELECT t.*, c.legal_name AS client_name, c.gstin AS client_gstin, u.full_name AS requester_name, u.email AS requester_email, u.phone AS requester_phone
-       FROM support_tickets t JOIN companies c ON c.id = t.company_id JOIN users u ON u.id = t.user_id
-       ORDER BY (t.status = 'RESOLVED'), t.unread_by_admin DESC, FIELD(t.priority, 'URGENT','HIGH','MEDIUM','LOW'), COALESCE(t.last_message_at, t.created_at) DESC
-       LIMIT 500`
+      `${ADMIN_SELECT}
+       ORDER BY (t.status IN ('RESOLVED','CLOSED')), t.unread_by_admin DESC, FIELD(t.priority, 'URGENT','HIGH','MEDIUM','LOW'), COALESCE(t.last_message_at, t.created_at) DESC
+       LIMIT 1000`
     );
     const tickets = rows.map(adminView);
     const by = (s) => tickets.filter((t) => t.status === s).length;
+    const live = tickets.filter((t) => !DONE_STATUSES.includes(t.status));
+    const [m] = await query(
+      `SELECT
+         AVG(CASE WHEN first_response_at IS NOT NULL THEN TIMESTAMPDIFF(MINUTE, created_at, first_response_at) END) AS avg_first_min,
+         AVG(CASE WHEN resolved_at IS NOT NULL THEN TIMESTAMPDIFF(MINUTE, created_at, resolved_at) END) AS avg_resolve_min,
+         AVG(rating) AS csat, COUNT(rating) AS rated,
+         SUM(first_response_at IS NOT NULL) AS responded,
+         SUM(first_response_at IS NOT NULL AND first_response_at <= first_response_due_at) AS responded_in_sla,
+         COUNT(*) AS created
+       FROM support_tickets WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)`
+    );
+    const tagSet = new Set();
+    tickets.forEach((t) => t.tags.forEach((x) => tagSet.add(x)));
     res.json({
       tickets,
-      stats: { open: by('OPEN'), inProgress: by('IN_PROGRESS'), waiting: by('WAITING_ON_CUSTOMER'), resolved: by('RESOLVED'), unread: tickets.filter((t) => t.unread_by_admin).length, urgent: tickets.filter((t) => t.priority === 'URGENT' && t.status !== 'RESOLVED').length },
+      tags: [...tagSet].sort(),
+      stats: {
+        open: by('OPEN'), inProgress: by('IN_PROGRESS'), waiting: by('WAITING_ON_CUSTOMER'), resolved: by('RESOLVED'), closed: by('CLOSED'),
+        unread: tickets.filter((t) => t.unread_by_admin).length,
+        urgent: live.filter((t) => t.priority === 'URGENT').length,
+        breached: live.filter((t) => t.sla.state === 'BREACHED').length,
+        atRisk: live.filter((t) => t.sla.state === 'AT_RISK').length,
+        unassigned: live.filter((t) => !t.assigned_user_id && !t.assigned_to).length,
+        mine: live.filter((t) => Number(t.assigned_user_id) === Number(req.user.id)).length,
+      },
+      metrics: {
+        windowDays: 30,
+        created: Number(m?.created || 0),
+        avgFirstResponseMin: m?.avg_first_min == null ? null : Math.round(Number(m.avg_first_min)),
+        avgResolutionMin: m?.avg_resolve_min == null ? null : Math.round(Number(m.avg_resolve_min)),
+        firstResponseSlaPct: Number(m?.responded) ? Math.round((Number(m.responded_in_sla) / Number(m.responded)) * 100) : null,
+        csat: m?.csat == null ? null : Math.round(Number(m.csat) * 10) / 10,
+        rated: Number(m?.rated || 0),
+      },
     });
+  } catch (err) { next(err); }
+});
+
+router.get('/admin/support-tickets/:id', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const t = await adminTicket(req.params.id);
+    if (!t) return res.status(404).json({ error: 'Ticket not found.' });
+    const history = await query(
+      `SELECT id, subject, status, priority, created_at FROM support_tickets WHERE company_id = ? AND id <> ? ORDER BY id DESC LIMIT 10`,
+      [t.company_id, t.id]
+    );
+    res.json({ ticket: adminView(t), history: history.map((h) => ({ ...h, ticket_number: ticketNumber(h.id) })) });
   } catch (err) { next(err); }
 });
 
@@ -183,41 +270,124 @@ router.post('/admin/support-tickets/:id/read', requireSuperAdmin, async (req, re
   } catch (err) { next(err); }
 });
 
-/** Reply, internal note, status/priority/assignee change: any combination in one call. */
+router.get('/admin/support-agents', requireSuperAdmin, async (_req, res, next) => {
+  try {
+    const agents = await query(`SELECT id, full_name, email FROM users WHERE role = 'SUPER_ADMIN' AND is_active = 1 ORDER BY full_name`);
+    res.json({ agents });
+  } catch (err) { next(err); }
+});
+
+/** Reply, internal note, status / priority / assignee / tags change: any combination in one call. */
 router.patch('/admin/tickets/:id', requireSuperAdmin, maybeFiles, async (req, res, next) => {
   try {
     const b = req.body || {};
-    const rows = await query(`SELECT * FROM support_tickets WHERE id = ? LIMIT 1`, [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Ticket not found.' });
-    const t = rows[0];
+    const t = await adminTicket(req.params.id);
+    if (!t) return res.status(404).json({ error: 'Ticket not found.' });
     const msgs = parseMessages(t);
     const text = clip(b.reply, 5000);
     const internal = b.internal === true || b.internal === 'true' || b.internal === '1';
     const bad = checkSupportFiles(req.files);
     if (bad) return res.status(415).json({ error: bad });
     const files = await saveSupportFiles({ files: req.files, ticketId: t.id, companyId: t.company_id, userId: req.user.id, role: 'ADMIN' });
-    const now = new Date().toISOString();
+    const me = req.user.full_name || 'Support Team';
     const hasMsg = Boolean(text || files.length);
-    if (hasMsg) msgs.push({ sender: req.user.full_name || 'Support Team', role: 'ADMIN', text, at: now, ...(internal ? { internal: true } : {}), ...(files.length ? { attachments: files } : {}) });
+    const isPublicReply = hasMsg && !internal;
+    if (hasMsg) msgs.push({ sender: me, role: 'ADMIN', text, at: now(), ...(internal ? { internal: true } : {}), ...(files.length ? { attachments: files } : {}) });
+
     let status = TICKET_STATUSES.includes(b.status) ? b.status : t.status;
     // A public reply without an explicit status waits for the customer.
-    if (hasMsg && !internal && !b.status && t.status !== 'RESOLVED') status = 'WAITING_ON_CUSTOMER';
+    if (isPublicReply && !b.status && !DONE_STATUSES.includes(t.status)) status = 'WAITING_ON_CUSTOMER';
     const priority = TICKET_PRIORITIES.includes(b.priority) ? b.priority : t.priority;
-    const assigned = b.assignedTo !== undefined ? clip(b.assignedTo, 120) || null : t.assigned_to;
-    const publicChange = (hasMsg && !internal) || status !== t.status;
+
+    // Assignment: by agent id (preferred) or free-text name (legacy).
+    let assignedUserId = t.assigned_user_id;
+    let assignedTo = t.assigned_to;
+    if (b.assignedUserId !== undefined) {
+      const id = Number(b.assignedUserId) || null;
+      if (id) {
+        const [a] = await query(`SELECT id, full_name, email FROM users WHERE id = ? AND role = 'SUPER_ADMIN' LIMIT 1`, [id]);
+        if (!a) return res.status(400).json({ error: 'That agent was not found.' });
+        assignedUserId = a.id; assignedTo = a.full_name || a.email;
+      } else { assignedUserId = null; assignedTo = null; }
+    } else if (b.assignedTo !== undefined) {
+      assignedTo = clip(b.assignedTo, 120) || null; assignedUserId = null;
+    }
+    const tagsBefore = parseTags(t);
+    const tags = b.tags !== undefined ? cleanTags(typeof b.tags === 'string' && b.tags.startsWith('[') ? (() => { try { return JSON.parse(b.tags); } catch { return []; } })() : b.tags) : tagsBefore;
+
+    // Activity trail: status changes are visible to the customer, the rest is staff-only.
+    if (status !== t.status) msgs.push({ sender: me, role: 'SYSTEM', text: `Status changed from ${prettyStatus(t.status)} to ${prettyStatus(status)} by ${me}.`, at: now() });
+    if (priority !== t.priority) msgs.push({ sender: me, role: 'SYSTEM', internal: true, text: `Priority changed from ${t.priority} to ${priority} by ${me}.`, at: now() });
+    if ((assignedTo || null) !== (t.assigned_to || null)) msgs.push({ sender: me, role: 'SYSTEM', internal: true, text: assignedTo ? `Assigned to ${assignedTo} by ${me}.` : `Unassigned by ${me}.`, at: now() });
+    if (tags.join(',') !== tagsBefore.join(',')) msgs.push({ sender: me, role: 'SYSTEM', internal: true, text: `Tags set to ${tags.length ? tags.join(', ') : '(none)'} by ${me}.`, at: now() });
+
+    const publicChange = isPublicReply || status !== t.status;
+    const sla = SLA_HOURS[priority];
+    const reopened = DONE_STATUSES.includes(t.status) && !DONE_STATUSES.includes(status);
     await query(
-      `UPDATE support_tickets SET messages_json = ?, status = ?, priority = ?, assigned_to = ?, unread_by_admin = 0,
+      `UPDATE support_tickets SET messages_json = ?, status = ?, priority = ?, assigned_to = ?, assigned_user_id = ?, tags_json = ?, unread_by_admin = 0,
          unread_by_user = IF(?, 1, unread_by_user),
          last_message_at = IF(?, NOW(), last_message_at), last_message_role = IF(?, 'ADMIN', last_message_role),
-         resolved_at = IF(? = 'RESOLVED', COALESCE(resolved_at, NOW()), NULL)
+         first_response_at = IF(? AND first_response_at IS NULL, NOW(), first_response_at),
+         first_response_due_at = IF(?, DATE_ADD(created_at, INTERVAL ? HOUR), first_response_due_at),
+         resolution_due_at = IF(?, DATE_ADD(created_at, INTERVAL ? HOUR), IF(?, DATE_ADD(NOW(), INTERVAL ? HOUR), resolution_due_at)),
+         reminder_sent_at = IF(?, NULL, reminder_sent_at),
+         reopened_count = reopened_count + ?,
+         resolved_at = IF(? IN ('RESOLVED','CLOSED'), COALESCE(resolved_at, NOW()), NULL),
+         closed_at = IF(? = 'CLOSED', COALESCE(closed_at, NOW()), NULL)
        WHERE id = ?`,
-      [JSON.stringify(msgs), status, priority, assigned, publicChange ? 1 : 0, hasMsg && !internal ? 1 : 0, hasMsg && !internal ? 1 : 0, status, t.id]
+      [
+        JSON.stringify(msgs), status, priority, assignedTo, assignedUserId, JSON.stringify(tags),
+        publicChange ? 1 : 0,
+        isPublicReply ? 1 : 0, isPublicReply ? 1 : 0,
+        isPublicReply ? 1 : 0,
+        priority !== t.priority ? 1 : 0, sla.firstResponse,
+        priority !== t.priority && !reopened ? 1 : 0, sla.resolution, reopened ? 1 : 0, sla.resolution,
+        isPublicReply ? 1 : 0,
+        reopened ? 1 : 0,
+        status, status, t.id,
+      ]
     );
-    const [u] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [t.id]);
-    if (publicChange) await notifyClientOfReply(u, { text: internal ? '' : text || (files.length ? `Sent ${files.length} file(s).` : ''), status });
+    const u = await adminTicket(t.id);
+    if (publicChange) await notifyClientOfReply(u, { text: isPublicReply ? text || `Sent ${files.length} file(s).` : '', status });
     res.json({ ticket: adminView(u) });
   } catch (err) { next(err); }
 });
+
+// ---------- Saved replies (macros) ----------
+
+router.get('/admin/support-macros', requireSuperAdmin, async (_req, res, next) => {
+  try { res.json({ macros: await query(`SELECT id, title, body FROM support_macros ORDER BY title`) }); } catch (err) { next(err); }
+});
+
+router.post('/admin/support-macros', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const title = clip(req.body?.title, 80);
+    const body = clip(req.body?.body, 5000);
+    if (!title || !body) return res.status(400).json({ error: 'Title and reply text are required.' });
+    const ins = await query(`INSERT INTO support_macros (title, body, created_by) VALUES (?, ?, ?)`, [title, body, req.user.id]);
+    res.status(201).json({ macro: { id: ins.insertId, title, body } });
+  } catch (err) { next(err); }
+});
+
+router.put('/admin/support-macros/:mid', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const title = clip(req.body?.title, 80);
+    const body = clip(req.body?.body, 5000);
+    if (!title || !body) return res.status(400).json({ error: 'Title and reply text are required.' });
+    await query(`UPDATE support_macros SET title = ?, body = ? WHERE id = ?`, [title, body, req.params.mid]);
+    res.json({ macro: { id: Number(req.params.mid), title, body } });
+  } catch (err) { next(err); }
+});
+
+router.delete('/admin/support-macros/:mid', requireSuperAdmin, async (req, res, next) => {
+  try {
+    await query(`DELETE FROM support_macros WHERE id = ?`, [req.params.mid]);
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+// ---------- Contact channels ----------
 
 router.get('/admin/support-contacts', requireSuperAdmin, async (_req, res, next) => {
   try { res.json({ contacts: await getSupportContacts() }); } catch (err) { next(err); }

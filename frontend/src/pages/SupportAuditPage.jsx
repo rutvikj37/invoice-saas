@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Clock, LifeBuoy, Mail, MessageCircle, Phone, Plus, Send, Star } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, LifeBuoy, Lock, Mail, MessageCircle, Phone, Plus, Search, Send, Star } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
-import { Badge, statusVariant } from '../components/ui/Badge.jsx';
+import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate } from '../utils/format.js';
 import { AttachmentList, FilePicker, toFormData } from '../components/support/Attachments.jsx';
+import { CLIENT_STATUS_LABEL as STATUS_LABEL, DONE, ticketStatusVariant, timeOf } from '../components/support/ticketUi.jsx';
 
-const STATUS_LABEL = { OPEN: 'Open', IN_PROGRESS: 'In progress', WAITING_ON_CUSTOMER: 'Awaiting your reply', RESOLVED: 'Resolved' };
 const PRIORITY_HINT = { LOW: 'General question', MEDIUM: 'Affects my work', HIGH: 'Blocking an important task', URGENT: 'Cannot bill / filing due today' };
-const timeOf = (at) => (at ? new Date(at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const input = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm';
-const EMPTY = { subject: '', category: 'GST & Billing', priority: 'MEDIUM', message: '', preferredChannel: 'IN_APP', contactPhone: '' };
+const EMPTY = { subject: '', category: 'GST & Billing', priority: 'MEDIUM', message: '', preferredChannel: 'IN_APP', contactPhone: '', relatedTicketId: null };
+const hrs = (n) => `${n} hour${n === 1 ? '' : 's'}`;
 
 function ContactCards({ contacts }) {
   if (!contacts) return null;
@@ -42,7 +42,41 @@ function ContactCards({ contacts }) {
   );
 }
 
-function Thread({ ticket, onBack, onChanged }) {
+function RateCard({ ticket, onChanged }) {
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (ticket.rating) {
+    return <div className="text-body-sm text-light-outline">You rated this {ticket.rating}/5{ticket.rating_comment ? ` — “${ticket.rating_comment}”` : ''}. Thank you!</div>;
+  }
+  const submit = async () => {
+    setBusy(true); setErr('');
+    try {
+      const d = await apiRequest(`/workspace/support-tickets/${ticket.id}/rate`, { method: 'POST', body: { rating, comment } });
+      onChanged(d.ticket);
+    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 flex flex-col gap-2">
+      <div className="font-title text-title-sm">How did we do?</div>
+      <div className="flex items-center gap-1">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} type="button" onClick={() => setRating(n)} aria-label={`${n} stars`}><Star className={`w-6 h-6 ${n <= rating ? 'fill-amber-400 text-amber-400' : 'text-light-outline'}`} /></button>
+        ))}
+      </div>
+      {rating > 0 && (
+        <>
+          <input value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} placeholder={rating <= 3 ? 'What could we have done better?' : 'Anything you would like to add? (optional)'} className={input} />
+          <button type="button" disabled={busy} onClick={submit} className="self-start h-8 px-3 rounded-md bg-light-primary text-light-on-primary font-label text-label-md disabled:opacity-50">Submit feedback</button>
+        </>
+      )}
+      {err && <div className="text-body-sm text-light-error">{err}</div>}
+    </div>
+  );
+}
+
+function Thread({ ticket, onBack, onChanged, onFollowUp }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]);
   const formRef = useRef(null);
@@ -78,13 +112,24 @@ function Thread({ ticket, onBack, onChanged }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-mono-sm text-light-primary">{ticket.ticket_number}</span>
-            <Badge variant={ticket.status === 'WAITING_ON_CUSTOMER' ? 'warning' : statusVariant(ticket.status)}>{STATUS_LABEL[ticket.status] || ticket.status}</Badge>
+            <Badge variant={ticketStatusVariant(ticket.status)}>{STATUS_LABEL[ticket.status] || ticket.status}</Badge>
             {ticket.priority === 'URGENT' || ticket.priority === 'HIGH' ? <Badge variant="error">{ticket.priority}</Badge> : null}
           </div>
           <div className="font-title text-title-md mt-0.5">{ticket.subject}</div>
-          <div className="text-body-sm text-light-outline">{ticket.category} · opened {formatDate(ticket.created_at)}</div>
+          <div className="text-body-sm text-light-outline">
+            {ticket.category} · opened {formatDate(ticket.created_at)}{ticket.requester_name ? ` by ${ticket.requester_name}` : ''}
+            {ticket.context?.relatedTicket ? ` · follow-up to ${ticket.context.relatedTicket}` : ''}
+          </div>
         </div>
       </div>
+      {ticket.expected_reply_by && (
+        <div className="mx-4 mt-3 flex items-center gap-2 rounded-md bg-sky-50 border border-sky-200 px-3 py-2 text-body-sm text-sky-900">
+          <Clock className="w-4 h-4 shrink-0" /> Our team will reply by <b>{timeOf(ticket.expected_reply_by)}</b>. You will get an email and a notification.
+        </div>
+      )}
+      {ticket.status === 'WAITING_ON_CUSTOMER' && (
+        <div className="mx-4 mt-3 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-body-sm text-amber-900">We need a reply from you to continue. Tickets with no reply for 7 days are marked resolved.</div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 max-h-[60vh]">
         {(ticket.messages || []).map((m, i) => m.role === 'SYSTEM' ? (
@@ -103,7 +148,17 @@ function Thread({ ticket, onBack, onChanged }) {
       </div>
 
       {err && <div className="mx-4 mb-2 rounded-md bg-light-error-container px-3 py-2 text-body-sm text-light-on-error-container">{err}</div>}
+      {ticket.status === 'CLOSED' ? (
+        <div className="border-t border-light-outline-variant p-4 flex flex-col gap-3">
+          <RateCard ticket={ticket} onChanged={onChanged} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-body-sm text-light-outline"><Lock className="w-4 h-4" /> This ticket is closed.</span>
+            <button type="button" onClick={() => onFollowUp(ticket)} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5"><Plus className="w-4 h-4" /> Open a follow-up ticket</button>
+          </div>
+        </div>
+      ) : (
       <form ref={formRef} onSubmit={send} className="border-t border-light-outline-variant p-3 flex flex-col gap-2">
+        {ticket.status === 'RESOLVED' && <RateCard ticket={ticket} onChanged={onChanged} />}
         <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={ticket.status === 'RESOLVED' ? 'Still need help? Reply to reopen this ticket…' : 'Write a reply…'} className="p-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }} />
         <FilePicker files={files} setFiles={setFiles} onError={setErr} pasteTarget={formRef} />
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -116,11 +171,12 @@ function Thread({ ticket, onBack, onChanged }) {
               <button type="button" disabled={busy} onClick={resolve} className="ml-1 inline-flex items-center gap-1 h-8 px-3 rounded-md border border-light-outline-variant font-label text-label-md"><CheckCircle2 className="w-4 h-4" /> Mark resolved</button>
             </div>
           ) : (
-            <span className="text-body-sm text-light-outline">{ticket.rating ? `You rated this ${ticket.rating}/5. Thank you!` : 'This ticket is resolved.'}</span>
+            <span className="text-body-sm text-light-outline">Resolved. Replying will reopen it.</span>
           )}
-          <button type="submit" disabled={busy || (!text.trim() && !files.length)} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> Send</button>
+          <button type="submit" disabled={busy || (!text.trim() && !files.length)} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> {ticket.status === 'RESOLVED' ? 'Reply & reopen' : 'Send'}</button>
         </div>
       </form>
+      )}
     </div>
   );
 }
@@ -132,6 +188,7 @@ export function SupportAuditPage() {
   const [meta, setMeta] = useState(null);
   const [logs, setLogs] = useState([]);
   const [filter, setFilter] = useState('ACTIVE');
+  const [search, setSearch] = useState('');
   const [active, setActive] = useState(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState(EMPTY);
@@ -171,7 +228,20 @@ export function SupportAuditPage() {
     return () => clearInterval(timer);
   }, [active?.id]);
 
-  const shown = useMemo(() => tickets.filter((t) => (filter === 'ALL' ? true : filter === 'RESOLVED' ? t.status === 'RESOLVED' : t.status !== 'RESOLVED')), [tickets, filter]);
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (filter === 'RESOLVED' && !DONE.includes(t.status)) return false;
+      if (filter === 'ACTIVE' && DONE.includes(t.status)) return false;
+      if (filter === 'WAITING' && t.status !== 'WAITING_ON_CUSTOMER') return false;
+      return !q || [t.ticket_number, t.subject, t.category, t.last_message?.text].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [tickets, filter, search]);
+  const waiting = tickets.filter((t) => t.status === 'WAITING_ON_CUSTOMER').length;
+  const followUp = (t) => {
+    setForm({ ...EMPTY, category: t.category || EMPTY.category, subject: `Follow-up: ${t.subject}`.slice(0, 200), message: `Following up on ${t.ticket_number}.\n\n`, relatedTicketId: t.id });
+    setActive(null); setCreating(true); setErr(''); setParams({}, { replace: true });
+  };
   const unread = tickets.filter((t) => t.unread_by_user).length;
 
   const createTicket = async (e) => {
@@ -198,7 +268,7 @@ export function SupportAuditPage() {
     <form ref={newFormRef} onSubmit={createTicket} className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => setCreating(false)} className="lg:hidden p-1 -ml-1" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
-        <h2 className="font-title text-title-md">New support request</h2>
+        <h2 className="font-title text-title-md">{form.relatedTicketId ? 'Follow-up request' : 'New support request'}</h2>
       </div>
       <input type="text" required maxLength={200} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Short summary, e.g. GSTR-1 export shows wrong total" className={input} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -213,6 +283,9 @@ export function SupportAuditPage() {
           </select>
         </label>
       </div>
+      {meta?.sla?.[form.priority] && (
+        <div className="flex items-center gap-1.5 text-body-sm text-light-outline"><Clock className="w-4 h-4" /> First reply within {hrs(meta.sla[form.priority].firstResponse)} · target fix within {hrs(meta.sla[form.priority].resolution)}</div>
+      )}
       <textarea rows={5} required maxLength={5000} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="What happened, what you expected, and the invoice/bill number if any…" className="p-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
       <FilePicker files={newFiles} setFiles={setNewFiles} onError={setErr} pasteTarget={newFormRef} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -235,13 +308,13 @@ export function SupportAuditPage() {
       </button>
     </form>
   ) : active ? (
-    <Thread ticket={active} onBack={() => { setActive(null); setParams({}, { replace: true }); }} onChanged={onChanged} />
+    <Thread ticket={active} onBack={() => { setActive(null); setParams({}, { replace: true }); }} onChanged={onChanged} onFollowUp={followUp} />
   ) : (
     <div className="hidden lg:flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-light-outline-variant p-10 text-center min-h-[480px]">
       <LifeBuoy className="w-10 h-10 text-light-primary" />
       <div className="font-title text-title-md">How can we help?</div>
       <p className="text-body-sm text-light-outline max-w-sm">Raise a ticket and chat with our support team right here. You'll get a notification as soon as we reply.</p>
-      <button type="button" onClick={() => setCreating(true)} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5"><Plus className="w-4 h-4" /> New ticket</button>
+      <button type="button" onClick={() => { setForm(EMPTY); setCreating(true); }} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5"><Plus className="w-4 h-4" /> New ticket</button>
     </div>
   );
 
@@ -255,7 +328,7 @@ export function SupportAuditPage() {
           <p className="text-body-md text-light-on-surface-variant">Talk to the TechX support team, track your tickets, and review workspace activity.</p>
         </div>
         {tab === 'TICKETS' && (
-          <button type="button" onClick={() => { setCreating(true); setActive(null); setErr(''); }} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5"><Plus className="w-4 h-4" /> New ticket</button>
+          <button type="button" onClick={() => { setForm(EMPTY); setCreating(true); setActive(null); setErr(''); }} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5"><Plus className="w-4 h-4" /> New ticket</button>
         )}
       </div>
 
@@ -275,14 +348,18 @@ export function SupportAuditPage() {
           <ContactCards contacts={meta?.contacts} />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className={`lg:col-span-5 flex flex-col gap-3 ${hasDetail ? 'hidden lg:flex' : ''}`}>
-              <div className="flex gap-1 text-label-md font-label">
-                {[['ACTIVE', 'Active'], ['RESOLVED', 'Resolved'], ['ALL', 'All']].map(([k, l]) => (
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-light-outline" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tickets…" className={`${input} w-full pl-9`} />
+              </div>
+              <div className="flex flex-wrap gap-1 text-label-md font-label">
+                {[['ACTIVE', 'Active'], ['WAITING', `Needs your reply${waiting ? ` (${waiting})` : ''}`], ['RESOLVED', 'Resolved'], ['ALL', 'All']].map(([k, l]) => (
                   <button key={k} type="button" onClick={() => setFilter(k)} className={`px-3 py-1 rounded-full border ${filter === k ? 'border-light-primary text-light-primary bg-light-primary/5' : 'border-light-outline-variant'}`}>{l}</button>
                 ))}
               </div>
               {shown.length === 0 && (
                 <div className="rounded-lg border border-dashed border-light-outline-variant p-6 text-center text-body-sm text-light-outline">
-                  {filter === 'ACTIVE' ? 'No open tickets. Need help? Start a new ticket.' : 'Nothing here yet.'}
+                  {search ? 'No tickets match your search.' : filter === 'ACTIVE' ? 'No open tickets. Need help? Start a new ticket.' : 'Nothing here yet.'}
                 </div>
               )}
               {shown.map((t) => (
@@ -292,9 +369,9 @@ export function SupportAuditPage() {
                       {t.unread_by_user ? <span className="w-2 h-2 rounded-full bg-light-error shrink-0" title="New reply" /> : null}
                       <span className="font-title text-title-sm truncate">{t.subject}</span>
                     </div>
-                    <Badge variant={t.status === 'WAITING_ON_CUSTOMER' ? 'warning' : statusVariant(t.status)}>{STATUS_LABEL[t.status] || t.status}</Badge>
+                    <Badge variant={ticketStatusVariant(t.status)}>{STATUS_LABEL[t.status] || t.status}</Badge>
                   </div>
-                  <div className="text-body-sm text-light-outline mt-0.5">{t.ticket_number} · {t.category} · {timeOf(t.last_message_at || t.created_at)}</div>
+                  <div className="text-body-sm text-light-outline mt-0.5">{t.ticket_number} · {t.category} · {timeOf(t.last_message_at || t.created_at)}{t.requester_name ? ` · ${t.requester_name}` : ''}</div>
                   {t.last_message && (
                     <div className="text-body-sm mt-1.5 line-clamp-2 text-light-on-surface-variant">
                       <span className="font-medium">{t.last_message.role === 'ADMIN' ? 'Support: ' : 'You: '}</span>{t.last_message.text}
