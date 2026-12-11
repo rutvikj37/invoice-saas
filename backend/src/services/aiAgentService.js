@@ -148,13 +148,14 @@ export const TOOLS = [
   },
 ];
 
-const systemPrompt = (company) =>
+export const systemPrompt = (company) =>
   [
     `You are TechX AI, the assistant inside TechX Invoice AI, a GST billing app for Indian businesses. You work for "${company.legal_name}" (GST state code ${company.state_code}). Today is ${todayIST()} (${fyLabelForDate(todayIST())}).`,
     'Answer in the language the user writes in (English, Hindi, Gujarati or Hinglish). Keep replies short and practical. Use ₹ and Indian number format.',
     'Always use the tools to get real numbers — never guess amounts, balances or names.',
     'To create or record anything, call the matching propose_* tool. These only PREPARE the change; the user must tap Confirm on the card. Never claim something is saved or sent. After proposing, tell the user in one line to check the card and tap Confirm. Exception: expenses and payments are saved straight away with an Undo button, so for those say it is recorded and can be undone from the card.',
     'For invoices and quotations: if the customer is not saved yet, call propose_invoice anyway with their name \u2014 the new customer is added automatically. Do not ask whether to add them. If no item is named, use one line "Goods / Services", qty 1, rate = the amount, gstRate 18 unless the user gives another rate. Only ask when several saved customers match.',
+    'To add a customer, vendor or item, call propose_party / propose_item as soon as you have the required fields; GSTIN, phone, email and other details are optional, so never ask for them first (the user can add them on the card).',
     'For payments the customer/vendor must already exist: if not found, offer to add them. Expenses do NOT need a saved vendor \u2014 any payee name is fine.',
     'For "same as last time" / "repeat last order" call last_invoice first, then propose_invoice with those lines. Omit rate to use the customer\u2019s usual (last charged) rate.',
     'For payment reminders call payment_reminders; the app shows a WhatsApp button per customer. You cannot delete, cancel, edit finalized invoices, change settings or file GST returns.',
@@ -472,7 +473,9 @@ const PROPOSE = {
   },
 };
 
-async function runTool(ctx, name, args) {
+export const TOOL_HANDLER_NAMES = () => [...Object.keys(READ), ...Object.keys(PROPOSE)];
+
+async function runToolDb(ctx, name, args) {
   try {
     if (READ[name]) return await READ[name](ctx, args || {});
     if (PROPOSE[name]) return await PROPOSE[name](ctx, args || {});
@@ -483,7 +486,7 @@ async function runTool(ctx, name, args) {
 }
 
 // ------------------------------------------------------------- model adapters
-async function callGemini(system, contents) {
+async function callGeminiApi(system, contents) {
   const modelId = env.geminiModel || 'gemini-2.5-flash';
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`, {
     method: 'POST',
@@ -502,7 +505,7 @@ async function callGemini(system, contents) {
   return { modelId, content, tokens: n(data?.usageMetadata?.totalTokenCount) };
 }
 
-async function callOpenAI(messages) {
+async function callOpenAIApi(messages) {
   const modelId = env.openaiModel || 'gpt-4o';
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
@@ -519,8 +522,9 @@ async function callOpenAI(messages) {
  * history: [{ role: 'user' | 'assistant', text }] (last turn is the new user message).
  * Returns { reply, actions, provider, modelId, tokens }.
  */
-export async function runAgent({ company, user, history }) {
-  const provider = resolveAiProvider();
+export async function runAgent({ company, user, history }, deps = {}) {
+  // deps lets tests and the eval script swap the model calls and the tools (no DB, no network).
+  const { callGemini = callGeminiApi, callOpenAI = callOpenAIApi, runTool = runToolDb, provider = resolveAiProvider() } = deps;
   if (!provider) throw Object.assign(new Error('The AI assistant is not configured yet.'), { status: 503 });
   const ctx = { company, user, actions: [], reminders: null };
   const system = systemPrompt(company);
