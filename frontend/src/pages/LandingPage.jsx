@@ -86,7 +86,6 @@ export function LandingPage() {
   const [videoProgress, setVideoProgress] = useState(0);
   const videoRef = useRef(null);
   const hasRestartedWithSoundRef = useRef(false);
-  const userManuallyMutedRef = useRef(false);
   const [rzpBusy, setRzpBusy] = useState(false);
   const [rzpError, setRzpError] = useState('');
   const [pendingCheckout, setPendingCheckout] = useState(null); // { promoCode, planCode } while asking buyer details
@@ -213,54 +212,14 @@ export function LandingPage() {
 
   useEffect(() => {
     const v = videoRef.current;
-    if (!v) return undefined;
-
-    // Attempt unmuted autoplay first; if blocked by browser policy, play muted and unlock audio on first tap/key
-    const startPlayback = async () => {
-      try {
-        v.muted = false;
-        await v.play();
-        setVideoMuted(false);
-        setVideoPlaying(true);
-      } catch {
-        v.muted = true;
-        setVideoMuted(true);
-        try {
-          await v.play();
-          setVideoPlaying(true);
-        } catch {
-          // ignore if blocked in headless/restricted environment
-        }
-      }
-    };
-    startPlayback();
-
-    const unlockSoundOnFirstTouch = () => {
-      if (userManuallyMutedRef.current || !videoRef.current) return;
-      const vid = videoRef.current;
-      if (vid.muted) {
-        vid.muted = false;
-        vid.play()
-          .then(() => {
-            setVideoMuted(false);
-            setVideoPlaying(true);
-            window.removeEventListener('click', unlockSoundOnFirstTouch, true);
-            window.removeEventListener('touchend', unlockSoundOnFirstTouch, true);
-            window.removeEventListener('keydown', unlockSoundOnFirstTouch, true);
-          })
-          .catch(() => {
-            vid.muted = true;
-          });
-      }
-    };
-    window.addEventListener('click', unlockSoundOnFirstTouch, { capture: true, passive: true });
-    window.addEventListener('touchend', unlockSoundOnFirstTouch, { capture: true, passive: true });
-    window.addEventListener('keydown', unlockSoundOnFirstTouch, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener('click', unlockSoundOnFirstTouch, true);
-      window.removeEventListener('touchend', unlockSoundOnFirstTouch, true);
-      window.removeEventListener('keydown', unlockSoundOnFirstTouch, true);
-    };
+    if (!v) return;
+    // Always start muted: the reel autoplays silently and sound comes on only when the
+    // visitor taps "Tap for Sound" / the speaker button.
+    v.muted = true;
+    setVideoMuted(true);
+    v.play()
+      .then(() => setVideoPlaying(true))
+      .catch(() => { /* autoplay blocked (e.g. data saver): poster stays, tap plays */ });
   }, []);
 
   const handleVideoToggleSound = (e) => {
@@ -268,7 +227,6 @@ export function LandingPage() {
     const v = videoRef.current;
     if (!v) return;
     if (videoMuted) {
-      userManuallyMutedRef.current = false;
       if (!hasRestartedWithSoundRef.current) {
         v.currentTime = 0;
         hasRestartedWithSoundRef.current = true;
@@ -278,7 +236,6 @@ export function LandingPage() {
       v.play().catch(() => {});
       setVideoPlaying(true);
     } else {
-      userManuallyMutedRef.current = true;
       v.muted = true;
       setVideoMuted(true);
     }
