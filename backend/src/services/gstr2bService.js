@@ -77,18 +77,21 @@ function mapTabularRecords(rawObjects) {
       }
       const gstin = String(n.gstin || n.supplier_gstin || n.gstin_of_supplier || n.ctin || '').trim().toUpperCase();
       const supplierName = String(n.supplier_name || n.trade_name || n.vendor_name || n.trdnm || n.party_name || '').trim();
-      const invoiceNumber = String(n.invoice_number || n.invoice_no || n.inum || n.inv_no || n.bill_no || '').trim();
+      const invoiceNumber = String(n.invoice_number || n.invoice_no || n.inum || n.inv_no || n.bill_no || n.note_number || n.note_no || n.ntnum || '').trim();
       if (!gstin && !invoiceNumber) return null;
       const taxable = round2(Number(n.taxable_value || n.taxable || n.txval || 0));
       const cgst = round2(Number(n.cgst || n.central_tax || n.cgst_amount || 0));
       const sgst = round2(Number(n.sgst || n.state_ut_tax || n.sgst_amount || 0));
       const igst = round2(Number(n.igst || n.integrated_tax || n.igst_amount || 0));
-      const grandTotal = round2(Number(n.invoice_value || n.grand_total || n.total || n.val || taxable + cgst + sgst + igst));
+      const grandTotal = round2(Number(n.invoice_value || n.note_value || n.grand_total || n.total || n.val || taxable + cgst + sgst + igst));
+      const typeText = String(n.document_type || n.doc_type || n.note_type || n.invoice_type || n.type || n.typ || '').trim().toLowerCase();
+      const docKind = typeText === 'c' || typeText.includes('credit') ? 'CREDIT_NOTE' : typeText === 'd' || typeText.includes('debit') ? 'DEBIT_NOTE' : 'INVOICE';
       return {
+        docKind,
         gstin,
         supplierName: supplierName || gstin || 'Unknown Supplier',
         invoiceNumber,
-        invoiceDate: parseDateFlexible(n.invoice_date || n.dt || n.date || ''),
+        invoiceDate: parseDateFlexible(n.invoice_date || n.note_date || n.dt || n.date || ''),
         taxable,
         cgst,
         sgst,
@@ -153,18 +156,23 @@ export function parseGstr2bJsonObject(parsed) {
   if (Array.isArray(parsed)) {
     return mapTabularRecords(parsed);
   }
-  const b2bList = parsed?.data?.docdata?.b2b || parsed?.docdata?.b2b || parsed?.b2b || null;
-  if (!Array.isArray(b2bList)) {
+  const docdata = parsed?.data?.docdata || parsed?.docdata || parsed || {};
+  const b2bList = Array.isArray(docdata.b2b) ? docdata.b2b : null;
+  const cdnrList = Array.isArray(docdata.cdnr) ? docdata.cdnr : null;
+  if (!b2bList && !cdnrList) {
     if (Array.isArray(parsed?.rows)) return mapTabularRecords(parsed.rows);
     return [];
   }
 
   const out = [];
-  for (const sup of b2bList) {
+  const suppliers = [
+    ...(b2bList || []).map((sup) => ({ sup, docs: Array.isArray(sup.inv) ? sup.inv : [], notes: false })),
+    ...(cdnrList || []).map((sup) => ({ sup, docs: Array.isArray(sup.nt) ? sup.nt : [], notes: true })),
+  ];
+  for (const { sup, docs, notes } of suppliers) {
     const gstin = String(sup.ctin || sup.gstin || '').trim().toUpperCase();
     const supplierName = String(sup.trdnm || sup.supplierName || gstin || 'Supplier').trim();
-    const invoices = Array.isArray(sup.inv) ? sup.inv : [];
-    for (const inv of invoices) {
+    for (const inv of docs) {
       const items = Array.isArray(inv.items) ? inv.items : Array.isArray(inv.itms) ? inv.itms : null;
       let taxable = 0;
       let cgst = 0;
@@ -184,10 +192,12 @@ export function parseGstr2bJsonObject(parsed) {
         sgst = round2(Number(inv.sgst || inv.samt || 0));
         igst = round2(Number(inv.igst || inv.iamt || 0));
       }
+      const typ = String(inv.typ || inv.ntty || '').toUpperCase();
       out.push({
+        docKind: notes ? (typ === 'D' ? 'DEBIT_NOTE' : 'CREDIT_NOTE') : 'INVOICE',
         gstin,
         supplierName,
-        invoiceNumber: String(inv.inum || '').trim(),
+        invoiceNumber: String(inv.inum || inv.ntnum || '').trim(),
         invoiceDate: parseDateFlexible(inv.dt || ''),
         taxable,
         cgst,
@@ -262,7 +272,9 @@ function suggestionFor(row, { r, book, periodTo }) {
  * Exact match on GSTIN + invoice number, then a second pass for probable matches
  * (number typed differently, same amount and date, or a wrong supplier GSTIN).
  */
-export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = [], { periodTo = null } = {}) {
+export function reconcileGstr2bWithPurchases(allRows = [], purchaseBills = [], { periodTo = null, purchaseReturns = [] } = {}) {
+  const gstr2bRows = allRows.filter((r) => r.docKind !== 'CREDIT_NOTE');
+  const creditNotes = allRows.filter((r) => r.docKind === 'CREDIT_NOTE');
   const booksByKey = new Map();
   const matchedBookIds = new Set();
 
@@ -412,9 +424,18 @@ export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = []
     results.push(row);
   }
 
+  // Supplier credit notes (2B CDNR) against purchase returns: both reduce ITC.
+  const notes = matchCreditNotes(creditNotes, purchaseReturns, { periodTo });
+  for (const n of notes.rows) results.push(n);
+  itcIn2b = round2(itcIn2b - notes.itcIn2b);
+  itcInBooks = round2(itcInBooks - notes.itcInBooks);
+  itcAtRisk = round2(itcAtRisk + notes.itcAtRisk);
+
   const count = (st) => results.filter((r) => r.status === st).length;
   const summary = {
-    total2bCount: gstr2bRows.length,
+    creditNotesIn2bCount: creditNotes.length,
+    purchaseReturnsCount: purchaseReturns.length,
+    total2bCount: allRows.length,
     totalBooksCount: purchaseBills.length,
     matchedCount: count('MATCHED'),
     probableCount: count('PROBABLE_MATCH'),
@@ -427,4 +448,101 @@ export function reconcileGstr2bWithPurchases(gstr2bRows = [], purchaseBills = []
   };
 
   return { summary, rows: results };
+}
+
+/**
+ * Pairs supplier credit notes in GSTR-2B with purchase returns in books.
+ * A purchase return carries our own number, so the pairing is by supplier GSTIN and
+ * amount (±₹2), preferring the closest date. Rows use the same statuses as bills,
+ * with docKind 'CREDIT_NOTE'; their ITC is a reduction.
+ */
+export function matchCreditNotes(creditNotes = [], purchaseReturns = [], { periodTo = null } = {}) {
+  const used = new Set();
+  const rows = [];
+  let itcIn2b = 0;
+  let itcInBooks = 0;
+  let itcAtRisk = 0;
+  const itcOfReturn = (p) => itcOf(p.cgst_total, p.sgst_total, p.igst_total);
+  for (const p of purchaseReturns) itcInBooks = round2(itcInBooks + itcOfReturn(p));
+
+  for (const r of creditNotes) {
+    const gstin = String(r.gstin || '').trim().toUpperCase();
+    const rItc = itcOf(r.cgst, r.sgst, r.igst);
+    itcIn2b = round2(itcIn2b + rItc);
+    const candidates = purchaseReturns
+      .filter((p) => !used.has(p.id) && String(p.vendor_gstin || '').trim().toUpperCase() === gstin)
+      .filter((p) => Math.abs(Number(p.taxable_total || 0) - Number(r.taxable || 0)) <= 2 && Math.abs(itcOfReturn(p) - rItc) <= 2)
+      .sort((a, b) => dayDiff(a.return_date, r.invoiceDate) - dayDiff(b.return_date, r.invoiceDate));
+    const p = candidates[0];
+    const base = {
+      docKind: 'CREDIT_NOTE',
+      gstin,
+      supplierName: r.supplierName || p?.vendor_name,
+      invoiceNumber: r.invoiceNumber,
+      invoiceDate: r.invoiceDate || '',
+      twoBTaxable: round2(r.taxable),
+      twoBItc: rItc,
+      twoBIgst: round2(r.igst),
+      twoBTotal: round2(r.grandTotal),
+    };
+    if (p) {
+      used.add(p.id);
+      rows.push({
+        ...base,
+        status: 'MATCHED',
+        bookReturnId: p.id,
+        bookBillNumber: p.return_number,
+        bookTaxable: round2(p.taxable_total),
+        bookItc: itcOfReturn(p),
+        bookIgst: round2(p.igst_total),
+        bookTotal: round2(p.grand_total),
+        itcVariance: round2(itcOfReturn(p) - rItc),
+        suggestion: { text: `Supplier credit note matches purchase return ${p.return_number}. ITC of ${inr(rItc)} is reversed.` },
+      });
+      continue;
+    }
+    itcAtRisk = round2(itcAtRisk + rItc);
+    rows.push({
+      ...base,
+      status: 'MISSING_IN_BOOKS',
+      bookBillNumber: null,
+      bookTaxable: 0,
+      bookItc: 0,
+      bookTotal: 0,
+      itcVariance: rItc,
+      suggestion: {
+        text: `Supplier issued credit note ${r.invoiceNumber || ''} but no purchase return is recorded. Record it: ${inr(rItc)} ITC must be reduced.`.replace('  ', ' '),
+        action: { type: 'RECORD_RETURN', link: '/purchases/returns', label: 'Record purchase return' },
+      },
+    });
+  }
+
+  for (const p of purchaseReturns) {
+    if (used.has(p.id)) continue;
+    const bItc = itcOfReturn(p);
+    const late = periodTo && dayDiff(p.return_date, periodTo) <= 20;
+    rows.push({
+      docKind: 'CREDIT_NOTE',
+      status: 'MISSING_IN_2B',
+      gstin: String(p.vendor_gstin || '').trim().toUpperCase(),
+      supplierName: p.vendor_name,
+      invoiceNumber: p.return_number,
+      invoiceDate: String(p.return_date || '').slice(0, 10),
+      twoBTaxable: 0,
+      twoBItc: 0,
+      twoBTotal: 0,
+      bookReturnId: p.id,
+      bookBillNumber: p.return_number,
+      bookTaxable: round2(p.taxable_total),
+      bookItc: bItc,
+      bookTotal: round2(p.grand_total),
+      itcVariance: bItc,
+      suggestion: {
+        text: late
+          ? `Return dated near the period end; the supplier's credit note may appear next month. Reverse ${inr(bItc)} ITC anyway.`
+          : `Supplier has not reported a credit note for return ${p.return_number}. Reverse ${inr(bItc)} ITC in your return regardless, and ask ${p.vendor_name || 'the supplier'} to file it.`,
+      },
+    });
+  }
+  return { rows, itcIn2b, itcInBooks, itcAtRisk };
 }

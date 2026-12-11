@@ -201,4 +201,4 @@ Built on this branch (backend + UI + migrations, covered by `backend/tests` and 
 | Multiple companies per account | ✅ header switcher |
 | Team roles enforced | ✅ Owner / Admin / Accountant / Staff on every API route |
 
-Known limits: emailed PDFs use built-in PDF fonts, so they print amounts with the currency code instead of the ₹ symbol and always use English labels (the on-screen / printed sheet supports Indian languages).
+Emailed PDFs (11 Dec 2026) embed Noto fonts: ₹ prints, and labels follow the document language (EN/HI/GU/MR). Times / Courier designs in English still use built-in fonts and show INR.

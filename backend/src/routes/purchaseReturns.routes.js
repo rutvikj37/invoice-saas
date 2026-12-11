@@ -4,6 +4,7 @@ import { requireActiveSubscription, requireAuth, requireCompany, requireWritePer
 import { calculateInvoiceTotals, getStateName, round2 } from '../services/gstEngine.js';
 import { formatDocNumber } from '../services/docTypes.js';
 import { logAudit } from '../services/auditService.js';
+import { applyReturnToBill } from '../services/purchaseBillService.js';
 
 /**
  * Purchase returns (debit note to vendor): goods sent back to a supplier.
@@ -21,20 +22,6 @@ function nextReturnNumber(company) {
 function ymd(v) {
   const s = String(v || '').slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
-}
-
-/** Applies (+1) or reverses (-1) a return's value on its bill's balance. */
-async function applyReturnToBill(conn, companyId, billId, amount, sign) {
-  if (!billId) return;
-  const [rows] = await conn.execute(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`, [billId, companyId]);
-  if (!rows.length) return;
-  const bill = rows[0];
-  const returned = Math.max(0, round2(Number(bill.returned_amount || 0) + sign * Number(amount || 0)));
-  const net = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
-  const paid = Number(bill.paid_amount || 0);
-  const balance = Math.max(0, round2(net - paid - returned));
-  const status = balance <= 0.01 ? 'PAID' : paid + returned > 0.01 ? 'PARTIAL' : 'UNPAID';
-  await conn.execute(`UPDATE purchase_bills SET returned_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [returned, balance, status, bill.id]);
 }
 
 async function moveStock(conn, companyId, lines, direction) {

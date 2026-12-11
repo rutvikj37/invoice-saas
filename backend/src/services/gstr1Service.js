@@ -40,6 +40,20 @@ export function toUqc(unit, hsn) {
 const isInter = (inv) => inv.supply_type === 'INTER_STATE';
 const docKind = (inv) => (inv.doc_type === 'CREDIT_NOTE' ? 'C' : inv.doc_type === 'DEBIT_NOTE' ? 'D' : 'I');
 
+/** Splits a document's compensation cess over its rows by taxable value (last row takes the rounding). */
+function cessShares(inv, taxables) {
+  const cess = r2(inv.cess_total || 0);
+  const total = taxables.reduce((a, b) => a + Number(b || 0), 0);
+  if (!cess || !total) return taxables.map(() => 0);
+  let left = cess;
+  return taxables.map((t, i) => {
+    if (i === taxables.length - 1) return r2(left);
+    const part = r2((cess * Number(t || 0)) / total);
+    left = r2(left - part);
+    return part;
+  });
+}
+
 /** One item row per tax rate, as the portal rejects an invoice that repeats a rate. */
 function rateItems(inv, lines, { flat = false } = {}) {
   const byRate = new Map();
@@ -53,10 +67,13 @@ function rateItems(inv, lines, { flat = false } = {}) {
     byRate.set(rt, prev);
   }
   const inter = isInter(inv);
-  return [...byRate.entries()].map(([rt, v], i) => {
+  const entries = [...byRate.entries()];
+  const shares = cessShares(inv, entries.map(([, v]) => v.txval));
+  return entries.map(([rt, v], i) => {
+    const csamt = shares[i];
     const det = inter
-      ? { txval: r2(v.txval), rt, iamt: r2(v.iamt), csamt: 0 }
-      : { txval: r2(v.txval), rt, camt: r2(v.camt), samt: r2(v.samt), csamt: 0 };
+      ? { txval: r2(v.txval), rt, iamt: r2(v.iamt), csamt }
+      : { txval: r2(v.txval), rt, camt: r2(v.camt), samt: r2(v.samt), csamt };
     return flat ? det : { num: i + 1, itm_det: det };
   });
 }
@@ -158,7 +175,8 @@ export function buildGstr1Json({ gstin, fp, invoices = [], items = [], allDocs =
       });
     } else {
       // B2C small, and notes to unregistered customers, net into the B2CS rate rows.
-      for (const it of lines) {
+      const lineCess = cessShares(inv, lines.map((it) => it.taxable_amount));
+      for (const [li, it] of lines.entries()) {
         const rt = Number(it.gst_rate || 0);
         const k = `${pos}::${rt}::${isInter(inv) ? 'INTER' : 'INTRA'}`;
         const prev = b2cs.get(k) || { sply_ty: isInter(inv) ? 'INTER' : 'INTRA', pos, typ: 'OE', rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
@@ -166,6 +184,7 @@ export function buildGstr1Json({ gstin, fp, invoices = [], items = [], allDocs =
         prev.iamt += sign * Number(it.igst_amount || 0);
         prev.camt += sign * Number(it.cgst_amount || 0);
         prev.samt += sign * Number(it.sgst_amount || 0);
+        prev.csamt += sign * lineCess[li];
         b2cs.set(k, prev);
       }
     }
@@ -178,8 +197,8 @@ export function buildGstr1Json({ gstin, fp, invoices = [], items = [], allDocs =
     }));
   const b2csRows = [...b2cs.values()].map((r) =>
     r.sply_ty === 'INTER'
-      ? { sply_ty: r.sply_ty, pos: r.pos, typ: r.typ, rt: r.rt, txval: r2(r.txval), iamt: r2(r.iamt), csamt: 0 }
-      : { sply_ty: r.sply_ty, pos: r.pos, typ: r.typ, rt: r.rt, txval: r2(r.txval), camt: r2(r.camt), samt: r2(r.samt), csamt: 0 }
+      ? { sply_ty: r.sply_ty, pos: r.pos, typ: r.typ, rt: r.rt, txval: r2(r.txval), iamt: r2(r.iamt), csamt: r2(r.csamt) }
+      : { sply_ty: r.sply_ty, pos: r.pos, typ: r.typ, rt: r.rt, txval: r2(r.txval), camt: r2(r.camt), samt: r2(r.samt), csamt: r2(r.csamt) }
   );
 
   return {

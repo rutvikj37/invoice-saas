@@ -697,7 +697,13 @@ router.post('/gstr2b/reconcile', uploadGstr2b.single('file'), async (req, res, n
     sql += ` ORDER BY pb.bill_date DESC, pb.id DESC`;
 
     const purchaseBills = await query(sql, params);
-    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills, { periodTo: toDate });
+    let rsql = `SELECT pr.*, p.name AS vendor_name, p.gstin AS vendor_gstin FROM purchase_returns pr JOIN parties p ON p.id = pr.vendor_id
+                WHERE pr.company_id = ? AND pr.status = 'APPROVED'`;
+    const rparams = [req.company.id];
+    if (fromDate) { rsql += ' AND pr.return_date >= ?'; rparams.push(fromDate); }
+    if (toDate) { rsql += ' AND pr.return_date <= ?'; rparams.push(toDate); }
+    const purchaseReturns = await query(rsql, rparams);
+    const result = reconcileGstr2bWithPurchases(gstr2bRows, purchaseBills, { periodTo: toDate, purchaseReturns });
     res.json(result);
   } catch (err) {
     next(err);

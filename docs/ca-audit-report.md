@@ -39,8 +39,8 @@ Document numbering per series, FY in number, duplicate-number check, finalized d
 
 **High — before CA-grade use**
 1. ~~Financial-year rollover~~ — **fixed (9 Dec 2026):** automatic rollover on the first login on/after 1 April (can be turned off), manual "Start FY" in Settings with a preview, {FY} series restart at 1, documents take the FY of their own date (back-dated March invoices use last year's series), rollover log.
-2. ~~Debit notes cannot be collected~~ — **fixed:** debit notes are in receivables and can be paid or settled from an advance. Credit notes not linked to an invoice still sit only in the ledger (pending).
-3. ~~Advance receipts / on-account payments~~ — **fixed:** receive/pay on account, settle many invoices/bills from one lump sum (manual or oldest-first), keep the rest as advance, apply advance from an invoice/bill, undo. GST on advances for services is still not tracked (pending).
+2. ~~Debit notes cannot be collected~~ — **fixed:** debit notes are in receivables and can be paid or settled from an advance. Credit notes not linked to an invoice settle the customer's oldest open invoices (9 Dec 2026).
+3. ~~Advance receipts / on-account payments~~ — **fixed:** receive/pay on account, settle many invoices/bills from one lump sum (manual or oldest-first), keep the rest as advance, apply advance from an invoice/bill, undo. GST on advances for services is tracked (Table 11A/11B, 9 Dec 2026).
 4. **Reverse charge (RCM)** — not supported on purchases or in 3B Table 3.1(d) / 4(A)(3).
 5. **Trading account / stock valuation.** P&L charges purchases when bought (no opening/closing stock), stock is valued at the current purchase price (no FIFO / weighted average), and write-offs from stock adjustments are not shown as a loss.
 
@@ -48,7 +48,7 @@ Document numbering per series, FY in number, duplicate-number check, finalized d
 6. No chart of accounts, bank/cash books, journal/contra, bank reconciliation, trial balance or balance sheet (Munim has these).
 7. No **books lock / period close** after a return is filed — past documents can still be added to a filed month.
 8. GSTR-1: CDNUR (notes to unregistered against B2CL/exports), amendments (9A/9C), document summary (Table 13) not generated.
-9. Purchase-side GSTR-2B reconciliation does not consider purchase returns.
+9. ~~GSTR-2B ignores purchase returns~~ — **fixed (11 Dec 2026):** supplier credit notes (CDNR) are matched to purchase returns and both reduce ITC.
 10. TDS deducted by customers is recorded per invoice but there is no Form 26AS / TDS receivable reconciliation report.
 11. Direct e-invoice IRN / e-way bill via GSP API (currently JSON files for portal upload).
 
@@ -59,3 +59,5 @@ Document numbering per series, FY in number, duplicate-number check, finalized d
 ## 4. Verdict
 
 For **billing, GST invoicing, GSTR-1 / 3B preparation, inventory and receivables / payables**, the modules now connect correctly and the numbers agree across reports. It is **not yet full accounting** (no double-entry ledgers, trial balance or balance sheet), and items 1–5 above should be built before it is sold as CA-grade.
+
+**Tally import (11 Dec 2026):** credit / debit notes against suppliers now import as purchase returns (linked to the bill by its Agst Ref); compensation cess is kept in the total, stored as `cess_total` and reported as `csamt` in GSTR-1 (B2B, B2CL, B2CS). Cess is not yet in GSTR-3B or the HSN summary.

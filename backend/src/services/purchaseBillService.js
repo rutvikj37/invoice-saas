@@ -1,3 +1,5 @@
+import { round2 } from './gstEngine.js';
+
 /**
  * Inserts an approved/draft purchase bill with its lines inside an open transaction,
  * increments stock for approved bills and advances the purchase numbering series.
@@ -73,4 +75,18 @@ export async function insertPurchaseBill(conn, company, {
     );
   }
   return { billId: ins.insertId, billNumber };
+}
+
+/** Applies (+1) or reverses (-1) a return's value on its bill's balance. */
+export async function applyReturnToBill(conn, companyId, billId, amount, sign) {
+  if (!billId) return;
+  const [rows] = await conn.execute(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`, [billId, companyId]);
+  if (!rows.length) return;
+  const bill = rows[0];
+  const returned = Math.max(0, round2(Number(bill.returned_amount || 0) + sign * Number(amount || 0)));
+  const net = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
+  const paid = Number(bill.paid_amount || 0);
+  const balance = Math.max(0, round2(net - paid - returned));
+  const status = balance <= 0.01 ? 'PAID' : paid + returned > 0.01 ? 'PARTIAL' : 'UNPAID';
+  await conn.execute(`UPDATE purchase_bills SET returned_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [returned, balance, status, bill.id]);
 }

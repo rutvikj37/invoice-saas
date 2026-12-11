@@ -15,12 +15,17 @@ const TABLES = {
   sales_invoices: ['external_ref', 'import_source', 'bill_ref'],
   purchase_bills: ['external_ref', 'import_source', 'bill_ref'],
   payments: ['external_ref', 'import_source'],
+  purchase_returns: ['external_ref', 'import_source', 'cess_total'],
 };
+
+/** Compensation cess carried over from Tally (kept out of GST totals, included in grand_total). */
+const CESS_TABLES = ['sales_invoices', 'purchase_bills'];
 
 const DEFS = {
   external_ref: 'ADD COLUMN external_ref VARCHAR(120) NULL',
   import_source: 'ADD COLUMN import_source VARCHAR(20) NULL',
   bill_ref: 'ADD COLUMN bill_ref VARCHAR(120) NULL',
+  cess_total: 'ADD COLUMN cess_total DECIMAL(14,2) NOT NULL DEFAULT 0.00',
 };
 
 export async function ensureImportSchema() {
@@ -30,8 +35,10 @@ export async function ensureImportSchema() {
       `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
       [env.db.database, table]
     );
+    if (!existing.length) continue; // table created later (purchase_returns on a fresh database: next start)
     const names = new Set(existing.map((c) => c.COLUMN_NAME));
-    const clauses = cols.filter((c) => !names.has(c)).map((c) => DEFS[c]);
+    const want = CESS_TABLES.includes(table) ? [...cols, 'cess_total'] : cols;
+    const clauses = want.filter((c) => !names.has(c)).map((c) => DEFS[c]);
     if (clauses.length) await query(`ALTER TABLE ${table} ${clauses.join(', ')}`);
 
     const idx = await query(

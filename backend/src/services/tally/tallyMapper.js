@@ -207,6 +207,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
   // ---------------- Vouchers
   const sales = [];
   const purchases = [];
+  const purchaseReturns = [];
   const payments = [];
   const counts = {};
   let minDate = '';
@@ -281,14 +282,12 @@ export function buildMigrationPlan(dataset, company, options = {}) {
     else if (base === 'Purchase') target = 'PURCHASE';
     else if (base === 'Credit Note') target = partyKind === 'CREDITOR' ? null : 'SALES';
     else target = partyKind === 'CREDITOR' ? null : 'SALES';
-    if (!target) {
-      skip(`${base}s against suppliers (purchase returns)`);
-      warn(ref, `${base} against a supplier (purchase return) is not supported yet — skipped.`, 'info');
-      continue;
-    }
-    const docType = base === 'Credit Note' ? 'CREDIT_NOTE' : base === 'Debit Note' ? 'DEBIT_NOTE' : target === 'SALES' ? 'TAX_INVOICE' : 'PURCHASE';
+    // A credit / debit note against a supplier is a purchase return (goods back, ITC reversed).
+    if (!target) target = 'PURCHASE_RETURN';
+    const docType = target === 'PURCHASE_RETURN' ? 'PURCHASE_RETURN' : base === 'Credit Note' ? 'CREDIT_NOTE' : base === 'Debit Note' ? 'DEBIT_NOTE' : target === 'SALES' ? 'TAX_INVOICE' : 'PURCHASE';
     const partyLedger = cls.ledgerByName.get(partyName.toLowerCase());
     const party = addParty(partyName, target === 'SALES' ? 'CUSTOMER' : 'VENDOR', partyLedger, v.partyGstin);
+    const returnsDoc = target === 'PURCHASE_RETURN';
 
     // Taxes, round-off, totals from ledger entries.
     const taxes = { CGST: 0, SGST: 0, IGST: 0, CESS: 0, OTHER_TAX: 0 };
@@ -297,7 +296,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
     for (const e of entries) {
       if (e === partyEntry) continue;
       if (e.kind === 'TAX') taxes[cls.taxHead(e.ledgerName)] += Math.abs(e.amount);
-      else if (e.kind === 'ROUND') roundOff += target === 'SALES' && docType !== 'CREDIT_NOTE' ? e.amount : -e.amount;
+      else if (e.kind === 'ROUND') roundOff += (target === 'SALES' && docType !== 'CREDIT_NOTE') || returnsDoc ? e.amount : -e.amount;
       else if (e.kind !== 'BANK' && e.kind !== 'CASH' && e.amount) accountingLines.push(e);
     }
     const tallyTotal = round2(Math.abs(partyEntry?.amount || 0));
@@ -377,7 +376,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
     if (!anyMissing && Math.abs(fromMasters - taxSum) > 1 && new Set(lines.map((l) => l.gstRate)).size >= 1) {
       lines.forEach((l) => { l.gstRate = effective; });
     }
-    if (taxes.CESS > 0) warn(ref, `Compensation cess of ${round2(taxes.CESS)} is not supported and was left out of the total.`);
+    const cess = round2(taxes.CESS);
     if (taxes.OTHER_TAX > 0) warn(ref, `A tax ledger of ${round2(taxes.OTHER_TAX)} could not be identified as CGST/SGST/IGST.`);
 
     // Place of supply must reproduce Tally's intra/inter-state split.
@@ -396,8 +395,9 @@ export function buildMigrationPlan(dataset, company, options = {}) {
       discountBeforeTax: true,
       items: lines.map((l) => ({ itemName: l.itemName, qty: l.qty, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate })),
     });
-    const expected = tallyTotal || round2(taxableSum + taxSum + roundOff);
-    const diff = round2(expected - calc.grandTotal);
+    const expected = tallyTotal || round2(taxableSum + taxSum + cess + roundOff);
+    // Cess is carried as its own amount on top of the GST total.
+    const diff = round2(expected - cess - calc.grandTotal);
     const reconciled = Math.abs(diff) <= 1;
     if (!reconciled) {
       warn(ref, `Total differs from Tally: Tally ${expected.toFixed(2)}, recalculated ${calc.grandTotal.toFixed(2)}.`);
@@ -416,12 +416,15 @@ export function buildMigrationPlan(dataset, company, options = {}) {
       tallyTotal: expected,
       roundOffAdjust: reconciled ? diff : 0,
       reconciled,
-      grandTotal: reconciled ? expected : calc.grandTotal,
+      grandTotal: reconciled ? expected : round2(calc.grandTotal + cess),
+      cess,
+      againstBill: (partyEntry?.bills || []).find((b) => /agst/i.test(b.type))?.name || '',
       notes: v.narration || '',
       billRef: (partyEntry?.bills || []).find((b) => /new ref/i.test(b.type))?.name || v.voucherNumber || '',
       vendorInvoiceNo: (v.reference || v.voucherNumber || '').slice(0, 80),
     };
     if (target === 'SALES') sales.push(doc);
+    else if (returnsDoc) purchaseReturns.push(doc);
     else purchases.push(doc);
     counts[base] = (counts[base] || 0) + 1;
     minDate = !minDate || v.date < minDate ? v.date : minDate;
@@ -436,6 +439,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
       if (it) it.stockQty = round2(it.stockQty + sign(d) * l.qty);
     }));
     delta(purchases, () => 1);
+    delta(purchaseReturns, () => -1);
     delta(sales, (d) => (d.docType === 'CREDIT_NOTE' ? 1 : d.docType === 'DEBIT_NOTE' ? 0 : -1));
     for (const it of items.values()) {
       if (it.stockQty < 0) {
@@ -452,6 +456,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
     items: Array.from(items.values()),
     sales,
     purchases,
+    purchaseReturns,
     payments,
     counts,
     skipped,
@@ -460,6 +465,7 @@ export function buildMigrationPlan(dataset, company, options = {}) {
       sales: sum(sales.filter((d) => d.docType !== 'CREDIT_NOTE')),
       creditNotes: sum(sales.filter((d) => d.docType === 'CREDIT_NOTE')),
       purchases: sum(purchases),
+      purchaseReturns: sum(purchaseReturns),
       received: round2(payments.filter((p) => p.direction === 'INCOMING').reduce((s, p) => s + p.amount, 0)),
       paid: round2(payments.filter((p) => p.direction === 'OUTGOING').reduce((s, p) => s + p.amount, 0)),
     },
