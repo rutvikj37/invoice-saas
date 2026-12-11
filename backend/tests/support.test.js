@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { adminView, clientView, ticketNumber } from '../src/services/supportService.js';
+
+const row = {
+  id: 42, company_id: 1, user_id: 2, subject: 'GSTR-1 total wrong', status: 'OPEN', priority: 'HIGH',
+  context_json: JSON.stringify({ page: '/reports' }),
+  messages_json: JSON.stringify([
+    { role: 'USER', text: 'Total is off', at: '2026-12-11T10:00:00Z' },
+    { role: 'ADMIN', text: 'Customer on old plan, check rounding', internal: true, at: '2026-12-11T10:05:00Z' },
+    { role: 'ADMIN', text: 'Looking into it', at: '2026-12-11T10:06:00Z' },
+  ]),
+};
+
+test('ticket numbers are zero-padded', () => {
+  assert.equal(ticketNumber(42), 'TKT-00042');
+});
+
+test('clients never see internal staff notes; admins see everything', () => {
+  const c = clientView(row);
+  assert.equal(c.messages.length, 2);
+  assert.ok(c.messages.every((m) => !m.internal));
+  assert.equal(c.messages_json, undefined);
+  assert.equal(c.ticket_number, 'TKT-00042');
+  assert.equal(c.context.page, '/reports');
+  assert.equal(adminView(row).messages.length, 3);
+});

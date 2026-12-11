@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AdminSupportDesk } from '../components/admin/AdminSupportDesk.jsx';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -72,7 +73,6 @@ export function AdminConsolePage() {
   const [selectedClient, setSelectedClient] = useState(null); // Drill-down detail
   const [configSaved, setConfigSaved] = useState('');
   const [configError, setConfigError] = useState('');
-  const [ticketReply, setTicketReply] = useState({});
   const [error, setError] = useState('');
 
   const loadAll = async () => {
@@ -213,15 +213,6 @@ export function AdminConsolePage() {
   };
 
   const resetPromos = () => setPromos(DEFAULT_PROMO_CODES.map((p) => ({ ...p })));
-
-  const resolveTicket = async (id, status) => {
-    await apiRequest(`/workspace/admin/tickets/${id}`, {
-      method: 'PATCH',
-      body: { status, reply: ticketReply[id] || '' },
-    });
-    setTicketReply((p) => ({ ...p, [id]: '' }));
-    loadAll();
-  };
 
   if (error) {
     return (
@@ -1219,43 +1210,7 @@ export function AdminConsolePage() {
         {/* TAB 5: SUPPORT & AUDIT LOGS */}
         {tab === 'SUPPORT' && (
           <div className="flex flex-col gap-6">
-            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">
-                Active Tenant Support Tickets
-              </div>
-              <div className="divide-y divide-light-outline-variant">
-                {(supportAudit.tickets || []).length === 0 ? (
-                  <div className="p-8 text-center text-body-sm text-light-outline">No support tickets submitted yet.</div>
-                ) : (
-                  (supportAudit.tickets || []).map((t) => (
-                    <div key={t.id} className="p-5 flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-mono text-mono-sm text-light-primary mr-2">TKT-{t.id}</span>
-                          <span className="font-title text-title-md">{t.subject}</span>
-                          <div className="text-body-sm text-light-outline">{t.client_name} · {t.requester_email} · {t.category}</div>
-                        </div>
-                        <Badge variant={statusVariant(t.status)}>{t.status}</Badge>
-                      </div>
-                      {t.status !== 'RESOLVED' && (
-                        <div className="flex flex-wrap gap-2">
-                          <input
-                            type="text"
-                            value={ticketReply[t.id] || ''}
-                            onChange={(e) => setTicketReply((p) => ({ ...p, [t.id]: e.target.value }))}
-                            placeholder="Write operator reply..."
-                            className="flex-1 min-w-[200px] h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm"
-                          />
-                          <button type="button" onClick={() => resolveTicket(t.id, 'RESOLVED')} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-                            Reply & Resolve
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <AdminSupportDesk />
 
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-light-outline-variant font-title text-title-md">

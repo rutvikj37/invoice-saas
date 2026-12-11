@@ -4,6 +4,7 @@ import { ensureOcrSchema } from './db/migrate.js';
 import { ensureV2Schema } from './db/migrateV2.js';
 import { ensureImportSchema } from './db/migrateImports.js';
 import { ensureModulesSchema } from './db/migrateModules.js';
+import { ensureSupportSchema } from './services/supportService.js';
 import { startRecurringScheduler } from './services/recurringService.js';
 import { initOcrQueue } from './services/ocrQueueService.js';
 import { ensureTechxInvoiceSyncSchema, startTechxInvoiceSync } from './services/techxInvoiceSync.js';
@@ -20,6 +21,7 @@ async function bootstrap() {
     await ensureV2Schema();
     await ensureImportSchema();
     await ensureModulesSchema();
+    await ensureSupportSchema();
     console.log('[DB] Documents, settings & recurring schema verified');
   } catch (err) {
     console.error('[DB] V2 schema migration warning:', err.message);

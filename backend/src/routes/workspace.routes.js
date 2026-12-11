@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import supportRouter from './support.routes.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
@@ -9,6 +10,7 @@ import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normaliz
 
 const router = Router();
 router.use(requireAuth);
+router.use(supportRouter);
 
 router.get('/search', requireCompany, async (req, res, next) => {
   try {
@@ -78,37 +80,6 @@ router.get('/audit-logs', requireCompany, requirePermission('settings.manage'), 
       [req.company.id]
     );
     res.json({ logs });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/support-tickets', requireCompany, async (req, res, next) => {
-  try {
-    const tickets = await query(
-      `SELECT * FROM support_tickets WHERE company_id = ? ORDER BY id DESC`,
-      [req.company.id]
-    );
-    res.json({ tickets });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/support-tickets', requireCompany, async (req, res, next) => {
-  try {
-    const { subject, category = 'GST & Billing', priority = 'MEDIUM', message } = req.body;
-    if (!subject || !message) {
-      return res.status(400).json({ error: 'Subject and message are required.' });
-    }
-    const messages = [{ sender: req.user.full_name, role: 'USER', text: message, at: new Date().toISOString() }];
-    const ins = await query(
-      `INSERT INTO support_tickets (company_id, user_id, subject, category, priority, status, messages_json)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?)`,
-      [req.company.id, req.user.id, subject, category, priority, JSON.stringify(messages)]
-    );
-    const rows = await query(`SELECT * FROM support_tickets WHERE id = ?`, [ins.insertId]);
-    res.status(201).json({ ticket: rows[0] });
   } catch (err) {
     next(err);
   }
@@ -445,25 +416,6 @@ router.get('/admin/support-audit', requireSuperAdmin, async (_req, res, next) =>
        ORDER BY a.id DESC LIMIT 80`
     );
     res.json({ tickets, auditLogs });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.patch('/admin/tickets/:id', requireSuperAdmin, async (req, res, next) => {
-  try {
-    const { status, reply } = req.body;
-    const rows = await query(`SELECT * FROM support_tickets WHERE id = ? LIMIT 1`, [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Ticket not found.' });
-    const t = rows[0];
-    const msgs = typeof t.messages_json === 'string' ? JSON.parse(t.messages_json) : t.messages_json || [];
-    if (reply && String(reply).trim()) {
-      msgs.push({ sender: req.user.full_name || 'Platform Admin', role: 'ADMIN', text: String(reply).trim(), at: new Date().toISOString() });
-    }
-    const nextStatus = ['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status) ? status : t.status;
-    await query(`UPDATE support_tickets SET status = ?, messages_json = ? WHERE id = ?`, [nextStatus, JSON.stringify(msgs), t.id]);
-    const [updated] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [t.id]);
-    res.json({ ticket: updated });
   } catch (err) {
     next(err);
   }
