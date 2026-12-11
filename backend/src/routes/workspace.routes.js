@@ -3,6 +3,7 @@ import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
 import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
+import { getSalesAnalytics } from '../services/salesAnalyticsService.js';
 import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normalizePlans } from './billing.routes.js';
 
 const router = Router();
@@ -193,6 +194,14 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
       paidOrders,
       purchaseBySource,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/admin/sales-analytics', requireSuperAdmin, async (req, res, next) => {
+  try {
+    res.json(await getSalesAnalytics({ months: req.query.months }));
   } catch (err) {
     next(err);
   }

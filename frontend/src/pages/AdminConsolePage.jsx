@@ -23,12 +23,14 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { DEFAULT_PLANS, PlansEditor } from '../components/admin/PlansEditor.jsx';
+import { SalesAnalytics } from '../components/admin/SalesAnalytics.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 
 const TABS = [
+  { id: 'SALES', label: 'Sales Analytics', icon: TrendingUp, subtitle: 'What TechX has sold — revenue, renewals, churn and conversion. Client business data is on the other tabs.' },
   { id: 'OVERVIEW', label: 'Overview & Health', icon: Activity },
   { id: 'CLIENTS', label: 'Clients, Purchases & Revenue', icon: IndianRupee },
   { id: 'CONFIG', label: 'Plan, Packages & Domain', icon: Building2 },
@@ -59,7 +61,8 @@ export function AdminConsolePage() {
   const { user, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
 
-  const [tab, setTab] = useState('OVERVIEW');
+  const [tab, setTab] = useState('SALES');
+  const [refreshKey, setRefreshKey] = useState(0);
   const [overview, setOverview] = useState(null);
   const [config, setConfig] = useState(null);
   const [aiTelemetry, setAiTelemetry] = useState({ scans: [], summary: {}, dailyUsage: [], clientUsage: [] });
@@ -331,7 +334,7 @@ export function AdminConsolePage() {
               {TABS.find((t) => t.id === tab)?.label}
             </h1>
             <p className="text-body-sm text-light-on-surface-variant">
-              Real-time multi-tenant telemetry across all Indian SME workspaces, purchases, GST sales, and AI scans.
+              {TABS.find((t) => t.id === tab)?.subtitle || 'Real-time multi-tenant telemetry across all Indian SME workspaces, purchases, GST sales, and AI scans.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -339,6 +342,7 @@ export function AdminConsolePage() {
               type="button"
               onClick={async () => {
                 setSelectedClient(null);
+                setRefreshKey((k) => k + 1);
                 await loadAll();
                 setConfig((prev) => {
                   if (!prev) return prev;
@@ -355,6 +359,8 @@ export function AdminConsolePage() {
             <Badge variant="primary">{s.total_tenants} Client(s)</Badge>
           </div>
         </div>
+
+        {tab === 'SALES' && <SalesAnalytics refreshKey={refreshKey} />}
 
         {/* TAB 1: OVERVIEW & HEALTH */}
         {tab === 'OVERVIEW' && (
