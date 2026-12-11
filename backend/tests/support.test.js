@@ -25,3 +25,11 @@ test('clients never see internal staff notes; admins see everything', () => {
   assert.equal(c.context.page, '/reports');
   assert.equal(adminView(row).messages.length, 3);
 });
+
+import { checkSupportFiles } from '../src/services/supportService.js';
+
+test('support attachments allow screenshots and documents, reject executables', () => {
+  assert.equal(checkSupportFiles([{ originalname: 'shot.png', mimetype: 'image/png' }, { originalname: 'a.pdf', mimetype: 'application/pdf' }]), null);
+  assert.match(checkSupportFiles([{ originalname: 'x.exe', mimetype: 'application/x-msdownload' }]), /x\.exe/);
+  assert.match(checkSupportFiles([{ originalname: 'p.html', mimetype: 'text/html' }]), /p\.html/);
+});

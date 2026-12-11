@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, MessageCircle, Phone, RefreshCw, Save, Send } from 'lucide-react';
 import { apiRequest } from '../../api/client.js';
 import { Badge, statusVariant } from '../ui/Badge.jsx';
+import { AttachmentList, FilePicker, toFormData } from '../support/Attachments.jsx';
 
 const STATUSES = ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'RESOLVED'];
 const PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
@@ -22,6 +23,9 @@ export function AdminSupportDesk() {
   const [reply, setReply] = useState('');
   const [internal, setInternal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [err, setErr] = useState('');
+  const composeRef = useRef(null);
   const [contacts, setContacts] = useState(null);
   const [savedMsg, setSavedMsg] = useState('');
 
@@ -46,7 +50,7 @@ export function AdminSupportDesk() {
   const active = (data.tickets || []).find((t) => t.id === activeId) || null;
 
   const open = (t) => {
-    setActiveId(t.id); setReply(''); setInternal(false);
+    setActiveId(t.id); setReply(''); setInternal(false); setFiles([]); setErr('');
     if (t.unread_by_admin) {
       apiRequest(`/workspace/admin/support-tickets/${t.id}/read`, { method: 'POST' }).catch(() => {});
       setData((d) => ({ ...d, tickets: d.tickets.map((x) => (x.id === t.id ? { ...x, unread_by_admin: 0 } : x)) }));
@@ -56,11 +60,15 @@ export function AdminSupportDesk() {
   const update = async (body) => {
     setBusy(true);
     try {
-      const d = await apiRequest(`/workspace/admin/tickets/${active.id}`, { method: 'PATCH', body });
+      setErr('');
+      const withFiles = body.reply !== undefined && files.length;
+      const d = withFiles
+        ? await apiRequest(`/workspace/admin/tickets/${active.id}`, { method: 'PATCH', body: toFormData(body, files), isFormData: true })
+        : await apiRequest(`/workspace/admin/tickets/${active.id}`, { method: 'PATCH', body });
       setData((s) => ({ ...s, tickets: s.tickets.map((x) => (x.id === d.ticket.id ? { ...x, ...d.ticket } : x)) }));
-      setReply('');
+      if (body.reply !== undefined) { setReply(''); setFiles([]); }
       load();
-    } finally { setBusy(false); }
+    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   };
 
   const saveContacts = async () => {
@@ -157,23 +165,26 @@ export function AdminSupportDesk() {
                   <div key={i} className={`flex ${m.role === 'ADMIN' ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-[85%] rounded-xl px-3.5 py-2.5 ${m.internal ? 'bg-amber-50 border border-amber-200' : m.role === 'ADMIN' ? 'bg-light-primary text-light-on-primary' : 'bg-light-surface-container'}`}>
                       <div className="text-[11px] font-label mb-0.5 opacity-80">{m.internal ? <span className="inline-flex items-center gap-1 text-amber-800"><Lock className="w-3 h-3" /> Internal note · {m.sender}</span> : m.sender}</div>
-                      <div className="whitespace-pre-wrap text-body-sm">{m.text}</div>
+                      {m.text && <div className="whitespace-pre-wrap text-body-sm">{m.text}</div>}
+                      <AttachmentList items={m.attachments} dark={m.role === 'ADMIN' && !m.internal} urlFor={(a) => `/workspace/admin/support-attachments/${a.id}`} />
                       <div className="text-[10px] opacity-70 mt-1 text-right">{timeOf(m.at)}</div>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="border-t border-light-outline-variant p-3 flex flex-col gap-2">
+              <div ref={composeRef} className="border-t border-light-outline-variant p-3 flex flex-col gap-2">
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK.map((q) => <button key={q} type="button" onClick={() => setReply(q)} className="text-[11px] rounded-full border border-light-outline-variant px-2 py-0.5 hover:border-light-primary">{q.slice(0, 38)}…</button>)}
                 </div>
                 <textarea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder={internal ? 'Internal note (the customer will not see this)…' : 'Reply to the customer…'} className={`p-3 rounded-md border text-body-sm ${internal ? 'border-amber-300 bg-amber-50' : 'border-light-outline-variant bg-light-surface'}`} />
+                <FilePicker files={files} setFiles={setFiles} onError={setErr} pasteTarget={composeRef} />
+                {err && <div className="rounded-md bg-light-error-container px-3 py-2 text-body-sm text-light-on-error-container">{err}</div>}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-1.5 text-body-sm"><input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} /> Internal note</label>
                   <div className="flex gap-2">
-                    {!internal && <button type="button" disabled={busy || !reply.trim()} onClick={() => update({ reply, status: 'RESOLVED' })} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-md disabled:opacity-50">Send & resolve</button>}
-                    <button type="button" disabled={busy || !reply.trim()} onClick={() => update({ reply, internal })} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> {internal ? 'Add note' : 'Send reply'}</button>
+                    {!internal && <button type="button" disabled={busy || (!reply.trim() && !files.length)} onClick={() => update({ reply, status: 'RESOLVED' })} className="h-9 px-3 rounded-md border border-light-outline-variant font-label text-label-md disabled:opacity-50">Send & resolve</button>}
+                    <button type="button" disabled={busy || (!reply.trim() && !files.length)} onClick={() => update({ reply, internal })} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> {internal ? 'Add note' : 'Send reply'}</button>
                   </div>
                 </div>
               </div>

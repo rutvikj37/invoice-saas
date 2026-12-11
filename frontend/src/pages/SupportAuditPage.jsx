@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, Clock, LifeBuoy, Mail, MessageCircle, Phone, P
 import { apiRequest } from '../api/client.js';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate } from '../utils/format.js';
+import { AttachmentList, FilePicker, toFormData } from '../components/support/Attachments.jsx';
 
 const STATUS_LABEL = { OPEN: 'Open', IN_PROGRESS: 'In progress', WAITING_ON_CUSTOMER: 'Awaiting your reply', RESOLVED: 'Resolved' };
 const PRIORITY_HINT = { LOW: 'General question', MEDIUM: 'Affects my work', HIGH: 'Blocking an important task', URGENT: 'Cannot bill / filing due today' };
@@ -43,6 +44,8 @@ function ContactCards({ contacts }) {
 
 function Thread({ ticket, onBack, onChanged }) {
   const [text, setText] = useState('');
+  const [files, setFiles] = useState([]);
+  const formRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [rating, setRating] = useState(0);
   const [err, setErr] = useState('');
@@ -51,11 +54,13 @@ function Thread({ ticket, onBack, onChanged }) {
 
   const send = async (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() && !files.length) return;
     setBusy(true); setErr('');
     try {
-      const d = await apiRequest(`/workspace/support-tickets/${ticket.id}/reply`, { method: 'POST', body: { text } });
-      setText(''); onChanged(d.ticket);
+      const d = files.length
+        ? await apiRequest(`/workspace/support-tickets/${ticket.id}/reply`, { method: 'POST', body: toFormData({ text }, files), isFormData: true })
+        : await apiRequest(`/workspace/support-tickets/${ticket.id}/reply`, { method: 'POST', body: { text } });
+      setText(''); setFiles([]); onChanged(d.ticket);
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   };
   const resolve = async () => {
@@ -88,7 +93,8 @@ function Thread({ ticket, onBack, onChanged }) {
           <div key={i} className={`flex ${m.role === 'USER' ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[85%] rounded-xl px-3.5 py-2.5 ${m.role === 'USER' ? 'bg-light-primary text-light-on-primary' : 'bg-light-surface-container'}`}>
               <div className={`text-[11px] font-label mb-0.5 ${m.role === 'USER' ? 'opacity-80' : 'text-light-primary'}`}>{m.role === 'USER' ? 'You' : `${m.sender || 'Support'} · TechX Support`}</div>
-              <div className="whitespace-pre-wrap text-body-sm">{m.text}</div>
+              {m.text && <div className="whitespace-pre-wrap text-body-sm">{m.text}</div>}
+              <AttachmentList items={m.attachments} dark={m.role === 'USER'} urlFor={(a) => `/workspace/support-tickets/${ticket.id}/attachments/${a.id}`} />
               <div className="text-[10px] opacity-70 mt-1 text-right">{timeOf(m.at)}</div>
             </div>
           </div>
@@ -97,8 +103,9 @@ function Thread({ ticket, onBack, onChanged }) {
       </div>
 
       {err && <div className="mx-4 mb-2 rounded-md bg-light-error-container px-3 py-2 text-body-sm text-light-on-error-container">{err}</div>}
-      <form onSubmit={send} className="border-t border-light-outline-variant p-3 flex flex-col gap-2">
+      <form ref={formRef} onSubmit={send} className="border-t border-light-outline-variant p-3 flex flex-col gap-2">
         <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={ticket.status === 'RESOLVED' ? 'Still need help? Reply to reopen this ticket…' : 'Write a reply…'} className="p-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }} />
+        <FilePicker files={files} setFiles={setFiles} onError={setErr} pasteTarget={formRef} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           {ticket.status !== 'RESOLVED' ? (
             <div className="flex items-center gap-1.5 text-body-sm">
@@ -111,7 +118,7 @@ function Thread({ ticket, onBack, onChanged }) {
           ) : (
             <span className="text-body-sm text-light-outline">{ticket.rating ? `You rated this ${ticket.rating}/5. Thank you!` : 'This ticket is resolved.'}</span>
           )}
-          <button type="submit" disabled={busy || !text.trim()} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> Send</button>
+          <button type="submit" disabled={busy || (!text.trim() && !files.length)} className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-md inline-flex items-center gap-1.5 disabled:opacity-50"><Send className="w-4 h-4" /> Send</button>
         </div>
       </form>
     </div>
@@ -128,6 +135,8 @@ export function SupportAuditPage() {
   const [active, setActive] = useState(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState(EMPTY);
+  const [newFiles, setNewFiles] = useState([]);
+  const newFormRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [err, setErr] = useState('');
@@ -169,8 +178,11 @@ export function SupportAuditPage() {
     e.preventDefault();
     setBusy(true); setErr('');
     try {
-      const d = await apiRequest('/workspace/support-tickets', { method: 'POST', body: { ...form, context: { page: document.referrer ? new URL(document.referrer).pathname : '' } } });
-      setForm(EMPTY); setCreating(false); setNotice(d.message || 'Ticket created.');
+      const body = { ...form, context: { page: document.referrer ? new URL(document.referrer).pathname : '' } };
+      const d = newFiles.length
+        ? await apiRequest('/workspace/support-tickets', { method: 'POST', body: toFormData(body, newFiles), isFormData: true })
+        : await apiRequest('/workspace/support-tickets', { method: 'POST', body });
+      setForm(EMPTY); setNewFiles([]); setCreating(false); setNotice(d.message || 'Ticket created.');
       await loadList();
       setActive(d.ticket);
       setParams({ ticket: String(d.ticket.id) }, { replace: true });
@@ -183,7 +195,7 @@ export function SupportAuditPage() {
   };
 
   const right = creating ? (
-    <form onSubmit={createTicket} className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 flex flex-col gap-3">
+    <form ref={newFormRef} onSubmit={createTicket} className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => setCreating(false)} className="lg:hidden p-1 -ml-1" aria-label="Back"><ArrowLeft className="w-5 h-5" /></button>
         <h2 className="font-title text-title-md">New support request</h2>
@@ -202,6 +214,7 @@ export function SupportAuditPage() {
         </label>
       </div>
       <textarea rows={5} required maxLength={5000} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="What happened, what you expected, and the invoice/bill number if any…" className="p-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
+      <FilePicker files={newFiles} setFiles={setNewFiles} onError={setErr} pasteTarget={newFormRef} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1 text-body-sm">Reach me by
           <select value={form.preferredChannel} onChange={(e) => setForm({ ...form, preferredChannel: e.target.value })} className={input}>
