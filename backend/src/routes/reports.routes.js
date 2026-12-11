@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { SALES_DOC_SQL, NON_GST_RETURN_SQL } from '../services/docTypes.js';
+import { RECEIVABLE_DOC_SQL } from '../services/settlementService.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 
@@ -63,8 +64,8 @@ router.get('/dashboard', async (req, res, next) => {
     const [salesKpi] = await query(
       `SELECT
          COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN grand_total ELSE 0 END), 0) AS total_sales,
-         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
-         COALESCE(SUM(CASE WHEN doc_type IN (${SALES_DOC_SQL}) AND status = 'FINALIZED' AND balance_due > 0 AND COALESCE(due_date, invoice_date) < CURDATE() THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${RECEIVABLE_DOC_SQL}) AND status = 'FINALIZED' THEN balance_due ELSE 0 END), 0) AS total_receivables,
+         COALESCE(SUM(CASE WHEN doc_type IN (${RECEIVABLE_DOC_SQL}) AND status = 'FINALIZED' AND balance_due > 0 AND COALESCE(due_date, invoice_date) < CURDATE() THEN balance_due ELSE 0 END), 0) AS overdue_receivables,
          COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND doc_type = 'CREDIT_NOTE' THEN grand_total ELSE 0 END), 0) AS credit_notes,
          COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND doc_type = 'DEBIT_NOTE' THEN grand_total ELSE 0 END), 0) AS debit_notes,
          COALESCE(SUM(CASE WHEN status = 'FINALIZED' AND (doc_type IN (${SALES_DOC_SQL}) OR doc_type = 'DEBIT_NOTE') THEN cgst_total + sgst_total + igst_total

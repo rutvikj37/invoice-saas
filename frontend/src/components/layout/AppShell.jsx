@@ -604,8 +604,8 @@ export function AppShell({ children }) {
             )}
           </div>
 
-          {/* Right Quick Actions */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right Quick Actions (tighter on small phones so the bar never overflows) */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {subscription && (
               <Link
                 to={can('billing.manage') ? '/billing' : '/purchases/scanner'}
@@ -625,7 +625,7 @@ export function AppShell({ children }) {
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="tabular-nums font-semibold">{creditsLeft}</span>
                 <span className="hidden md:inline text-label-sm opacity-90">/ {creditsTotal} AI Credits</span>
-                <span className="md:hidden text-label-sm">AI cr</span>
+                <span className="hidden sm:inline md:hidden text-label-sm">AI cr</span>
               </Link>
             )}
 

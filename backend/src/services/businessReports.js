@@ -1,6 +1,7 @@
 import { query } from '../db/pool.js';
 import { round2 } from './gstEngine.js';
 import { DOC_TITLES, SALES_DOC_SQL } from './docTypes.js';
+import { RECEIVABLE_DOC_SQL } from './settlementService.js';
 import { accountBalances, accountStatement, balanceSheet, tradingProfit } from './accountsService.js';
 
 /**
@@ -119,7 +120,7 @@ const REPORTS = {
     const { b, e } = await purchaseTotals(cid, from, to);
     const [recv] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date BETWEEN ? AND ?`, [cid, from, to]);
     const [paid] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'OUTGOING' AND payment_date BETWEEN ? AND ?`, [cid, from, to]);
-    const [ar] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL})`, [cid]);
+    const [ar] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${RECEIVABLE_DOC_SQL})`, [cid]);
     const [ap] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED'`, [cid]);
     const netSales = round2(Number(s.taxable) - Number(cn.taxable) + Number(dn.taxable));
     const gross = round2(netSales - Number(b.taxable));
@@ -247,17 +248,21 @@ const REPORTS = {
     return {
       columns: [col('account', 'Account'), col('opening', 'Opening', 'money'), col('inflow', 'Money in', 'money'), col('outflow', 'Money out', 'money'), col('closing', 'Closing', 'money')],
       rows,
-      totals: sumBy(rows, ['opening', 'inflow', 'outflow', 'closing']),
+      totals: { account: 'Total', ...sumBy(rows, ['opening', 'inflow', 'outflow', 'closing']) },
       note: 'Open Accounts in the sidebar for the full day-by-day book of each account.',
     };
   },
 
   async 'invoice-aging'(cid, from, to) {
+    // Age as of the period end, but never a future date: for the current year that is today,
+    // otherwise invoices due next week would all show as 90+ days overdue.
+    const today = new Date().toISOString().slice(0, 10);
+    const asOf = to && String(to).slice(0, 10) < today ? String(to).slice(0, 10) : today;
     const rows = await query(
       `SELECT si.invoice_number, si.invoice_date, si.due_date, si.balance_due, p.name AS customer, DATEDIFF(?, COALESCE(si.due_date, si.invoice_date)) AS days
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.balance_due > 0 AND si.invoice_date <= ?`,
-      [to, cid, to]
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${RECEIVABLE_DOC_SQL}) AND si.balance_due > 0 AND si.invoice_date <= ?`,
+      [asOf, cid, to]
     );
     const by = new Map();
     for (const r of rows) {
@@ -275,7 +280,7 @@ const REPORTS = {
       columns: [col('customer', 'Customer'), col('invoices', 'Open Invoices', 'number'), col('current', 'Not Due', 'money'), col('d1_30', '1–30 Days', 'money'), col('d31_60', '31–60 Days', 'money'), col('d61_90', '61–90 Days', 'money'), col('d90', '90+ Days', 'money'), col('total', 'Total Due', 'money')],
       rows: out,
       totals: { customer: 'Total', ...sumBy(out, ['invoices', 'current', 'd1_30', 'd31_60', 'd61_90', 'd90', 'total']) },
-      note: `Ageing as of ${to}, measured from the due date.`,
+      note: `Ageing as of ${asOf}, measured from the due date.`,
     };
   },
 
