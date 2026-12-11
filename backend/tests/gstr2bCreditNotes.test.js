@@ -40,6 +40,31 @@ test('credit notes match purchase returns and reduce ITC on both sides', () => {
   assert.equal(out.summary.matchedCount, 2);
 });
 
+test('2B JSON debit notes (CDNR typ D) are parsed as DEBIT_NOTE rows', () => {
+  const rows = parseGstr2bJsonObject({ cdnr: [{ ctin: G, nt: [{ ntnum: 'DN-5', typ: 'D', dt: '12-04-2025', val: 1180, items: [{ txval: 1000, cgst: 90, sgst: 90 }] }] }] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].docKind, 'DEBIT_NOTE');
+  assert.equal(rows[0].invoiceNumber, 'DN-5');
+});
+
+test('debit notes never fuzzy-match a bill; exact number match only, and add ITC', () => {
+  const bill = { id: 1, vendor_gstin: G, vendor_invoice_no: '5', bill_date: '2025-04-12', taxable_total: 1000, cgst_total: 90, sgst_total: 90, igst_total: 0, grand_total: 1180 };
+  const dn = { docKind: 'DEBIT_NOTE', gstin: G, invoiceNumber: 'DN-5', invoiceDate: '2025-04-12', taxable: 1000, cgst: 90, sgst: 90, igst: 0, grandTotal: 1180 };
+  // Same digits, amount and date as an unrelated bill: must not be paired with it.
+  const out = reconcileGstr2bWithPurchases([dn], [bill]);
+  const row = out.rows.find((r) => r.docKind === 'DEBIT_NOTE');
+  assert.equal(row.status, 'MISSING_IN_BOOKS');
+  assert.match(row.suggestion.text, /debit note DN-5/);
+  assert.equal(out.rows.find((r) => r.bookBillId === 1).status, 'MISSING_IN_2B');
+  assert.equal(out.summary.itcIn2b, 180);
+
+  // Recorded as a bill with the note's own number: exact match.
+  const out2 = reconcileGstr2bWithPurchases([dn], [{ ...bill, vendor_invoice_no: 'DN-5' }]);
+  const r2 = out2.rows.find((r) => r.docKind === 'DEBIT_NOTE');
+  assert.equal(r2.status, 'MATCHED');
+  assert.equal(r2.bookBillId, 1);
+});
+
 test('GSTR-1 reports cess per rate row', () => {
   const inv = { id: 1, doc_type: 'TAX_INVOICE', status: 'FINALIZED', invoice_number: 'SI/1', invoice_date: '2025-04-12', party_gstin: '27AAAAA0000A1Z5', supply_type: 'INTRA_STATE', place_of_supply_code: '27', grand_total: 610, cess_total: 10 };
   const lines = [{ invoice_id: 1, gst_rate: 18, taxable_amount: 500, cgst_amount: 45, sgst_amount: 45, igst_amount: 0, qty: 1, hsn_sac: '7326', item_name: 'x', unit: 'NOS' }];

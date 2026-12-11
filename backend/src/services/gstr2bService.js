@@ -250,6 +250,12 @@ function suggestionFor(row, { r, book, periodTo }) {
       return { text: `Supplier filed ${inr(row.twoBItc - row.bookItc)} more tax than your bill. Check the bill entry (rate, quantity, missing line) and edit it.` };
     }
     case 'MISSING_IN_BOOKS':
+      if (row.docKind === 'DEBIT_NOTE') {
+        return {
+          text: `Supplier raised debit note ${row.invoiceNumber || ''} (extra charge on an earlier bill) but it is not in your purchases. Record it as a purchase bill with this number to claim ${inr(row.twoBItc)} more ITC.`.replace('  ', ' '),
+          action: { type: 'RECORD_BILL', link: '/purchases/manual', label: 'Record debit note' },
+        };
+      }
       return {
         text: `Supplier filed this bill but it is not in your purchases. Record it to claim ${inr(row.twoBItc)} ITC (or ignore if it is not your purchase).`,
         action: { type: 'RECORD_BILL', link: '/purchases/manual', label: 'Record bill' },
@@ -298,6 +304,7 @@ export function reconcileGstr2bWithPurchases(allRows = [], purchaseBills = [], {
     const bItc = itcOf(book.cgst_total, book.sgst_total, book.igst_total);
     const row = {
       status,
+      docKind: r.docKind || 'INVOICE',
       ...extra,
       gstin: String(r.gstin || '').trim().toUpperCase(),
       supplierName: r.supplierName || book.vendor_name,
@@ -346,6 +353,12 @@ export function reconcileGstr2bWithPurchases(allRows = [], purchaseBills = [], {
   const leftBooks = () => purchaseBills.filter((b) => !matchedBookIds.has(b.id));
   const stillMissing = [];
   for (const r of unmatched2b) {
+    // A supplier debit note has its own number and amount, so guessing it onto a bill by
+    // amount/date or digits would pair it with the wrong bill: exact number match only.
+    if (r.docKind === 'DEBIT_NOTE') {
+      stillMissing.push(r);
+      continue;
+    }
     const gstin = String(r.gstin || '').trim().toUpperCase();
     const rItc = itcOf(r.cgst, r.sgst, r.igst);
     const sameAmount = (b) => Math.abs(Number(r.taxable || 0) - Number(b.taxable_total || 0)) <= 2 && Math.abs(rItc - itcOf(b.cgst_total, b.sgst_total, b.igst_total)) <= 2;
@@ -381,6 +394,7 @@ export function reconcileGstr2bWithPurchases(allRows = [], purchaseBills = [], {
     itcAtRisk = round2(itcAtRisk + rItc);
     const row = {
       status: 'MISSING_IN_BOOKS',
+      docKind: r.docKind || 'INVOICE',
       gstin: String(r.gstin || '').trim().toUpperCase(),
       supplierName: r.supplierName,
       invoiceNumber: r.invoiceNumber,

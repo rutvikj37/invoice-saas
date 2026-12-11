@@ -681,6 +681,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
                           <td className="p-3 font-mono text-mono-sm">
                             {r.invoiceNumber}
                             {r.docKind === 'CREDIT_NOTE' && <span className="ml-1 rounded bg-amber-100 px-1 font-label text-[10px] text-amber-800" title="Supplier credit note / purchase return: reduces ITC">CN</span>}
+                            {r.docKind === 'DEBIT_NOTE' && <span className="ml-1 rounded bg-sky-100 px-1 font-label text-[10px] text-sky-800" title="Supplier debit note: adds ITC">DN</span>}
                           </td>
                           <td className="p-3 font-mono text-mono-sm">{r.bookBillNumber || '—'}</td>
                           <td className="p-3 text-right tabular-nums">{formatINR(r.twoBItc)}</td>
