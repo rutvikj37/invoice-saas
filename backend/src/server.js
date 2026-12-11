@@ -6,6 +6,7 @@ import { ensureImportSchema } from './db/migrateImports.js';
 import { ensureModulesSchema } from './db/migrateModules.js';
 import { startRecurringScheduler } from './services/recurringService.js';
 import { initOcrQueue } from './services/ocrQueueService.js';
+import { ensureTechxInvoiceSyncSchema, startTechxInvoiceSync } from './services/techxInvoiceSync.js';
 
 async function bootstrap() {
   try {
@@ -25,6 +26,12 @@ async function bootstrap() {
   }
 
   try {
+    await ensureTechxInvoiceSyncSchema();
+  } catch (err) {
+    console.error('[DB] TechX invoice sync schema warning:', err.message);
+  }
+
+  try {
     await initOcrQueue();
   } catch (err) {
     console.error('[OCR Queue] Initialization warning:', err.message);
@@ -33,6 +40,7 @@ async function bootstrap() {
   app.listen(env.port, env.host, () => {
     console.log(`TechX Invoice AI backend running at http://${env.host}:${env.port}`);
     startRecurringScheduler();
+    startTechxInvoiceSync();
   });
 }
 

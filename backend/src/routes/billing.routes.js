@@ -7,6 +7,7 @@ import { requireActiveSubscription, requireAuth, signToken, requirePermission } 
 import { getMailStatus, sendActivationEmail, sendSubscriptionInvoiceEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
 import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../services/pdfService.js';
 import { createNotification, logAudit } from '../services/auditService.js';
+import { queueTechxInvoice } from '../services/techxInvoiceSync.js';
 
 const router = Router();
 
@@ -865,6 +866,10 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
     return { alreadyProcessed: false, activationToken, order: null };
   });
 
+  // TechX's own tax invoice in techx_invoice (queued once per payment; never blocks the purchase).
+  const [paidRow] = await query(`SELECT id FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [orderId]).catch(() => []);
+  if (paidRow) await queueTechxInvoice('PLAN_PURCHASE', paidRow.id);
+
   if (!outcome.alreadyProcessed && resolvedEmail && getMailStatus().configured) {
     sendActivationEmail({
       to: resolvedEmail,
@@ -924,6 +929,8 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
   });
 
   if (result.notFound) return result;
+
+  await queueTechxInvoice('AI_CREDIT_TOPUP', result.topup.id);
 
   const invoiceNumber = formatTopupInvoiceNumber(result.topup);
   let invoiceEmailSent = false;
@@ -1008,6 +1015,8 @@ export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, p
     const [created] = await conn.execute(`SELECT * FROM subscriptions WHERE id = ?`, [ins.insertId]);
     return { alreadyProcessed: false, subscription: created[0], plan };
   });
+
+  if (out.subscription) await queueTechxInvoice('PLAN_RENEWAL', out.subscription.id);
 
   if (!out.alreadyProcessed && out.subscription) {
     try {

@@ -4,6 +4,7 @@ import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
 import { getAdminAiAnalytics } from '../services/aiTelemetryService.js';
 import { getSalesAnalytics } from '../services/salesAnalyticsService.js';
+import { listTechxInvoiceSync, retryTechxInvoiceSync } from '../services/techxInvoiceSync.js';
 import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normalizePlans } from './billing.routes.js';
 
 const router = Router();
@@ -202,6 +203,25 @@ router.get('/admin/overview', requireSuperAdmin, async (_req, res, next) => {
 router.get('/admin/sales-analytics', requireSuperAdmin, async (req, res, next) => {
   try {
     res.json(await getSalesAnalytics({ months: req.query.months }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Purchases pushed (or waiting to be pushed) to TechX's own billing software as tax invoices.
+router.get('/admin/techx-invoice-sync', requireSuperAdmin, async (_req, res, next) => {
+  try {
+    res.json(await listTechxInvoiceSync());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admin/techx-invoice-sync/:id/retry', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const out = await retryTechxInvoiceSync(Number(req.params.id));
+    if (!out) return res.status(404).json({ error: 'Sync entry not found.' });
+    res.json(out);
   } catch (err) {
     next(err);
   }

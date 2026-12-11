@@ -143,6 +143,106 @@ function Table({ head, rows, empty }) {
   );
 }
 
+const SYNC_KIND = { PLAN_PURCHASE: 'New sale', PLAN_RENEWAL: 'Renewal', AI_CREDIT_TOPUP: 'AI top-up' };
+const SYNC_STATUS = {
+  SYNCED: { label: 'Invoiced', variant: 'success' },
+  PENDING: { label: 'Retrying', variant: 'warning' },
+  NEEDS_REVIEW: { label: 'Needs review', variant: 'error' },
+};
+
+/** Paid purchases pushed to TechX's own billing software (techx_invoice) as tax invoices. */
+function TechxInvoiceSync({ refreshKey }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    apiRequest('/workspace/admin/techx-invoice-sync')
+      .then((d) => alive && (setData(d), setError('')))
+      .catch((err) => alive && setError(err.message || 'Could not load TechX invoice status.'));
+    return () => { alive = false; };
+  }, [refreshKey, reload]);
+
+  const retry = async (id) => {
+    setBusy(id);
+    try {
+      await apiRequest(`/workspace/admin/techx-invoice-sync/${id}/retry`, { method: 'POST' });
+    } catch (err) {
+      setError(err.message || 'Retry failed.');
+    } finally {
+      setBusy(null);
+      setReload((n) => n + 1);
+    }
+  };
+
+  if (!data) return error ? <div className="text-body-sm text-light-error">{error}</div> : null;
+  const rows = [...data.open, ...data.recent];
+  return (
+    <div className={`${card} p-5 flex flex-col gap-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-title text-title-md">TechX tax invoices</h2>
+        <div className="flex gap-2 text-body-sm">
+          <Badge variant="success">{data.counts.synced} invoiced</Badge>
+          {data.counts.pending > 0 && <Badge variant="warning">{data.counts.pending} retrying</Badge>}
+          {data.counts.needsReview > 0 && <Badge variant="error">{data.counts.needsReview} need review</Badge>}
+        </div>
+      </div>
+      <p className="text-body-sm text-light-on-surface-variant">
+        Every paid plan, renewal and AI top-up is invoiced automatically in TechX billing
+        {data.targetUrl ? <> (<span className="font-mono">{data.targetUrl}</span>)</> : null}. Failed ones retry by themselves; use Retry after fixing the cause.
+      </p>
+      {!data.configured && (
+        <div className="p-3 rounded-lg bg-warning-container text-on-warning-container text-body-sm flex gap-2 items-start">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          Not connected: set TECHX_INVOICE_URL and TECHX_INVOICE_SECRET in the server .env. Purchases are queued and will be invoiced once it is set.
+        </div>
+      )}
+      {error && <div className="text-body-sm text-light-error">{error}</div>}
+      <Table
+        head={['Customer', 'Type', 'Amount paid', 'TechX invoice', 'Date']}
+        empty="No paid purchases yet."
+        rows={rows.map((r) => {
+          const st = SYNC_STATUS[r.status] || SYNC_STATUS.PENDING;
+          return (
+            <tr key={r.id} className="border-b border-light-outline-variant last:border-0 align-top">
+              <td className="py-2">
+                <div className="truncate max-w-[240px]">{r.buyer_label || '—'}</div>
+                <div className="text-light-on-surface-variant text-[12px] font-mono">{r.razorpay_payment_id}</div>
+              </td>
+              <td className="py-2 text-right">{SYNC_KIND[r.purchase_kind] || r.purchase_kind}</td>
+              <td className="py-2 text-right tabular-nums">{formatINR(r.amount_inr)}</td>
+              <td className="py-2 text-right">
+                {r.status === 'SYNCED' ? (
+                  <span className="font-mono">{r.remote_invoice_no}</span>
+                ) : (
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={st.variant}>{st.label}</Badge>
+                      <button
+                        type="button"
+                        onClick={() => retry(r.id)}
+                        disabled={busy === r.id}
+                        className="px-2.5 py-1 rounded-lg border border-light-outline-variant font-label text-label-md hover:bg-light-surface-container disabled:opacity-50"
+                      >
+                        {busy === r.id ? 'Retrying…' : 'Retry'}
+                      </button>
+                    </div>
+                    {r.last_error && <div className="text-[12px] text-light-error max-w-[320px] text-right">{r.last_error}</div>}
+                    <div className="text-[12px] text-light-on-surface-variant">{r.attempts} attempt{r.attempts === 1 ? '' : 's'}</div>
+                  </div>
+                )}
+              </td>
+              <td className="py-2 text-right whitespace-nowrap">{formatDate(r.synced_at || r.created_at)}</td>
+            </tr>
+          );
+        })}
+      />
+    </div>
+  );
+}
+
 export function SalesAnalytics({ refreshKey }) {
   const [months, setMonths] = useState(12);
   const [data, setData] = useState(null);
@@ -364,6 +464,8 @@ export function SalesAnalytics({ refreshKey }) {
           />
         </div>
       </div>
+
+      <TechxInvoiceSync refreshKey={refreshKey} />
 
       <div className={`${card} p-5 flex flex-col gap-3`}>
         <h2 className="font-title text-title-md">Recent sales</h2>

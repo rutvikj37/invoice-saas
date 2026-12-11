@@ -32,6 +32,12 @@ export const env = {
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  // TechX's own billing software (techx_invoice): every paid purchase gets a tax invoice there.
+  techxInvoice: {
+    url: process.env.TECHX_INVOICE_URL || '',
+    secret: process.env.TECHX_INVOICE_SECRET || '',
+    sac: process.env.TECHX_INVOICE_SAC || '998314',
+  },
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   resendApiKey: process.env.RESEND_API_KEY || '',
   resendFrom: process.env.RESEND_FROM || '',
