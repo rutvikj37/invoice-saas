@@ -4,11 +4,9 @@ import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { DOC_TITLES, companyGstStatus } from './docTypes.js';
-import { docLabels } from './docLabels.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGO_DIR = path.resolve(__dirname, '../../uploads/logos');
-const FONT_DIR = path.resolve(__dirname, '../../assets/fonts');
 
 export const DEFAULT_PDF_SETTINGS = {
   template: 'MODERN',
@@ -74,43 +72,11 @@ const PDF_FONTS = {
   Courier: { regular: 'Courier', bold: 'Courier-Bold' },
 };
 
-// Embedded Noto fonts: each has Latin, digits and the ₹ sign, plus its own script.
-const NOTO_FILES = {
-  latin: ['NotoSans_400Regular.ttf', 'NotoSans_700Bold.ttf'],
-  deva: ['NotoSansDevanagari_400Regular.ttf', 'NotoSansDevanagari_700Bold.ttf'],
-  gujr: ['NotoSansGujarati_400Regular.ttf', 'NotoSansGujarati_700Bold.ttf'],
-};
-const SCRIPT_BY_LANG = { hi: 'deva', mr: 'deva', gu: 'gujr' };
-
-/**
- * Registers the fonts a document needs and returns { regular, bold, embedded }.
- * Indian-language documents always use the matching Noto font. English keeps Times / Courier
- * when chosen (built-in, no ₹ glyph); the default sans face uses Noto Sans so ₹ prints.
- */
-export function pickPdfFonts(doc, fontChoice, lang = 'en') {
-  const script = SCRIPT_BY_LANG[lang] || (fontChoice === 'Times' || fontChoice === 'Courier' ? null : 'latin');
-  if (script) {
-    const [reg, bold] = NOTO_FILES[script].map((n) => path.join(FONT_DIR, n));
-    if (fs.existsSync(reg) && fs.existsSync(bold)) {
-      doc.registerFont('Body', reg);
-      doc.registerFont('Body-Bold', bold);
-      return { regular: 'Body', bold: 'Body-Bold', embedded: true };
-    }
-  }
-  return { ...(PDF_FONTS[fontChoice] || PDF_FONTS.Helvetica), embedded: false };
-}
-
-/** Prefix for amounts: ₹ when the font can draw it, otherwise the ISO code. */
-function currencyMark(currency, embedded) {
-  if (currency === 'INR') return embedded ? '₹' : 'INR';
-  const symbols = { USD: '$', EUR: '€', GBP: '£', AED: 'AED', SGD: 'S$', AUD: 'A$', CAD: 'C$', JPY: '¥' };
-  return embedded && symbols[currency] ? symbols[currency] : currency;
-}
-
 function money(value, invoice) {
   const decimals = Number.isFinite(Number(invoice.decimal_places)) ? Number(invoice.decimal_places) : 2;
   const locale = invoice.number_system === 'INTERNATIONAL' ? 'en-US' : 'en-IN';
   const num = Number(value || 0);
+  // Built-in PDF fonts have no ₹ glyph, so amounts carry the ISO code instead.
   return `${num < 0 ? '-' : ''}${Math.abs(num).toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }
 
@@ -215,8 +181,7 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
   const s = resolvePdfSettings(invoice.pdf_settings_json);
   const fields = parseFieldSettings(invoice.invoice_field_settings_json);
   const cols = { hsn: true, discount: true, mrp: false, tax: true, ...(fields.columns || {}) };
-  const lang = ['en', 'hi', 'gu', 'mr'].includes(invoice.document_language) ? invoice.document_language : 'en';
-  const T = docLabels(lang);
+  const fonts = PDF_FONTS[s.font] || PDF_FONTS.Helvetica;
   const base = { SMALL: 7.5, MEDIUM: 8.5, LARGE: 9.5 }[s.fontSize] || 8.5;
   const size = s.compactMode ? base - 0.5 : base;
   const paper = ['A4', 'LETTER', 'A5', 'LEGAL'].includes(s.paperSize) ? s.paperSize : 'A4';
@@ -224,7 +189,7 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
   const currency = invoice.currency_code || invoice.company_currency_code || 'INR';
   const dateFormat = invoice.date_format || 'DD/MM/YYYY';
   const isIntra = invoice.supply_type === 'INTRA_STATE';
-  const title = (lang !== 'en' && T[invoice.doc_type]) || DOC_TITLES[invoice.doc_type] || 'Tax Invoice';
+  const title = DOC_TITLES[invoice.doc_type] || 'Tax Invoice';
   const gstStatus = companyGstStatus({ gst_registered: invoice.company_gst_registered, gst_reg_type: invoice.company_gst_reg_type });
   // No GST columns or totals on tax-free documents or for businesses that cannot collect GST.
   const zeroTax = gstStatus !== 'REGULAR' || ['BILL_OF_SUPPLY', 'EXPORT'].includes(invoice.doc_type);
@@ -239,8 +204,6 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     doc.on('error', reject);
     let pageCount = 1;
     doc.on('pageAdded', () => { pageCount += 1; });
-    const fonts = pickPdfFonts(doc, s.font, lang);
-    const cur = currencyMark(currency, fonts.embedded);
 
     const W = doc.page.width - margin * 2;
     const L = margin;
@@ -272,10 +235,10 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
         const addr = [invoice.company_address, invoice.company_address_line2, invoice.company_city, invoice.company_pincode].filter(Boolean).join(', ');
         if (addr) ly = text(addr, L + pad, ly + 2, { width: leftW - pad * 2 });
         if (s.sections.contactDetails) {
-          const contact = [invoice.company_phone && `${T.phone}: ${invoice.company_phone}`, invoice.company_email && `${T.email}: ${invoice.company_email}`, invoice.company_website].filter(Boolean).join('  |  ');
+          const contact = [invoice.company_phone && `Phone: ${invoice.company_phone}`, invoice.company_email && `Email: ${invoice.company_email}`, invoice.company_website].filter(Boolean).join('  |  ');
           if (contact) ly = text(contact, L + pad, ly + 2, { width: leftW - pad * 2 });
         }
-        if (companyGstin) ly = text(`${T.gstNo}: ${companyGstin}`, L + pad, ly + 2, { bold: true, width: leftW - pad * 2 });
+        if (companyGstin) ly = text(`GSTIN: ${companyGstin}`, L + pad, ly + 2, { bold: true, width: leftW - pad * 2 });
         if (gstStatus === 'COMPOSITION') ly = text('Composition taxable person, not eligible to collect tax on supplies', L + pad, ly + 2, { width: leftW - pad * 2 });
       }
       let ry = y + pad;
@@ -288,7 +251,7 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
           /* unreadable logo: skip */
         }
       }
-      ry = text(lang === 'en' ? title.toUpperCase() : title, L + leftW, ry, { bold: true, size: size + 6, width: W - leftW - pad, align: 'right' });
+      ry = text(title.toUpperCase(), L + leftW, ry, { bold: true, size: size + 6, width: W - leftW - pad, align: 'right' });
       ry = text(`# ${invoice.invoice_number}`, L + leftW, ry + 2, { bold: true, width: W - leftW - pad, align: 'right' });
       if (invoice.sub_title) ry = text(invoice.sub_title, L + leftW, ry + 2, { width: W - leftW - pad, align: 'right' });
       y = Math.max(ly, ry) + pad;
@@ -297,12 +260,12 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
 
     // ---------- Meta ----------
     const meta = [
-      [T.date, fmtDate(invoice.invoice_date, dateFormat)],
-      !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(invoice.doc_type) && invoice.due_date ? [T.dueDate, fmtDate(invoice.due_date, dateFormat)] : null,
-      [T.placeOfSupply, `${invoice.place_of_supply_name || ''}${invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ''}`.trim()],
-      invoice.po_number ? [T.poNo, `${invoice.po_number}${invoice.po_date ? ` dt. ${fmtDate(invoice.po_date, dateFormat)}` : ''}`] : null,
-      invoice.salesperson ? [T.salesperson, invoice.salesperson] : null,
-      invoice.shipping_method ? [T.shippingMethod, invoice.shipping_method] : null,
+      ['Date', fmtDate(invoice.invoice_date, dateFormat)],
+      !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(invoice.doc_type) && invoice.due_date ? ['Due Date', fmtDate(invoice.due_date, dateFormat)] : null,
+      ['Place of Supply', `${invoice.place_of_supply_name || ''}${invoice.place_of_supply_code ? ` (${invoice.place_of_supply_code})` : ''}`.trim()],
+      invoice.po_number ? ['PO #', `${invoice.po_number}${invoice.po_date ? ` dt. ${fmtDate(invoice.po_date, dateFormat)}` : ''}`] : null,
+      invoice.salesperson ? ['Salesperson', invoice.salesperson] : null,
+      invoice.shipping_method ? ['Shipping', invoice.shipping_method] : null,
       currency !== 'INR' ? ['Currency', currency] : null,
       invoice.against_invoice_number ? ['Against Invoice', invoice.against_invoice_number] : null,
       ...(invoice.custom_fields_print || []).map((f) => [f.label, f.value]),
@@ -335,17 +298,17 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     // ---------- Customer ----------
     if (s.sections.customerDetails) {
       const half = W / 2;
-      let by = text(T.customer, L + pad, y + pad, { bold: true, color: s.accentColor });
+      let by = text('Bill To', L + pad, y + pad, { bold: true, color: s.accentColor });
       by = text(invoice.party_name, L + pad, by + 2, { bold: true, width: half - pad * 2 });
       if (invoice.party_address) by = text(invoice.party_address, L + pad, by + 2, { width: half - pad * 2 });
       const partyState = invoice.party_state_name || invoice.party_state_code
-        ? `   ${T.state}: ${invoice.party_state_name || ''}${invoice.party_state_code ? ` (${invoice.party_state_code})` : ''}`
+        ? `   State: ${invoice.party_state_name || ''}${invoice.party_state_code ? ` (${invoice.party_state_code})` : ''}`
         : '';
-      by = text(`${T.gstNo}: ${invoice.party_gstin || T.unregistered}${partyState}`, L + pad, by + 2, { width: half - pad * 2 });
+      by = text(`GSTIN: ${invoice.party_gstin || 'Unregistered'}${partyState}`, L + pad, by + 2, { width: half - pad * 2 });
       let sy = y + pad;
       const shipTo = invoice.shipping_address || invoice.party_shipping_address;
       if (s.sections.shippingAddress && shipTo) {
-        sy = text(T.shipTo, L + half + pad, y + pad, { bold: true, color: s.accentColor });
+        sy = text('Ship To', L + half + pad, y + pad, { bold: true, color: s.accentColor });
         if (invoice.recipient_name) sy = text(invoice.recipient_name, L + half + pad, sy + 2, { bold: true, width: half - pad * 2 });
         sy = text(shipTo, L + half + pad, sy + 2, { width: half - pad * 2 });
       }
@@ -356,16 +319,16 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     // ---------- Items table ----------
     const columns = [
       { key: 'sr', label: '#', w: 22, align: 'center' },
-      { key: 'item', label: T.description, w: 0 },
-      cols.hsn !== false ? { key: 'hsn', label: T.hsn, w: 46, align: 'center' } : null,
-      { key: 'qty', label: T.qty, w: 42, align: 'right' },
-      cols.mrp ? { key: 'mrp', label: T.mrp, w: 48, align: 'right' } : null,
-      { key: 'rate', label: T.unitPrice, w: 54, align: 'right' },
-      cols.discount !== false ? { key: 'disc', label: T.disc, w: 35, align: 'right' } : null,
-      { key: 'taxable', label: T.afterDisc, w: 58, align: 'right' },
+      { key: 'item', label: 'Item / Description', w: 0 },
+      cols.hsn !== false ? { key: 'hsn', label: 'HSN/SAC', w: 46, align: 'center' } : null,
+      { key: 'qty', label: 'Qty', w: 42, align: 'right' },
+      cols.mrp ? { key: 'mrp', label: 'MRP', w: 48, align: 'right' } : null,
+      { key: 'rate', label: 'Rate', w: 54, align: 'right' },
+      cols.discount !== false ? { key: 'disc', label: 'Disc', w: 35, align: 'right' } : null,
+      { key: 'taxable', label: 'Taxable', w: 58, align: 'right' },
       cols.tax !== false ? { key: 'gstRate', label: '%', w: 28, align: 'center' } : null,
       cols.tax !== false ? { key: 'gstAmt', label: isIntra ? 'CGST+SGST' : 'IGST', w: 48, align: 'right' } : null,
-      { key: 'total', label: T.totalAmount, w: 62, align: 'right' },
+      { key: 'total', label: 'Amount', w: 62, align: 'right' },
     ].filter(Boolean);
     let fixed = columns.reduce((sum, c) => sum + c.w, 0);
     const minItemW = Math.min(110, W * 0.25);
@@ -417,35 +380,35 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     // ---------- Totals ----------
     if (s.sections.summary) {
       const totals = [
-        [T.subTotal, invoice.taxable_total],
-        Number(invoice.invoice_discount_amount) > 0 ? [`${T.discount}${Number(invoice.discount_before_tax) ? ' (before tax)' : ' (after tax)'}`, -Number(invoice.invoice_discount_amount)] : null,
-        Number(invoice.shipping_cost) > 0 ? [T.shipping, invoice.shipping_cost] : null,
+        ['Taxable Value', invoice.taxable_total],
+        Number(invoice.invoice_discount_amount) > 0 ? [`Discount${Number(invoice.discount_before_tax) ? ' (before tax)' : ' (after tax)'}`, -Number(invoice.invoice_discount_amount)] : null,
+        Number(invoice.shipping_cost) > 0 ? ['Shipping (incl. in taxable)', invoice.shipping_cost] : null,
         ...(zeroTax
           ? []
           : isIntra
             ? [['CGST', invoice.cgst_total], ['SGST', invoice.sgst_total]]
             : [['IGST', invoice.igst_total]]),
-        Number(invoice.round_off) ? [T.roundOff, invoice.round_off] : null,
-        [`${T.total} (${cur})`, invoice.grand_total, true],
+        Number(invoice.round_off) ? ['Round Off', invoice.round_off] : null,
+        [`Total (${currency})`, invoice.grand_total, true],
         Number(invoice.tds_amount) > 0 ? [`Less: TDS (${invoice.tds_section ? `${invoice.tds_section} @ ` : ''}${Number(invoice.tds_rate || 0)}%)`, -Number(invoice.tds_amount)] : null,
         Number(invoice.tcs_amount) > 0 ? [`Add: TCS (${Number(invoice.tcs_rate || 0)}%)`, Number(invoice.tcs_amount)] : null,
         (Number(invoice.tds_amount) > 0 || Number(invoice.tcs_amount) > 0)
-          ? [`Net Receivable (${cur})`, Number((Number(invoice.grand_total) + Number(invoice.tcs_amount || 0) - Number(invoice.tds_amount || 0)).toFixed(2)), true]
+          ? [`Net Receivable (${currency})`, Number((Number(invoice.grand_total) + Number(invoice.tcs_amount || 0) - Number(invoice.tds_amount || 0)).toFixed(2)), true]
           : null,
-        Number(invoice.deposit_amount) > 0 ? [T.deposit, -Number(invoice.deposit_amount)] : null,
-        Number(invoice.paid_amount) > 0 ? [T.balanceDue, invoice.balance_due, true] : null,
+        Number(invoice.deposit_amount) > 0 ? ['Deposit Received', -Number(invoice.deposit_amount)] : null,
+        Number(invoice.paid_amount) > 0 ? ['Balance Due', invoice.balance_due, true] : null,
       ].filter(Boolean);
       const tw = 200;
       ensureSpace(totals.length * (size + 8) + 12);
       let ty = y + pad;
       totals.forEach(([label, val, bold]) => {
         const lEnd = text(label, L + W - tw, ty, { bold, width: tw - 72 });
-        const vEnd = text(`${bold && cur.length === 1 ? cur : ''}${money(val, invoice)}`, L + W - 70, ty, { bold, width: 66, align: 'right' });
+        const vEnd = text(money(val, invoice), L + W - 70, ty, { bold, width: 66, align: 'right' });
         ty = Math.max(ty + size + 6, lEnd + 2, vEnd + 2);
       });
       let ay = y + pad;
       if (s.sections.amountInWords) {
-        ay = text(`${T.inWords}:`, L + pad, y + pad, { bold: true, width: W - tw - 16 });
+        ay = text('Amount in words:', L + pad, y + pad, { bold: true, width: W - tw - 16 });
         ay = text(amountInWords(invoice.grand_total, currency), L + pad, ay + 2, { width: W - tw - 16 });
       }
       y = Math.max(ty, ay) + pad;
@@ -458,7 +421,7 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     const blockTop = y + pad;
     let ly = blockTop;
     if (s.sections.bankDetails && (invoice.bank_name || invoice.upi_id)) {
-      ly = text(T.bankDetails, L + pad, ly, { bold: true, color: s.accentColor });
+      ly = text('Bank Details', L + pad, ly, { bold: true, color: s.accentColor });
       const bank = [
         invoice.bank_name && `Bank: ${invoice.bank_name}${invoice.bank_branch ? `, ${invoice.bank_branch}` : ''}`,
         invoice.bank_account_no && `A/C No: ${invoice.bank_account_no}`,
@@ -481,18 +444,18 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
     }
     if (s.sections.notesTerms) {
       if (invoice.notes) {
-        ly = text(T.remarks, L + pad, ly, { bold: true, color: s.accentColor });
+        ly = text('Notes', L + pad, ly, { bold: true, color: s.accentColor });
         ly = text(invoice.notes, L + pad, ly + 1, { width: half - pad * 2 }) + 4;
       }
       const terms = invoice.terms || (invoice.doc_type === 'QUOTATION' ? invoice.quotation_terms : invoice.invoice_terms);
       if (terms) {
-        ly = text(T.conditions, L + pad, ly, { bold: true, color: s.accentColor });
+        ly = text('Terms & Conditions', L + pad, ly, { bold: true, color: s.accentColor });
         ly = text(terms, L + pad, ly + 1, { width: half - pad * 2 });
       }
     }
     let ry = blockTop;
     if (s.sections.signature) {
-      ry = text(`${T.for} ${invoice.company_name}`, L + half, ry, { bold: true, width: half - pad, align: 'right' });
+      ry = text(`For ${invoice.company_name}`, L + half, ry, { bold: true, width: half - pad, align: 'right' });
       const sig = Number(invoice.show_signature) !== 0 ? dataUrlToBuffer(invoice.signature_image) : null;
       if (sig) {
         try {
@@ -502,10 +465,10 @@ function buildInvoicePdf({ invoice, items, upiQr }) {
         }
       }
       ry += 54;
-      ry = text(invoice.signatory_name || T.signatory, L + half, ry, { width: half - pad, align: 'right' });
+      ry = text(invoice.signatory_name || 'Authorised Signatory', L + half, ry, { width: half - pad, align: 'right' });
       if (invoice.customer_signature && invoice.customer_signed_name) {
         const cs = dataUrlToBuffer(invoice.customer_signature);
-        ry = text(T.acceptedBy, L + half, ry + 8, { bold: true, width: half - pad, align: 'right' });
+        ry = text('Accepted by customer', L + half, ry + 8, { bold: true, width: half - pad, align: 'right' });
         if (cs) {
           try {
             doc.image(cs, L + W - 140, ry + 2, { fit: [130, 40] });
@@ -565,34 +528,33 @@ function renderBillingTaxInvoicePdf({
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    const bf = pickPdfFonts(doc, 'Helvetica', 'en');
 
     const L = 40;
     const W = doc.page.width - 80;
 
     // Header band
     doc.save().rect(L, 38, W, 62).fill('#0F172A').restore();
-    doc.font(bf.bold).fontSize(16).fillColor('#FFFFFF').text('TechX Invoice AI', L + 16, 52);
-    doc.font(bf.regular).fontSize(9).fillColor('#CBD5E1').text(
+    doc.font('Helvetica-Bold').fontSize(16).fillColor('#FFFFFF').text('TechX Invoice AI', L + 16, 52);
+    doc.font('Helvetica').fontSize(9).fillColor('#CBD5E1').text(
       `${platform.primary_domain || 'app.techxsolutions.io'}  |  ${platform.support_email || 'billing@techxsolutions.io'}`,
       L + 16,
       74
     );
-    doc.font(bf.bold).fontSize(13).fillColor('#FFFFFF').text('TAX INVOICE', L, 52, { width: W - 16, align: 'right' });
-    doc.font(bf.regular).fontSize(9).fillColor('#86EFAC').text(`PAID  •  ${invoiceNumber}`, L, 72, { width: W - 16, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#FFFFFF').text('TAX INVOICE', L, 52, { width: W - 16, align: 'right' });
+    doc.font('Helvetica').fontSize(9).fillColor('#86EFAC').text(`PAID  •  ${invoiceNumber}`, L, 72, { width: W - 16, align: 'right' });
 
     // Metadata + Buyer row (dynamic height so long company/GSTIN/IDs never clip)
     let y = 118;
     const buyerBoxY = y;
-    doc.font(bf.bold).fontSize(8.5).fillColor('#64748B').text('BILLED TO', L + 14, y + 12);
-    doc.font(bf.bold).fontSize(10.5).fillColor('#0F172A').text(
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('BILLED TO', L + 14, y + 12);
+    doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#0F172A').text(
       buyer.companyName || buyer.fullName || 'Workspace Customer',
       L + 14,
       y + 26,
       { width: W * 0.52 }
     );
     let by = doc.y + 2;
-    doc.font(bf.regular).fontSize(9).fillColor('#334155');
+    doc.font('Helvetica').fontSize(9).fillColor('#334155');
     if (buyer.fullName && buyer.companyName) {
       doc.text(`Attn: ${buyer.fullName}`, L + 14, by, { width: W * 0.52 });
       by = doc.y + 1;
@@ -608,8 +570,8 @@ function renderBillingTaxInvoicePdf({
 
     const rx = L + W * 0.57;
     const rW = W * 0.43 - 14;
-    doc.font(bf.bold).fontSize(8.5).fillColor('#64748B').text('INVOICE DETAILS', rx, y + 12, { width: rW });
-    doc.font(bf.regular).fontSize(9).fillColor('#0F172A');
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('INVOICE DETAILS', rx, y + 12, { width: rW });
+    doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
     let ryMeta = y + 26;
     for (const line of [
       `Invoice No: ${invoiceNumber}`,
@@ -626,21 +588,21 @@ function renderBillingTaxInvoicePdf({
     // Table Header
     y = buyerBoxY + metaBoxH + 18;
     doc.save().rect(L, y, W, 24).fill('#F1F5F9').restore();
-    doc.font(bf.bold).fontSize(8.5).fillColor('#334155');
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155');
     doc.text('Description', L + 12, y + 8, { width: 215 });
     doc.text('SAC', L + 232, y + 8, { width: 55 });
     doc.text(qtyHeader, L + 290, y + 8, { width: 60, align: 'right' });
-    doc.text(`Taxable (${bf.embedded ? '₹' : 'INR'})`, L + 356, y + 8, { width: 74, align: 'right' });
-    doc.text(`Total (${bf.embedded ? '₹' : 'INR'})`, L + 436, y + 8, { width: 67, align: 'right' });
+    doc.text('Taxable (INR)', L + 356, y + 8, { width: 74, align: 'right' });
+    doc.text('Total (INR)', L + 436, y + 8, { width: 67, align: 'right' });
 
     // Line Row (dynamic height so wrapped titles/subtitles stay inside border)
     y += 24;
     const rowTop = y;
-    doc.font(bf.bold).fontSize(9.5).fillColor('#0F172A').text(itemTitle, L + 12, y + 9, { width: 215 });
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0F172A').text(itemTitle, L + 12, y + 9, { width: 215 });
     const titleEnd = doc.y + 2;
-    doc.font(bf.regular).fontSize(8).fillColor('#64748B').text(itemSubtitle, L + 12, titleEnd, { width: 215 });
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(itemSubtitle, L + 12, titleEnd, { width: 215 });
     const rowH = Math.max(38, doc.y - rowTop + 10);
-    doc.font(bf.regular).fontSize(9).fillColor('#0F172A');
+    doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
     doc.text(sac, L + 232, rowTop + 13, { width: 55 });
     doc.text(qtyLabel, L + 290, rowTop + 13, { width: 60, align: 'right' });
     doc.text(baseAmt.toFixed(2), L + 356, rowTop + 13, { width: 74, align: 'right' });
@@ -650,24 +612,24 @@ function renderBillingTaxInvoicePdf({
     // Totals block
     y = rowTop + rowH + 14;
     const tx = L + W - 210;
-    doc.font(bf.regular).fontSize(9.5).fillColor('#475569');
+    doc.font('Helvetica').fontSize(9.5).fillColor('#475569');
     doc.text('Taxable Amount:', tx, y, { width: 120 });
-    doc.text(`${bf.embedded ? "₹" : "INR "}${baseAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
+    doc.text(`INR ${baseAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
     y += 16;
     doc.text(`GST (${gstPct}%):`, tx, y, { width: 120 });
-    doc.text(`${bf.embedded ? "₹" : "INR "}${gstAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
+    doc.text(`INR ${gstAmt.toFixed(2)}`, tx + 120, y, { width: 90, align: 'right' });
     y += 18;
     doc.save().moveTo(tx, y - 3).lineTo(L + W, y - 3).lineWidth(0.75).stroke('#CBD5E1').restore();
-    doc.font(bf.bold).fontSize(11).fillColor('#0F172A');
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#0F172A');
     doc.text('Total Paid:', tx, y + 2, { width: 120 });
-    doc.text(`${bf.embedded ? "₹" : "INR "}${totalAmt.toFixed(2)}`, tx + 120, y + 2, { width: 90, align: 'right' });
+    doc.text(`INR ${totalAmt.toFixed(2)}`, tx + 120, y + 2, { width: 90, align: 'right' });
 
     // Amount in words & footer
     y += 32;
-    doc.font(bf.bold).fontSize(8.5).fillColor('#64748B').text('AMOUNT IN WORDS', L, y);
-    doc.font(bf.regular).fontSize(9.5).fillColor('#0F172A').text(amountInWords(totalAmt, 'INR'), L, y + 13);
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#64748B').text('AMOUNT IN WORDS', L, y);
+    doc.font('Helvetica').fontSize(9.5).fillColor('#0F172A').text(amountInWords(totalAmt, 'INR'), L, y + 13);
 
-    doc.font(bf.regular).fontSize(8).fillColor('#64748B').text(
+    doc.font('Helvetica').fontSize(8).fillColor('#64748B').text(
       footerNote || 'This is a computer-generated GST tax invoice & payment receipt issued by TechX Invoice AI.',
       L,
       doc.page.height - 65,
