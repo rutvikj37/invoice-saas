@@ -25,6 +25,7 @@ import {
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { GST_REG_OPTIONS, companyGstStatus } from '../utils/docTypes.js';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import {
@@ -617,6 +618,23 @@ export function SettingsPage() {
                 </label>
 
                 <label className="flex flex-col gap-1.5">
+                  <span className={labelCls}>GST registration</span>
+                  <select
+                    value={companyGstStatus(form)}
+                    onChange={(e) => setForm({ ...form, gst_reg_type: e.target.value, gst_registered: e.target.value === 'UNREGISTERED' ? 0 : 1 })}
+                    className={fieldCls}
+                  >
+                    {GST_REG_OPTIONS.map(([v, l]) => (
+                      <option key={v} value={v}>{l}</option>
+                    ))}
+                  </select>
+                  <span className="text-[11.5px] text-light-outline">
+                    {GST_REG_OPTIONS.find(([v]) => v === companyGstStatus(form))?.[2]}
+                  </span>
+                </label>
+
+                {companyGstStatus(form) !== 'UNREGISTERED' && (
+                <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>GSTIN</span>
                   <input
                     type="text"
@@ -630,6 +648,7 @@ export function SettingsPage() {
                     </span>
                   )}
                 </label>
+                )}
 
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>State</span>

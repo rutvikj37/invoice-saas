@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { amountInWordsINR, currencySymbol, formatDateWith, getFormatSettings, INDIAN_STATES } from '../../utils/format.js';
 import { FONT_FAMILIES, resolvePdfSettings, sheetLabels } from '../../utils/pdfSettings.js';
-import { resolveFieldSettings } from '../../utils/docTypes.js';
+import { COMPOSITION_DECLARATION, companyGstStatus, resolveFieldSettings } from '../../utils/docTypes.js';
 
 function getStateLabel(code, fallbackName) {
   if (fallbackName) return fallbackName;
@@ -67,7 +67,13 @@ export function TaxInvoiceSheet({
   const companyEmail = invoice.company_email ?? company.email ?? '';
   const companyPhone = invoice.company_phone ?? company.phone ?? '';
   const companyWebsite = invoice.company_website ?? company.website ?? '';
-  const companyGstin = (invoice.company_gstin ?? company.gstin ?? '').toUpperCase();
+  // Saved documents carry the company's GST status; the live preview falls back to the current company.
+  const gstStatus = companyGstStatus(
+    invoice.company_gst_registered !== undefined
+      ? { gst_registered: invoice.company_gst_registered, gst_reg_type: invoice.company_gst_reg_type }
+      : company
+  );
+  const companyGstin = gstStatus === 'UNREGISTERED' ? '' : (invoice.company_gstin ?? company.gstin ?? '').toUpperCase();
   const companyPan = companyGstin.length >= 12 ? companyGstin.slice(2, 12) : '';
   const companyStateCode = String(invoice.company_state_code ?? company.state_code ?? '27').padStart(2, '0');
   const companyStateName = getStateLabel(companyStateCode, invoice.company_state_name ?? company.state_name);
@@ -91,7 +97,7 @@ export function TaxInvoiceSheet({
   const shipTo = clean(invoice.shipping_address);
 
   const isIntra = invoice.supply_type === 'INTRA_STATE';
-  const zeroTax = ['BILL_OF_SUPPLY', 'EXPORT'].includes(docType);
+  const zeroTax = gstStatus !== 'REGULAR' || ['BILL_OF_SUPPLY', 'EXPORT'].includes(docType);
   const taxableTotal = Number(invoice.taxable_total || 0);
   const cgstTotal = Number(invoice.cgst_total || 0);
   const sgstTotal = Number(invoice.sgst_total || 0);
@@ -204,6 +210,9 @@ export function TaxInvoiceSheet({
                   {companyPan && companyGstin ? ' & ' : ''}
                   {companyGstin ? `GST - ${companyGstin}` : ''}
                 </div>
+              )}
+              {gstStatus === 'COMPOSITION' && (
+                <div className="pt-1 italic" style={{ fontSize: px(small ? 9 : 10.5) }}>{COMPOSITION_DECLARATION}</div>
               )}
             </div>
 

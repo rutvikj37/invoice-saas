@@ -4,8 +4,10 @@ import { calculateInvoiceTotals, getStateName, round2, validateGstin } from './g
 import {
   ALL_DOC_TYPES,
   DOC_SERIES,
+  GST_ONLY_DOC_TYPES,
   SALES_DOC_TYPES,
   ZERO_TAX_DOC_TYPES,
+  companyGstStatus,
   formatDocNumber,
 } from './docTypes.js';
 import { printableCustomFields, sanitizeCustomFields } from './customFields.js';
@@ -43,9 +45,19 @@ function dateOrNull(v) {
 export async function prepareSalesDocument(
   company,
   body,
-  { excludeInvoiceId = null, requireNumber = true, financialYear = null, skipGstinCheck = false } = {}
+  { excludeInvoiceId = null, requireNumber = true, financialYear = null, skipGstinCheck = false, enforceGstStatus = true } = {}
 ) {
-  const docType = ALL_DOC_TYPES.includes(body.docType) ? body.docType : 'TAX_INVOICE';
+  let docType = ALL_DOC_TYPES.includes(body.docType) ? body.docType : 'TAX_INVOICE';
+  // Unregistered businesses and composition dealers cannot charge GST: every document
+  // is tax-free and invoices are Bills of Supply. Imports of past records keep their tax.
+  const nonGst = enforceGstStatus && companyGstStatus(company) !== 'REGULAR';
+  if (nonGst && GST_ONLY_DOC_TYPES.includes(docType)) {
+    if (body.invoiceNumber) {
+      const who = companyGstStatus(company) === 'COMPOSITION' ? 'a composition dealer' : 'not GST-registered';
+      return { ok: false, statusCode: 400, error: `Your business is ${who}, so it cannot issue a GST tax invoice. Issue a Bill of Supply instead.` };
+    }
+    docType = 'BILL_OF_SUPPLY';
+  }
   const {
     partyId,
     invoiceNumber,
@@ -93,7 +105,7 @@ export async function prepareSalesDocument(
     priceMode,
     autoRoundOff: Boolean(company.auto_round_off),
     isExport: docType === 'EXPORT',
-    zeroTax: ZERO_TAX_DOC_TYPES.includes(docType),
+    zeroTax: nonGst || ZERO_TAX_DOC_TYPES.includes(docType),
     invoiceDiscountType: body.invoiceDiscountType === 'AMOUNT' ? 'AMOUNT' : 'PERCENT',
     invoiceDiscountValue: Number(body.invoiceDiscountValue || 0),
     discountBeforeTax: body.discountBeforeTax !== false && body.discountBeforeTax !== 0,
@@ -474,7 +486,7 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
             p.shipping_address AS party_shipping_address,
             p.state_code AS party_state_code, p.state_name AS party_state_name,
             p.email AS party_email, p.phone AS party_phone,
-            c.legal_name AS company_name, c.gstin AS company_gstin, c.address AS company_address,
+            c.legal_name AS company_name, c.gstin AS company_gstin, c.gst_registered AS company_gst_registered, c.gst_reg_type AS company_gst_reg_type, c.address AS company_address,
             c.address_line2 AS company_address_line2, c.city AS company_city, c.website AS company_website,
             c.pincode AS company_pincode, c.state_code AS company_state_code, c.state_name AS company_state_name,
             c.bank_name, c.bank_branch, c.bank_account_no, c.bank_ifsc, c.bank_account_type, c.upi_id, c.payment_link_url,

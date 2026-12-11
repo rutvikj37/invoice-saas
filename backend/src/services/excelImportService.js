@@ -711,7 +711,7 @@ export async function importEntityRows({ entity, company, user, rows, defaults =
               terms: head.terms || '',
               items: lineItems,
             },
-            { requireNumber: false, financialYear: g.docNumber ? fy : null }
+            { requireNumber: false, financialYear: g.docNumber ? fy : null, enforceGstStatus: false }
           );
           if (!prep.ok) throw new Error(prep.error);
           // Past documents (default): file under their own financial year, leave stock and the

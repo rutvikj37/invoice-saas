@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
-import { DOC_TITLES } from './docTypes.js';
+import { DOC_TITLES, companyGstStatus } from './docTypes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGO_DIR = path.resolve(__dirname, '../../uploads/logos');
@@ -157,6 +157,11 @@ export function renderInvoicePdf({ invoice, items }) {
   const dateFormat = invoice.date_format || 'DD/MM/YYYY';
   const isIntra = invoice.supply_type === 'INTRA_STATE';
   const title = DOC_TITLES[invoice.doc_type] || 'Tax Invoice';
+  const gstStatus = companyGstStatus({ gst_registered: invoice.company_gst_registered, gst_reg_type: invoice.company_gst_reg_type });
+  // No GST columns or totals on tax-free documents or for businesses that cannot collect GST.
+  const zeroTax = gstStatus !== 'REGULAR' || ['BILL_OF_SUPPLY', 'EXPORT'].includes(invoice.doc_type);
+  if (zeroTax) cols.tax = false;
+  const companyGstin = gstStatus === 'UNREGISTERED' ? '' : invoice.company_gstin;
 
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: paper, margin, info: { Title: `${title} ${invoice.invoice_number}` } });
@@ -200,7 +205,8 @@ export function renderInvoicePdf({ invoice, items }) {
           const contact = [invoice.company_phone && `Phone: ${invoice.company_phone}`, invoice.company_email && `Email: ${invoice.company_email}`, invoice.company_website].filter(Boolean).join('  |  ');
           if (contact) ly = text(contact, L + pad, ly + 2, { width: leftW - pad * 2 });
         }
-        if (invoice.company_gstin) ly = text(`GSTIN: ${invoice.company_gstin}`, L + pad, ly + 2, { bold: true, width: leftW - pad * 2 });
+        if (companyGstin) ly = text(`GSTIN: ${companyGstin}`, L + pad, ly + 2, { bold: true, width: leftW - pad * 2 });
+        if (gstStatus === 'COMPOSITION') ly = text('Composition taxable person, not eligible to collect tax on supplies', L + pad, ly + 2, { width: leftW - pad * 2 });
       }
       let ry = y + pad;
       const logo = s.sections.logo ? loadLogo(invoice.logo_url) : null;
@@ -344,9 +350,11 @@ export function renderInvoicePdf({ invoice, items }) {
         ['Taxable Value', invoice.taxable_total],
         Number(invoice.invoice_discount_amount) > 0 ? [`Discount${Number(invoice.discount_before_tax) ? ' (before tax)' : ' (after tax)'}`, -Number(invoice.invoice_discount_amount)] : null,
         Number(invoice.shipping_cost) > 0 ? ['Shipping (incl. in taxable)', invoice.shipping_cost] : null,
-        ...(isIntra
-          ? [['CGST', invoice.cgst_total], ['SGST', invoice.sgst_total]]
-          : [['IGST', invoice.igst_total]]),
+        ...(zeroTax
+          ? []
+          : isIntra
+            ? [['CGST', invoice.cgst_total], ['SGST', invoice.sgst_total]]
+            : [['IGST', invoice.igst_total]]),
         Number(invoice.round_off) ? ['Round Off', invoice.round_off] : null,
         [`Total (${currency})`, invoice.grand_total, true],
         Number(invoice.tds_amount) > 0 ? [`Less: TDS (${invoice.tds_section ? `${invoice.tds_section} @ ` : ''}${Number(invoice.tds_rate || 0)}%)`, -Number(invoice.tds_amount)] : null,

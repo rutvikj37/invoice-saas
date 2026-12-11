@@ -1,7 +1,7 @@
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
 import { round2 } from './gstEngine.js';
-import { SALES_DOC_SQL } from './docTypes.js';
+import { SALES_DOC_SQL, GST_ONLY_DOC_TYPES, isNonGstCompany } from './docTypes.js';
 import { ADJUSTMENT_REASONS } from './stockAdjustmentService.js';
 import { resolveAiProvider } from './geminiInvoiceService.js';
 import { fyLabelForDate, fyRange, todayIST } from './financialYearService.js';
@@ -318,7 +318,7 @@ async function saveProposal(ctx, actionType, method, endpoint, payload, preview)
   return { status: 'awaiting_user_confirmation', actionId: ins.insertId, summary: preview.title };
 }
 
-const DOC_LABEL = { TAX_INVOICE: 'Tax invoice', QUOTATION: 'Quotation', PROFORMA: 'Proforma invoice' };
+const DOC_LABEL = { TAX_INVOICE: 'Tax invoice', QUOTATION: 'Quotation', PROFORMA: 'Proforma invoice', BILL_OF_SUPPLY: 'Bill of supply' };
 
 const PROPOSE = {
   async propose_invoice(ctx, a) {
@@ -363,10 +363,12 @@ const PROPOSE = {
       });
     }
     if (!lines.length) return { error: 'Add at least one item line.' };
-    const docType = DOC_LABEL[a.docType] ? a.docType : 'TAX_INVOICE';
+    const nonGst = isNonGstCompany(ctx.company);
+    let docType = DOC_LABEL[a.docType] ? a.docType : 'TAX_INVOICE';
+    if (nonGst && GST_ONLY_DOC_TYPES.includes(docType)) docType = 'BILL_OF_SUPPLY';
     const invoiceDate = isDate(a.invoiceDate) ? a.invoiceDate : todayIST();
     const taxable = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
-    const tax = round2(lines.reduce((s, l) => s + (l.qty * l.rate * l.gstRate) / 100, 0));
+    const tax = nonGst ? 0 : round2(lines.reduce((s, l) => s + (l.qty * l.rate * l.gstRate) / 100, 0));
     return saveProposal(
       ctx,
       'INVOICE',
@@ -375,7 +377,7 @@ const PROPOSE = {
       { docType, partyId: party.id, newParty: newParty || undefined, invoiceDate, status: 'DRAFT', placeOfSupplyCode: party.state_code || ctx.company.state_code, items: lines, notes: a.notes ? String(a.notes).slice(0, 1000) : undefined },
       {
         title: `${DOC_LABEL[docType]} (draft) for ${party.name}`,
-        rows: [...(newParty ? [['Customer', `${party.name} (new, will be added)`]] : []), ['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
+        rows: [...(newParty ? [['Customer', `${party.name} (new, will be added)`]] : []), ['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, nonGst ? `${l.qty} ${l.unit} × ${inr(l.rate)}` : `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
         total: round2(taxable + tax),
         note: 'Saved as a draft. Open it to review and finalize.',
       }

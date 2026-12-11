@@ -13,6 +13,7 @@ import {
   DOC_SERIES,
   DOC_TITLES,
   SALES_DOC_TYPES,
+  isNonGstCompany,
   nextNumberFor,
 } from '../services/docTypes.js';
 import {
@@ -461,6 +462,9 @@ router.get('/:id/e-invoice', async (req, res, next) => {
   try {
     const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
     if (!doc) return res.status(404).json({ error: 'Document not found.' });
+    if (isNonGstCompany(req.company)) {
+      return res.status(400).json({ error: 'E-invoicing applies only to regular GST-registered businesses.' });
+    }
     const payload = buildEinvoiceIrnJson({
       company: req.company,
       invoice: doc.invoice,

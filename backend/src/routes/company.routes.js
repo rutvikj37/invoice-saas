@@ -8,7 +8,7 @@ import { requireAuth, requireCompany, requirePermission } from '../middleware/au
 import { getStateName, INDIAN_STATES, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 import { NUMBER_SERIES, currentFyLabel, fyStartYear, normalizeFyLabel, rolloverTo } from '../services/financialYearService.js';
-import { formatDocNumber } from '../services/docTypes.js';
+import { GST_REG_TYPES, formatDocNumber } from '../services/docTypes.js';
 import { getMailStatus, sendMail, verifySmtpConnection } from '../services/mailService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -68,9 +68,9 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
     const {
       legalName,
       businessType = 'Private Limited (Pvt Ltd)',
-      gstRegistered = true,
+      gstRegistered: gstRegisteredRaw = true,
       gstin = '',
-      gstRegType = 'REGULAR',
+      gstRegType: gstRegTypeRaw = 'REGULAR',
       stateCode = '27',
       address = '',
       pincode = '',
@@ -90,6 +90,11 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
       invoiceTemplate = 'MODERN',
     } = req.body;
 
+    // Keep the two GST fields consistent: "not registered" and registration type UNREGISTERED mean the same.
+    let gstRegType = GST_REG_TYPES.includes(gstRegTypeRaw) ? gstRegTypeRaw : 'REGULAR';
+    const gstRegistered = Boolean(gstRegisteredRaw) && gstRegType !== 'UNREGISTERED';
+    if (!gstRegistered) gstRegType = 'UNREGISTERED';
+    const storedGstin = gstRegistered ? String(gstin || '').toUpperCase() : '';
     const cleanLegalName = String(legalName || '').trim();
     if (!cleanLegalName) {
       return res.status(400).json({ error: 'Business legal name is required.' });
@@ -113,7 +118,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             bank_ifsc=?, upi_id=?, invoice_template=?, onboarding_completed=1
            WHERE id = ?`,
           [
-            cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            cleanLegalName, businessType, gstRegistered ? 1 : 0, storedGstin, gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone,
             financialYear, invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms,
             Number(defaultGstRate || 18), priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo,
@@ -132,7 +137,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
             invoice_template, onboarding_completed
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
           [
-            req.user.id, cleanLegalName, businessType, gstRegistered ? 1 : 0, gstin.toUpperCase(), gstRegType,
+            req.user.id, cleanLegalName, businessType, gstRegistered ? 1 : 0, storedGstin, gstRegType,
             cleanStateCode, stateName, address, pincode, email, phone, financialYear,
             invoicePrefix, Number(nextInvoiceSeq || 1001), defaultPaymentTerms, Number(defaultGstRate || 18),
             priceMode, autoRoundOff ? 1 : 0, bankName, bankAccountNo, bankIfsc.toUpperCase(), upiId,
@@ -166,7 +171,7 @@ router.post('/onboarding', requireAuth, async (req, res, next) => {
 
 const SETTINGS_FIELDS = {
   // Profile & addresses
-  legal_name: 'str', business_type: 'str', gst_registered: 'bool', gstin: 'gstin', gst_reg_type: 'str',
+  legal_name: 'str', business_type: 'str', gst_registered: 'bool', gstin: 'gstin', gst_reg_type: 'gstRegType',
   address: 'text', address_line2: 'str', city: 'str', pincode: 'str', email: 'str', phone: 'str', website: 'str',
   shipping_same_as_billing: 'bool', shipping_address: 'text', shipping_city: 'str', shipping_state_code: 'state', shipping_pincode: 'str',
   logo_url: 'str', tagline: 'str',
@@ -215,6 +220,7 @@ function sanitizeSetting(kind, value) {
     case 'upper': return value === null ? null : String(value).trim().toUpperCase();
     case 'gstin': return String(value || '').trim().toUpperCase();
     case 'state': return value ? String(value).padStart(2, '0') : null;
+    case 'gstRegType': return GST_REG_TYPES.includes(value) ? value : 'REGULAR';
     case 'priceMode': return value === 'INCLUSIVE' ? 'INCLUSIVE' : 'EXCLUSIVE';
     case 'template': return ['MODERN', 'CLASSIC', 'COMPACT', 'ROYAL_INDIGO', 'EMERALD_GST', 'MINIMAL_SLATE'].includes(value) ? value : 'MODERN';
     case 'numberSystem': return value === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIAN';
@@ -236,7 +242,11 @@ function sanitizeSetting(kind, value) {
 
 router.put('/settings', requireAuth, requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
-    const b = req.body || {};
+    const b = { ...(req.body || {}) };
+    // gst_registered and gst_reg_type always move together; an unregistered business has no GSTIN.
+    if (b.gst_reg_type !== undefined) b.gst_registered = b.gst_reg_type !== 'UNREGISTERED';
+    else if (b.gst_registered !== undefined) b.gst_reg_type = b.gst_registered ? (req.company.gst_reg_type === 'COMPOSITION' ? 'COMPOSITION' : 'REGULAR') : 'UNREGISTERED';
+    if (b.gst_reg_type === 'UNREGISTERED') b.gstin = '';
     if (b.gstin) {
       const v = validateGstin(b.gstin);
       if (!v.valid) return res.status(400).json({ error: v.error });

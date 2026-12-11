@@ -298,7 +298,7 @@ async function runImport(job, company, user, plan, options) {
           discountBeforeTax: true,
           items: lineItems(d),
         },
-        { requireNumber: false, financialYear: fy, skipGstinCheck: true }
+        { requireNumber: false, financialYear: fy, skipGstinCheck: true, enforceGstStatus: false }
       );
       if (!prep.ok) {
         if (prep.duplicate) { job.skipped.duplicates += 1; continue; }

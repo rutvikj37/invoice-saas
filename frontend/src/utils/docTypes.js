@@ -132,3 +132,34 @@ export const SUGGESTION_LABELS = {
   buyPrice: 'Buy price in suggestion list',
   itemCode: 'Item code in suggestion list',
 };
+
+/** Documents that charge GST; only a regular GST-registered business may issue them. */
+export const GST_ONLY_DOC_TYPES = ['TAX_INVOICE', 'B2C_RETAIL'];
+
+export const GST_REG_OPTIONS = [
+  ['REGULAR', 'Regular GST registration', 'Issue tax invoices and charge GST.'],
+  ['COMPOSITION', 'Composition scheme', 'Pay GST at a flat rate; issue Bills of Supply without GST.'],
+  ['UNREGISTERED', 'Not GST-registered', 'No GSTIN; issue Bills of Supply without GST.'],
+];
+
+/** REGULAR, COMPOSITION or UNREGISTERED (mirrors backend docTypes.companyGstStatus). */
+export function companyGstStatus(company) {
+  if (!company) return 'REGULAR';
+  if (company.gst_registered !== undefined && company.gst_registered !== null && !Number(company.gst_registered)) return 'UNREGISTERED';
+  return ['REGULAR', 'COMPOSITION', 'UNREGISTERED'].includes(company.gst_reg_type) ? company.gst_reg_type : 'REGULAR';
+}
+
+export function isNonGstCompany(company) {
+  return companyGstStatus(company) !== 'REGULAR';
+}
+
+/** A business that cannot charge GST gets a Bill of Supply wherever a tax invoice would be used. */
+export function allowedDocType(company, docType) {
+  return isNonGstCompany(company) && GST_ONLY_DOC_TYPES.includes(docType) ? 'BILL_OF_SUPPLY' : docType;
+}
+
+export function docTypeOptionsFor(company) {
+  return isNonGstCompany(company) ? DOC_TYPE_OPTIONS.filter(([v]) => !GST_ONLY_DOC_TYPES.includes(v)) : DOC_TYPE_OPTIONS;
+}
+
+export const COMPOSITION_DECLARATION = 'Composition taxable person, not eligible to collect tax on supplies';

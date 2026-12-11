@@ -29,6 +29,26 @@ export const ALL_DOC_TYPES = [
 /** Document types for which no GST is charged on the face of the document. */
 export const ZERO_TAX_DOC_TYPES = ['EXPORT', 'BILL_OF_SUPPLY'];
 
+/** Documents that charge GST; only a regular GST-registered business may issue them. */
+export const GST_ONLY_DOC_TYPES = ['TAX_INVOICE', 'B2C_RETAIL'];
+
+export const GST_REG_TYPES = ['REGULAR', 'COMPOSITION', 'UNREGISTERED'];
+
+/**
+ * The company's GST status: REGULAR, COMPOSITION or UNREGISTERED.
+ * Unregistered businesses and composition dealers may not collect GST, so they
+ * issue a Bill of Supply instead of a Tax Invoice.
+ */
+export function companyGstStatus(company) {
+  if (!company) return 'REGULAR';
+  if (company.gst_registered !== undefined && company.gst_registered !== null && !Number(company.gst_registered)) return 'UNREGISTERED';
+  return GST_REG_TYPES.includes(company.gst_reg_type) ? company.gst_reg_type : 'REGULAR';
+}
+
+export function isNonGstCompany(company) {
+  return companyGstStatus(company) !== 'REGULAR';
+}
+
 /**
  * Numbering series per document type: which company columns hold the
  * prefix and the next sequence, and the default prefix.

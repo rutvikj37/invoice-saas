@@ -13,12 +13,15 @@ import { CURRENCIES, formatMoney, INDIAN_STATES } from '../utils/format.js';
 import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import {
   COLUMN_LABELS,
-  DOC_TYPE_OPTIONS,
+  COMPOSITION_DECLARATION,
   DOC_TYPES,
   FIELD_LABELS,
   PAYMENT_MODES,
   SUGGESTION_LABELS,
+  allowedDocType,
+  companyGstStatus,
   docListPath,
+  docTypeOptionsFor,
   resolveFieldSettings,
 } from '../utils/docTypes.js';
 
@@ -75,7 +78,13 @@ export function CreateInvoicePage() {
 
   const [parties, setParties] = useState([]);
   const [catalogItems, setCatalogItems] = useState([]);
-  const [docType, setDocType] = useState(searchParams.get('docType') || 'TAX_INVOICE');
+  const [docType, setDocType] = useState(() => allowedDocType(company, searchParams.get('docType') || 'TAX_INVOICE'));
+  const gstStatus = companyGstStatus(company);
+  const nonGst = gstStatus !== 'REGULAR';
+  // A business that cannot charge GST never starts a tax invoice (also when the company loads late).
+  useEffect(() => {
+    if (!editId && allowedDocType(company, docType) !== docType) setDocType(allowedDocType(company, docType));
+  }, [company, docType, editId]);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   // Last number suggested by the server and the FY it belongs to: if the user moves
@@ -116,7 +125,7 @@ export function CreateInvoicePage() {
   const fs = useMemo(() => resolveFieldSettings(company?.invoice_field_settings_json), [company]);
   const [draftFs, setDraftFs] = useState(fs);
   const meta = DOC_TYPES[docType] || DOC_TYPES.TAX_INVOICE;
-  const zeroTax = docType === 'BILL_OF_SUPPLY' || docType === 'EXPORT';
+  const zeroTax = nonGst || docType === 'BILL_OF_SUPPLY' || docType === 'EXPORT';
   const isReceipt = docType === 'SALES_RECEIPT';
 
   const clearLocalDraft = () => {
@@ -563,10 +572,21 @@ export function CreateInvoicePage() {
           {/* Document & customer */}
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5 flex flex-col gap-4">
             <h2 className="font-title text-title-lg">Document & Customer</h2>
+            {nonGst && (
+              <div className="flex items-start gap-2 p-3 rounded-md bg-info-container text-on-info-container text-body-sm">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>
+                  {gstStatus === 'COMPOSITION'
+                    ? `Your business is on the composition scheme, so you issue Bills of Supply without GST. "${COMPOSITION_DECLARATION}" is printed on each one.`
+                    : 'Your business is not GST-registered, so you issue Bills of Supply without GST.'}{' '}
+                  <Link to="/settings" className="underline">Change in Settings</Link>
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Document Type">
                 <select value={docType} onChange={(e) => setDocType(e.target.value)} disabled={isEditing} className={inputCls}>
-                  {DOC_TYPE_OPTIONS.map(([v, l]) => (
+                  {docTypeOptionsFor(company).map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
                   ))}
                 </select>

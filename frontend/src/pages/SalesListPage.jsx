@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRightLeft, Download, FileDown, FilePlus2, MessageCircle, Search, Trash2 } from 'lucide-react';
 import { apiRequest, downloadText, openBlob } from '../api/client.js';
-import { DOC_TYPES } from '../utils/docTypes.js';
+import { DOC_TYPES, allowedDocType } from '../utils/docTypes.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
@@ -40,7 +40,7 @@ export function SalesListPage({ mode = 'SALES' }) {
 
   const cfg = MODES[mode] || MODES.SALES;
   const docTypeQuery = mode === 'SALES' ? salesTypeFilter : mode === 'NOTES' ? noteTypeFilter : cfg.docType;
-  const createDocType = mode === 'NOTES' ? noteTypeFilter : mode === 'SALES' ? (salesTypeFilter === 'SALES' ? 'TAX_INVOICE' : salesTypeFilter) : cfg.docType;
+  const createDocType = allowedDocType(company, mode === 'NOTES' ? noteTypeFilter : mode === 'SALES' ? (salesTypeFilter === 'SALES' ? 'TAX_INVOICE' : salesTypeFilter) : cfg.docType);
   const isRevenue = mode === 'SALES' || mode === 'RECEIPT';
 
   const load = (overrides = {}) => {

@@ -10,7 +10,7 @@ import { FitToWidth } from '../components/invoice/FitToWidth.jsx';
 import { AttachmentsPanel } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatMoney } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
-import { DOC_TYPES, PAYMENT_MODES, docListPath, docTitle } from '../utils/docTypes.js';
+import { DOC_TYPES, PAYMENT_MODES, allowedDocType, docListPath, docTitle, isNonGstCompany } from '../utils/docTypes.js';
 import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import { printDocument } from '../utils/print.js';
 
@@ -223,7 +223,7 @@ export function InvoiceDetailPage() {
               <FileJson className="w-4 h-4 text-light-primary" /> E-Way JSON
             </button>
           )}
-          {invoice.status === 'FINALIZED' && ['TAX_INVOICE', 'EXPORT', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(invoice.doc_type) && (
+          {invoice.status === 'FINALIZED' && !isNonGstCompany(company) && ['TAX_INVOICE', 'EXPORT', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(invoice.doc_type) && (
             <button
               type="button"
               onClick={() => openBlob(`/sales/${id}/e-invoice`, `e-invoice-${invoice.invoice_number.replace(/[^\w.-]+/g, '_')}.json`).catch((e) => setFeedback(e.message))}
@@ -279,8 +279,8 @@ export function InvoiceDetailPage() {
                   <ArrowRightLeft className="w-3.5 h-3.5" /> To Delivery Challan
                 </button>
               )}
-              <button type="button" disabled={busy} onClick={() => handleConvert('TAX_INVOICE')} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
-                <ArrowRightLeft className="w-4 h-4" /> Convert to Invoice
+              <button type="button" disabled={busy} onClick={() => handleConvert(allowedDocType(company, 'TAX_INVOICE'))} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
+                <ArrowRightLeft className="w-4 h-4" /> {isNonGstCompany(company) ? 'Convert to Bill of Supply' : 'Convert to Invoice'}
               </button>
             </>
           )}

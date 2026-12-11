@@ -4,6 +4,7 @@ import { CheckCircle2, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { INDIAN_STATES } from '../utils/format.js';
+import { GST_REG_OPTIONS, companyGstStatus } from '../utils/docTypes.js';
 
 export function OnboardingPage() {
   const navigate = useNavigate();
@@ -21,7 +22,7 @@ export function OnboardingPage() {
     businessType: company?.business_type || 'Private Limited (Pvt Ltd)',
     email: company?.email || user?.email || '',
     phone: company?.phone || user?.phone || '',
-    gstRegistered: company ? Boolean(company.gst_registered) : true,
+    gstRegType: company ? companyGstStatus(company) : 'REGULAR',
     gstin: company?.gstin || '',
     stateCode: company?.state_code || '27',
     address: company?.address || '',
@@ -195,16 +196,31 @@ export function OnboardingPage() {
           {step === 2 && (
             <>
               <h2 className="font-headline text-headline-md">Step 2 — Tax details</h2>
-              <label className="flex items-center gap-2.5 text-body-md">
-                <input
-                  type="checkbox"
-                  checked={form.gstRegistered}
-                  onChange={(e) => setForm({ ...form, gstRegistered: e.target.checked })}
-                />
-                <span>GST Registered Business (15-character GSTIN)</span>
-              </label>
+              <fieldset className="flex flex-col gap-2">
+                <legend className="font-label text-label-md mb-1">GST registration</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {GST_REG_OPTIONS.map(([value, label, hint]) => (
+                    <label
+                      key={value}
+                      className={`flex flex-col gap-0.5 p-3 rounded-md border cursor-pointer ${form.gstRegType === value ? 'border-light-primary bg-light-primary-container/40' : 'border-light-outline-variant'}`}
+                    >
+                      <span className="flex items-center gap-2 font-label text-label-md">
+                        <input
+                          type="radio"
+                          name="gstRegType"
+                          value={value}
+                          checked={form.gstRegType === value}
+                          onChange={() => setForm({ ...form, gstRegType: value })}
+                        />
+                        {label}
+                      </span>
+                      <span className="text-body-sm text-light-on-surface-variant">{hint}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {form.gstRegistered && (
+                {form.gstRegType !== 'UNREGISTERED' && (
                   <label className="flex flex-col gap-1">
                     <span className="font-label text-label-md">GSTIN</span>
                     <input
