@@ -196,8 +196,8 @@ router.post('/agent/chat', async (req, res, next) => {
     const sub = req.subscription;
     let chatCredits = 0;
     if (out.tokens > AGENT_LARGE_REPLY_TOKENS && sub?.id && creditsLeft(sub) >= 1) {
-      await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + 1 WHERE id = ?`, [sub.id]);
-      chatCredits = 1;
+      const upd = await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + 1 WHERE id = ? AND ai_credits_used + 1 <= ai_credits_total`, [sub.id]);
+      if (upd.affectedRows) chatCredits = 1;
     }
     await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: out.provider, modelId: out.modelId, totalTokens: out.tokens, creditsUsed: chatCredits });
     res.json({ reply: out.reply, actions: out.actions, reminders: out.reminders || null, creditsRemaining: Math.max(0, creditsLeft(sub) - chatCredits), creditsPerAction: AGENT_ACTION_CREDITS });
@@ -329,7 +329,7 @@ router.post('/agent/actions/:id/confirm', async (req, res, next) => {
       return res.status(status >= 400 && status < 500 ? status : 502).json({ error: result?.error || 'Could not save this.' });
     }
     await query(`UPDATE ai_agent_actions SET status = 'DONE', result_json = ?, done_at = NOW() WHERE id = ?`, [JSON.stringify(result || {}), action.id]);
-    if (sub?.id) await query(`UPDATE subscriptions SET ai_credits_used = ai_credits_used + ? WHERE id = ?`, [AGENT_ACTION_CREDITS, sub.id]);
+    if (sub?.id) await query(`UPDATE subscriptions SET ai_credits_used = LEAST(ai_credits_total, ai_credits_used + ?) WHERE id = ?`, [AGENT_ACTION_CREDITS, sub.id]);
     await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_ACTION', provider: 'ledger', creditsUsed: AGENT_ACTION_CREDITS });
     res.json({ success: true, link: (ACTION_LINK[action.action_type] || (() => null))(result), undoable: Boolean(UNDO[action.action_type]?.(result)), creditsRemaining: Math.max(0, creditsLeft(sub) - AGENT_ACTION_CREDITS) });
   } catch (err) {

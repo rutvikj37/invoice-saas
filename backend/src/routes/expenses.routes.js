@@ -147,7 +147,8 @@ router.put('/:id', async (req, res, next) => {
       `UPDATE expenses SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = NOW() WHERE id = ? AND company_id = ?`,
       [...cols.map((c) => v[c]), req.params.id, req.company.id]
     );
-    const rows = await query(`SELECT * FROM expenses WHERE id = ?`, [req.params.id]);
+    const rows = await query(`SELECT * FROM expenses WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Expense not found.' });
     res.json({ expense: rows[0] });
   } catch (err) {
     next(err);

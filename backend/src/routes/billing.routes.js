@@ -91,22 +91,31 @@ export async function getConfiguredTopupPacks({ includeDisabled = false } = {}) 
   return includeDisabled ? all : all.filter((p) => p.enabled !== false);
 }
 
+/** Constant-time comparison of two hex signatures. */
+function sameSignature(expected, given) {
+  const a = Buffer.from(String(expected || ''));
+  const b = Buffer.from(String(given || ''));
+  return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function verifyRazorpaySignature(orderId, paymentId, signature) {
+  if (!env.razorpayKeySecret || !orderId || !paymentId) return false;
   const expected = crypto
     .createHmac('sha256', env.razorpayKeySecret)
     .update(`${orderId}|${paymentId}`)
     .digest('hex');
-  return expected === signature;
+  return sameSignature(expected, signature);
 }
 
+/** Without a configured webhook secret every webhook is rejected: an unsigned event must never grant a plan or credits. */
 export function verifyRazorpayWebhookSignature(rawBody, signature) {
-  if (!env.razorpayWebhookSecret) return true;
+  if (!env.razorpayWebhookSecret) return false;
   if (!signature || !rawBody) return false;
   const expected = crypto
     .createHmac('sha256', env.razorpayWebhookSecret)
     .update(rawBody)
     .digest('hex');
-  return expected === signature;
+  return sameSignature(expected, signature);
 }
 
 async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) {
@@ -588,12 +597,7 @@ router.post('/checkout/verify', async (req, res, next) => {
       return res.status(400).json({ error: 'Incomplete Razorpay payment verification payload.' });
     }
 
-    const expectedSig = crypto
-      .createHmac('sha256', env.razorpayKeySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-
-    if (expectedSig !== razorpay_signature) {
+    if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
       return res.status(400).json({
         status: 'FAILED',
         error: 'Razorpay payment signature verification failed.',
@@ -604,7 +608,8 @@ router.post('/checkout/verify', async (req, res, next) => {
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
       signature: razorpay_signature,
-      buyer: { fullName, email, phone, companyName, gstin, promoCode },
+      // Promo/discount come only from the server-created order, never from the browser.
+      buyer: { fullName, email, phone, companyName, gstin },
     });
 
     res.json({
@@ -814,8 +819,8 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
   const resolvedPhone = String(buyer.phone || '').trim();
 
   const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
-  const promoCode = String(buyer.promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
-  let discountVal = Number(buyer.discountInr ?? orderNotes.discountInr ?? 0);
+  const promoCode = String(orderNotes.promoCode || buyer.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(orderNotes.discountInr ?? buyer.discountInr ?? 0);
   if (promoCode && !(discountVal > 0)) {
     const resolved = await resolvePromoForOrder({
       code: promoCode,
@@ -985,8 +990,8 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
 export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null, trustedPlanCode = null }) {
   const orderNotes = await fetchRazorpayOrderNotes(orderId);
   const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
-  const resolvedPromoCode = String(promoCode || orderNotes.promoCode || '').trim().toUpperCase().slice(0, 32) || null;
-  let discountVal = Number(discountInr ?? orderNotes.discountInr ?? 0);
+  const resolvedPromoCode = String(orderNotes.promoCode || promoCode || '').trim().toUpperCase().slice(0, 32) || null;
+  let discountVal = Number(orderNotes.discountInr ?? discountInr ?? 0);
   if (resolvedPromoCode && !(discountVal > 0)) {
     const resolved = await resolvePromoForOrder({
       code: resolvedPromoCode,
@@ -1077,11 +1082,12 @@ async function loadSubscriptionInvoiceContext(subRow, fallbackCompany = null, fa
 router.post('/razorpay/webhook', async (req, res, next) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
-    if (env.razorpayWebhookSecret) {
-      const payload = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body);
-      if (!verifyRazorpayWebhookSignature(payload, signature)) {
-        return res.status(400).json({ error: 'Invalid webhook signature' });
-      }
+    if (!env.razorpayWebhookSecret) {
+      console.warn('[Razorpay Webhook] RAZORPAY_WEBHOOK_SECRET is not set; event ignored.');
+      return res.status(503).json({ error: 'Webhook not configured' });
+    }
+    if (typeof req.rawBody !== 'string' || !verifyRazorpayWebhookSignature(req.rawBody, signature)) {
+      return res.status(400).json({ error: 'Invalid webhook signature' });
     }
 
     const event = String(req.body?.event || '');
@@ -1397,10 +1403,11 @@ router.post('/subscription/renew/create-order', requireAuth, requirePermission('
       body: JSON.stringify({
         amount: Math.round(totalAmount * 100),
         currency: 'INR',
-        receipt: `ren_${req.user.id}_${Date.now()}`,
+        receipt: `ren_${req.company?.owner_user_id || req.user.id}_${Date.now()}`,
         notes: {
           type: 'SUBSCRIPTION_RENEWAL',
-          userId: String(req.user.id),
+          // The workspace's plan belongs to the company owner (see loadGoverningSubscription).
+          userId: String(req.company?.owner_user_id || req.user.id),
           planCode: plan.code,
           promoCode: appliedPromo?.code || '',
           discountInr: discountInr ? String(discountInr) : '0',
@@ -1431,18 +1438,13 @@ router.post('/subscription/renew/verify', requireAuth, requirePermission('billin
   try {
     if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
-    const expected = crypto
-      .createHmac('sha256', env.razorpayKeySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-    if (expected !== razorpay_signature) {
+    if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
       return res.status(400).json({ error: 'Invalid Razorpay signature.' });
     }
     const out = await fulfillSubscriptionRenewal({
-      userId: req.user.id,
+      userId: Number(req.company?.owner_user_id || req.user.id),
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
-      promoCode: req.body?.promoCode || '',
     });
     const invNo = formatSubscriptionInvoiceNumber(out.subscription);
     res.json({
