@@ -1632,7 +1632,7 @@ export function LandingPage() {
                 <h3 id="onb-video-title" className="text-sm sm:text-lg font-extrabold m-0">
                   Complete setup in 2 minutes — login to your first GST invoice
                 </h3>
-                <p className="text-[11px] sm:text-xs text-[#C7D2EA] m-0">Hindi · with subtitles · 1:46</p>
+                <p className="text-[11px] sm:text-xs text-[#C7D2EA] m-0">Hindi · subtitles on screen · 1:46</p>
               </div>
               <button
                 type="button"
@@ -1649,9 +1649,7 @@ export function LandingPage() {
               autoPlay
               playsInline
               className="w-full aspect-video bg-black"
-            >
-              <track kind="subtitles" src="/videos/onboarding-hindi.vtt" srcLang="hi" label="Hindi" default />
-            </video>
+            />
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 px-4 sm:px-5 py-3 bg-[#06112B]">
               <span className="text-xs sm:text-sm text-[#DCE6FF]">Ready to start? Your account is activated instantly after payment.</span>
               <button

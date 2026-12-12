@@ -1,10 +1,10 @@
 // Tutorial videos, grouped by module. To add a video later:
-//   1. put the .mp4 (and an optional .vtt subtitle file) in frontend/public/videos/
+//   1. put the .mp4 in frontend/public/videos/
 //   2. add an entry to the `videos` list of the right module below.
 // A module with no videos shows "Coming soon" on the Tutorials page.
 //
 // Video fields: id (unique, used in the URL), title, description, language,
-// duration (text), src, captions (optional .vtt), chapters (optional: [{ t: seconds, label }]).
+// duration (text), src, chapters (optional: [{ t: seconds, label }]).
 
 export const TUTORIAL_MODULES = [
   {
@@ -19,7 +19,6 @@ export const TUTORIAL_MODULES = [
         language: 'Hindi',
         duration: '1:46',
         src: '/videos/onboarding-hindi.mp4',
-        captions: '/videos/onboarding-hindi.vtt',
         chapters: [
           { t: 0, label: 'Login' },
           { t: 14, label: 'Business setup' },
