@@ -4,6 +4,20 @@ import { amountInWordsINR, currencySymbol, formatDateWith, getFormatSettings, IN
 import { FONT_FAMILIES, resolvePdfSettings, sheetLabels } from '../../utils/pdfSettings.js';
 import { COMPOSITION_DECLARATION, companyGstStatus, resolveFieldSettings } from '../../utils/docTypes.js';
 
+/** Joins address parts, skipping a city already written in the address ("…, Pune" + "Pune"). */
+function joinAddress(parts) {
+  const out = [];
+  for (const raw of parts) {
+    const part = String(raw ?? '').trim();
+    if (!part) continue;
+    const seen = out.join(', ').toLowerCase();
+    const esc = part.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|[\\s,\\-])${esc}($|[\\s,\\-])`).test(seen)) continue;
+    out.push(part);
+  }
+  return out.join(', ');
+}
+
 function getStateLabel(code, fallbackName) {
   if (fallbackName) return fallbackName;
   const padded = String(code || '').padStart(2, '0');
@@ -60,10 +74,9 @@ export function TaxInvoiceSheet({
 
   const docType = String(invoice.doc_type || 'TAX_INVOICE').toUpperCase();
   const companyName = invoice.company_name || company.legal_name || 'YOUR COMPANY';
-  const companyAddress = [invoice.company_address ?? company.address, invoice.company_address_line2 ?? company.address_line2, invoice.company_city ?? company.city]
-    .filter(Boolean)
-    .join(', ');
-  const companyPincode = invoice.company_pincode ?? company.pincode ?? '';
+  const companyAddress = joinAddress([invoice.company_address ?? company.address, invoice.company_address_line2 ?? company.address_line2, invoice.company_city ?? company.city]);
+  const pin = String(invoice.company_pincode ?? company.pincode ?? '').trim();
+  const companyPincode = pin && !companyAddress.includes(pin) ? pin : '';
   const companyEmail = invoice.company_email ?? company.email ?? '';
   const companyPhone = invoice.company_phone ?? company.phone ?? '';
   const companyWebsite = invoice.company_website ?? company.website ?? '';
@@ -118,12 +131,15 @@ export function TaxInvoiceSheet({
   const isQuote = ['QUOTATION', 'PROFORMA'].includes(docType);
   const isChallan = docType === 'DELIVERY_CHALLAN';
   const isPO = docType === 'PURCHASE_ORDER';
+  const isCancelled = invoice.status === 'CANCELLED';
   const payableAmount = Number(invoice.balance_due ?? netPayable ?? 0);
+  // Mirrors upiPayUri in the PDF: nothing to collect on credit notes, challans, POs, cancelled or fully paid documents.
+  const noQr = isPO || isChallan || docType === 'CREDIT_NOTE' || isCancelled || (!isQuote && !(payableAmount > 0));
   const [upiQrSrc, setUpiQrSrc] = useState('');
 
   useEffect(() => {
     const cleanUpi = String(upiId || '').trim();
-    if (!sec.upiQr || !cleanUpi || !cleanUpi.includes('@') || isPO || currency !== 'INR') {
+    if (!sec.upiQr || !cleanUpi || !cleanUpi.includes('@') || noQr || currency !== 'INR') {
       setUpiQrSrc('');
       return;
     }
@@ -141,7 +157,7 @@ export function TaxInvoiceSheet({
     return () => {
       cancelled = true;
     };
-  }, [upiId, companyName, invoice.invoice_number, payableAmount, isQuote, isChallan, isPO, currency, sec.upiQr]);
+  }, [upiId, companyName, invoice.invoice_number, payableAmount, isQuote, isChallan, noQr, currency, sec.upiQr]);
 
   const configuredTermsText = isQuote ? invoice.quotation_terms ?? company.quotation_terms ?? '' : invoice.invoice_terms ?? company.invoice_terms ?? '';
   const conditionLines = String(invoice.terms || configuredTermsText || '')
@@ -171,7 +187,7 @@ export function TaxInvoiceSheet({
 
   const partyHeading = isPO || partyRole === 'vendor' ? L.vendor : L.customer;
   const dueLabel = isQuote ? L.validTill : isPO ? L.expected : L.dueDate;
-  const showDue = !['SALES_RECEIPT', 'DELIVERY_CHALLAN'].includes(docType);
+  const showDue = !['SALES_RECEIPT', 'DELIVERY_CHALLAN', 'CREDIT_NOTE'].includes(docType);
 
   return (
     <div
@@ -179,7 +195,12 @@ export function TaxInvoiceSheet({
       data-paper={s.paperSize}
       style={{ color: s.textColor, fontFamily: FONT_FAMILIES[s.font] || FONT_FAMILIES.Helvetica, '--sb': s.borderColor }}
     >
-      <div className={`${s.outerBorder ? 'border' : ''} border-[color:var(--sb)] bg-white`}>
+      <div className={`${s.outerBorder ? 'border' : ''} border-[color:var(--sb)] bg-white relative`}>
+        {isCancelled && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden z-10">
+            <span className="font-bold tracking-widest select-none" style={{ color: 'rgba(220, 38, 38, 0.18)', fontSize: '84px', transform: 'rotate(-30deg)' }}>CANCELLED</span>
+          </div>
+        )}
         {/* HEADER */}
         {sec.header && (
           <div className="grid grid-cols-12">
@@ -221,6 +242,7 @@ export function TaxInvoiceSheet({
               <div className="font-bold leading-tight" style={{ fontSize: px(small ? 15 : 19) }}>
                 {L[docType] || L.TAX_INVOICE}
               </div>
+              {isCancelled && <div className="font-bold text-red-600" style={{ fontSize: baseSize }}>CANCELLED</div>}
               {invoice.sub_title && <div style={{ fontSize: baseSize }}>{invoice.sub_title}</div>}
             </div>
           </div>

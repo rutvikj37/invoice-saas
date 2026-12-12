@@ -117,9 +117,11 @@ export function formatDateSlash(dateStr) {
 }
 
 export function amountInWordsINR(amount, currency = 'INR') {
-  const num = Math.round(Number(amount || 0));
+  const totalPaise = Math.round(Math.abs(Number(amount || 0)) * 100);
+  const num = Math.floor(totalPaise / 100);
+  const paise = totalPaise % 100;
   const unit = currency === 'INR' ? 'Rupees' : currency;
-  if (!num) return `${unit} Zero Only`;
+  if (!num && !paise) return `${unit} Zero Only`;
   const ones = [
     '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
     'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
@@ -149,8 +151,10 @@ export function amountInWordsINR(amount, currency = 'INR') {
   if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
   if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
   if (n) parts.push(threeDigits(n));
+  if (!parts.length) parts.push('Zero');
+  const fraction = paise ? ` and ${twoDigits(paise)} ${currency === 'INR' ? 'Paise' : 'Cents'}` : '';
 
-  return `${unit} ${parts.join(' ').trim()} Only`;
+  return `${unit} ${parts.join(' ').trim()}${fraction} Only`;
 }
 
 export const INDIAN_STATES = [
