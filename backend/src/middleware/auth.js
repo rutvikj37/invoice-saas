@@ -4,9 +4,11 @@ import { query } from '../db/pool.js';
 import { effectiveRole, hasPermission, permissionsFor } from '../services/permissions.js';
 import { autoRolloverIfDue } from '../services/financialYearService.js';
 
-export function signToken(user) {
+/** sid ties the token to a user_sessions row, so revoking that row (or a password change) ends it. */
+export function signToken(user, sid) {
+  if (!sid) throw new Error('signToken needs a session id');
   return jwt.sign(
-    { userId: user.id, email: user.email, role: user.role },
+    { userId: user.id, email: user.email, role: user.role, sid },
     env.jwtSecret,
     { expiresIn: '7d' }
   );
@@ -59,7 +61,16 @@ export async function requireAuth(req, res, next) {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const decoded = jwt.verify(token, env.jwtSecret);
+    const decoded = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] });
+    // Tokens from before sessions were enforced carry no sid: they must sign in again.
+    const sessions = decoded.sid
+      ? await query(`SELECT id, is_revoked FROM user_sessions WHERE id = ? AND user_id = ? LIMIT 1`, [decoded.sid, decoded.userId])
+      : [];
+    if (!sessions.length || sessions[0].is_revoked) {
+      return res.status(401).json({ error: 'Your session has ended. Please sign in again.', code: 'SESSION_REVOKED' });
+    }
+    req.sessionId = sessions[0].id;
+    query(`UPDATE user_sessions SET last_active_at = NOW() WHERE id = ? AND last_active_at < NOW() - INTERVAL 5 MINUTE`, [req.sessionId]).catch(() => {});
     const users = await query(
       `SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ? LIMIT 1`,
       [decoded.userId]

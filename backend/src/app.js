@@ -25,6 +25,9 @@ import attachmentsRoutes from './routes/attachments.routes.js';
 import importsRoutes from './routes/imports.routes.js';
 
 const app = express();
+// Behind the local reverse proxy: take the client IP from X-Forwarded-For only when the proxy is on this machine,
+// so rate limits and session IPs see real clients without trusting spoofed headers.
+app.set('trust proxy', 'loopback');
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors({ origin: env.clientUrl, credentials: true }));
@@ -64,9 +67,12 @@ app.use('/api/accounts', accountsRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error('[API Error]', err);
-  const status = err.status || 500;
+  // Errors we raise on purpose carry an explicit status and a user-facing message.
+  // Anything else (SQL, driver, runtime errors) stays in the logs, never in the response.
+  const deliberate = Number.isInteger(Number(err.status)) && Number(err.status) >= 400;
+  const status = deliberate ? Number(err.status) : 500;
   res.status(status).json({
-    error: err.message || 'Internal server error',
+    error: deliberate && err.message ? err.message : 'Something went wrong on our side. Please try again.',
   });
 });
 

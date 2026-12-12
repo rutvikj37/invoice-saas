@@ -475,8 +475,14 @@ const PROPOSE = {
 
 export const TOOL_HANDLER_NAMES = () => [...Object.keys(READ), ...Object.keys(PROPOSE)];
 
+/** Read tools that expose company financials; same gate as the Reports page. */
+export const FINANCIAL_READ_TOOLS = new Set(['party_balance', 'business_summary', 'overdue_invoices', 'payment_reminders']);
+
 async function runToolDb(ctx, name, args) {
   try {
+    if (FINANCIAL_READ_TOOLS.has(name) && !(ctx.company?.permissions || []).includes('reports.view')) {
+      return { error: 'Your role does not allow viewing balances or financial reports. Ask the workspace owner for access.' };
+    }
     if (READ[name]) return await READ[name](ctx, args || {});
     if (PROPOSE[name]) return await PROPOSE[name](ctx, args || {});
     return { error: `Unknown tool ${name}` };

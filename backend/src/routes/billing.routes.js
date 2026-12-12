@@ -7,6 +7,7 @@ import { requireActiveSubscription, requireAuth, signToken, requirePermission } 
 import { getMailStatus, sendActivationEmail, sendSubscriptionInvoiceEmail, sendTopupInvoiceEmail } from '../services/mailService.js';
 import { formatSubscriptionInvoiceNumber, formatTopupInvoiceNumber, renderSubscriptionInvoicePdf, renderTopupInvoicePdf } from '../services/pdfService.js';
 import { createNotification, logAudit } from '../services/auditService.js';
+import { recordSession } from './auth.routes.js';
 import { queueTechxInvoice } from '../services/techxInvoiceSync.js';
 
 const router = Router();
@@ -686,14 +687,26 @@ router.post('/activate-account', async (req, res, next) => {
       let user;
       if (existingUsers.length) {
         user = existingUsers[0];
+        // Never let a payment take over an existing account: the buyer must prove they own it
+        // with its current password. The password and role are never changed here.
+        const owns = user.password_hash && user.role !== 'SUPER_ADMIN' && user.is_active
+          && (await bcrypt.compare(String(password), user.password_hash));
+        if (!owns) {
+          const err = new Error(
+            user.password_hash
+              ? 'An account with this email already exists. Enter that account\'s current password to add this plan to it.'
+              : 'An account with this email already exists. Set a password for it with "Forgot password" on the sign-in page, then come back to this link.'
+          );
+          err.status = 409;
+          throw err;
+        }
         await conn.execute(
           `UPDATE users SET
             full_name = COALESCE(NULLIF(?, ''), full_name),
             phone = COALESCE(NULLIF(?, ''), phone),
-            password_hash = COALESCE(?, password_hash),
             last_login_at = NOW()
            WHERE id = ?`,
-          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', passwordHash, user.id]
+          [resolvedName || order.buyer_name || '', phone || order.buyer_phone || '', user.id]
         );
         const [uRows] = await conn.execute(`SELECT id, email, full_name, phone, role, is_active FROM users WHERE id = ?`, [user.id]);
         user = uRows[0];
@@ -751,7 +764,8 @@ router.post('/activate-account', async (req, res, next) => {
       return { user, subscription: subRows[0], company };
     });
 
-    const token = signToken(result.user);
+    const sid = await recordSession(result.user.id, req);
+    const token = signToken(result.user, sid);
     res.status(201).json({
       token,
       user: result.user,
@@ -784,6 +798,37 @@ async function loadTopupInvoiceContext(topupRow, fallbackCompany = null, fallbac
   };
 }
 
+/** Full Razorpay order (amount, status, notes), or null when it can't be fetched. */
+async function fetchRazorpayOrder(orderId) {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret || !orderId) return null;
+  try {
+    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64');
+    const r = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+      headers: { Authorization: `Basic ${auth}` },
+    });
+    if (!r.ok) return null;
+    return await r.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A signed payment only proves money moved for *some* order. Before granting anything,
+ * check the order was created for this purpose and for the full expected amount, so a
+ * cheap order (e.g. a credit top-up) can't be redeemed for a plan, or one order used twice.
+ */
+function assertOrderMatches(order, { type, expectedTotalInr }) {
+  const fail = (msg) => Object.assign(new Error(msg), { status: 400 });
+  if (!order) throw Object.assign(new Error('Could not confirm this payment with Razorpay. Please retry in a minute.'), { status: 502 });
+  if (order.notes?.type !== type) throw fail('This payment was made for a different purchase and cannot be used here.');
+  const expectedPaise = Math.round(Number(expectedTotalInr) * 100);
+  if (Number(order.amount) !== expectedPaise || String(order.currency || 'INR') !== 'INR') {
+    throw fail('The amount paid does not match the price of this plan.');
+  }
+  if (Number(order.amount_paid ?? order.amount) < expectedPaise) throw fail('This order has not been fully paid.');
+}
+
 async function fetchRazorpayOrderNotes(orderId) {
   if (!env.razorpayKeyId || !env.razorpayKeySecret || !orderId) return {};
   try {
@@ -801,7 +846,9 @@ async function fetchRazorpayOrderNotes(orderId) {
 
 export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature = '', buyer: buyerIn = {}, trustedPlanCode = null }) {
   // The plan always comes from the Razorpay order (created server-side), never from the browser.
-  const orderNotes = await fetchRazorpayOrderNotes(orderId);
+  const [alreadyPaid] = await query(`SELECT id FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1`, [orderId]).catch(() => []);
+  const rzpOrder = alreadyPaid ? null : await fetchRazorpayOrder(orderId);
+  const orderNotes = rzpOrder?.notes || (alreadyPaid ? await fetchRazorpayOrderNotes(orderId) : {});
   // Buyer details typed on our checkout form: sent by the browser, and also saved in
   // the order notes at create-order time (used when the browser didn't send them).
   const buyer = {
@@ -834,6 +881,7 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
     gstPct: plan.gstPct,
     discountInr: discountVal,
   });
+  if (!alreadyPaid) assertOrderMatches(rzpOrder, { type: 'SUBSCRIPTION_CHECKOUT', expectedTotalInr: totalAmount });
 
   const outcome = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM paid_orders WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
@@ -895,14 +943,18 @@ export async function fulfillPaidCheckoutOrder({ orderId, paymentId, signature =
   };
 }
 
-export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = null, subscriptionFallback = null, company = null, actorUser = null }) {
+export async function fulfillPaidTopupOrder({ orderId, paymentId, subscriptionFallback = null, company = null, actorUser = null }) {
   const result = await withTransaction(async (conn) => {
     const [rows] = await conn.execute(`SELECT * FROM ai_credit_topups WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
     let topup = rows[0];
     if (!topup) {
       if (!subscriptionFallback) return { notFound: true };
+      // No pending row: the pack comes only from the server-created Razorpay order, never from the browser.
+      const notes = await fetchRazorpayOrderNotes(orderId);
+      if (notes.type !== 'AI_CREDIT_TOPUP' || !notes.packCode) return { notFound: true };
       const allPacks = await getConfiguredTopupPacks({ includeDisabled: true });
-      const pack = allPacks.find((p) => p.code === packCode) || allPacks[0] || TOPUP_PACKS[0];
+      const pack = allPacks.find((p) => p.code === notes.packCode);
+      if (!pack) return { notFound: true };
       // Same pricing as /topup/create-order: pack price + GST (the customer was charged the GST-inclusive total).
       const plan = await getActivePlan().catch(() => null);
       const gstPct = Number(plan?.gstPct ?? 18);
@@ -988,7 +1040,16 @@ export async function fulfillPaidTopupOrder({ orderId, paymentId, packCode = nul
 }
 
 export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, promoCode = '', discountInr = null, trustedPlanCode = null }) {
-  const orderNotes = await fetchRazorpayOrderNotes(orderId);
+  const [alreadyRenewed] = await query(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1`, [orderId]).catch(() => []);
+  if (alreadyRenewed) {
+    if (Number(alreadyRenewed.user_id) !== Number(userId)) throw Object.assign(new Error('This payment belongs to another account.'), { status: 403 });
+    return { alreadyProcessed: true, subscription: alreadyRenewed, plan: await getActivePlan(alreadyRenewed.plan_code).catch(() => ({})) };
+  }
+  const rzpOrder = await fetchRazorpayOrder(orderId);
+  const orderNotes = rzpOrder?.notes || {};
+  if (String(orderNotes.userId || '') !== String(userId)) {
+    throw Object.assign(new Error('This renewal payment was made for another account.'), { status: 403 });
+  }
   const plan = await getActivePlan(trustedPlanCode || orderNotes.planCode);
   const resolvedPromoCode = String(orderNotes.promoCode || promoCode || '').trim().toUpperCase().slice(0, 32) || null;
   let discountVal = Number(orderNotes.discountInr ?? discountInr ?? 0);
@@ -1009,6 +1070,7 @@ export async function fulfillSubscriptionRenewal({ userId, orderId, paymentId, p
   const appliedDiscountInr = pricing.discountInr;
   const gstInr = pricing.gstAmount;
   const totalInr = pricing.totalAmount;
+  assertOrderMatches(rzpOrder, { type: 'SUBSCRIPTION_RENEWAL', expectedTotalInr: totalInr });
   const out = await withTransaction(async (conn) => {
     const [existing] = await conn.execute(`SELECT * FROM subscriptions WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`, [orderId]);
     if (existing.length) return { alreadyProcessed: true, subscription: existing[0], plan };
@@ -1114,7 +1176,6 @@ router.post('/razorpay/webhook', async (req, res, next) => {
           const out = await fulfillPaidTopupOrder({
             orderId,
             paymentId,
-            packCode: notes.packCode || null,
             subscriptionFallback: subFallback,
             company: notes.companyId ? { id: Number(notes.companyId) } : null,
           });
@@ -1257,7 +1318,7 @@ router.post('/topup/create-order', requireAuth, requireActiveSubscription, requi
 router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePermission('billing.manage'), async (req, res, next) => {
   try {
     if (!env.razorpayKeySecret) return res.status(503).json({ error: 'Razorpay not configured.' });
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, packCode } = req.body || {};
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ error: 'Incomplete Razorpay payment verification payload.' });
     }
@@ -1268,11 +1329,13 @@ router.post('/topup/verify', requireAuth, requireActiveSubscription, requirePerm
     const result = await fulfillPaidTopupOrder({
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
-      packCode,
       subscriptionFallback: req.subscription,
       company: req.company,
       actorUser: req.user,
     });
+    if (result.notFound) {
+      return res.status(404).json({ error: 'This payment does not match an AI credit top-up order.' });
+    }
 
     res.json({
       success: true,

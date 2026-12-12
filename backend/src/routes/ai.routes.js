@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { query } from '../db/pool.js';
-import { requireAuth, requireCompany } from '../middleware/auth.js';
+import { requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { answerAssistantQuery } from '../services/assistantService.js';
 import { recordAiUsage } from '../services/aiTelemetryService.js';
 import { runAgent } from '../services/aiAgentService.js';
@@ -39,7 +39,7 @@ router.get('/usage', async (req, res, next) => {
   }
 });
 
-router.post('/assistant', async (req, res, next) => {
+router.post('/assistant', requirePermission('reports.view'), async (req, res, next) => {
   try {
     const prompt = String(req.body.prompt || '').trim();
     if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
@@ -181,7 +181,8 @@ router.post('/agent/chat', async (req, res, next) => {
       return res.status(429).json({ error: `Daily limit of ${AGENT_DAILY_MESSAGES} AI messages reached. It resets at midnight.` });
     }
     // Database first: questions the rules can answer exactly never reach the AI.
-    const quick = await quickAnswer({ company: req.company, history }).catch(() => null);
+    const canViewReports = (req.company.permissions || []).includes('reports.view');
+    const quick = canViewReports ? await quickAnswer({ company: req.company, history }).catch(() => null) : null;
     if (quick) {
       await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: 'ledger', totalTokens: 0, creditsUsed: 0 });
       return res.json({ reply: quick.reply, records: quick.records, reminders: quick.reminders || null, actions: [], source: 'database', creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
