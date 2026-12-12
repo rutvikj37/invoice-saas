@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { loadError } from '../components/ui/feedback.jsx';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
 import { BranchesPanel } from '../components/settings/BranchesPanel.jsx';
 import { MemberBranchAccess } from '../components/settings/MemberBranchAccess.jsx';
@@ -26,7 +26,7 @@ import {
   Upload,
   UserPlus,
   Users, SlidersHorizontal, GitBranch } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { GST_REG_OPTIONS, companyGstStatus } from '../utils/docTypes.js';
@@ -62,7 +62,8 @@ export function SettingsPage() {
   const { branches: allBranches } = useBranches(Boolean(company));
   const multiBranch = allBranches.length > 1;
   const { theme, setTheme } = useTheme();
-  const [tab, setTab] = useState(can('settings.manage') ? 'NUMBERING' : 'SECURITY');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(can('settings.manage') ? (searchParams.get('tab') || 'NUMBERING') : 'SECURITY');
   const [form, setForm] = useState(company || {});
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');

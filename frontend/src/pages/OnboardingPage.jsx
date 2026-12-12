@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
+import { needsOnboarding } from '../utils/onboarding.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, ReceiptIndianRupee } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CheckCircle2, FileText, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { INDIAN_STATES } from '../utils/format.js';
-import { GST_REG_OPTIONS, companyGstStatus } from '../utils/docTypes.js';
+import { companyGstStatus } from '../utils/docTypes.js';
 
 export function OnboardingPage() {
   const navigate = useNavigate();
@@ -13,7 +14,6 @@ export function OnboardingPage() {
   const { user, company: activeCompany, setCompany, switchCompany } = useAuth();
   // When adding another company, start from a blank profile.
   const company = isNewCompany ? null : activeCompany;
-  const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -43,26 +43,22 @@ export function OnboardingPage() {
     invoiceTemplate: company?.invoice_template || 'MODERN',
   });
 
-  const requireLegalName = () => {
-    if (!String(form.legalName || '').trim()) {
-      setError('Business Legal Name is required.');
-      return false;
-    }
-    setError('');
-    return true;
+  const isRegistered = form.gstRegType !== 'UNREGISTERED';
+
+  const validate = () => {
+    if (!String(form.legalName || '').trim()) return 'Business name is required.';
+    if (!form.stateCode) return 'State is required.';
+    const g = String(form.gstin || '').trim();
+    if (isRegistered && g && !/^[0-9]{2}[A-Z0-9]{13}$/.test(g)) return 'GSTIN must be 15 characters, e.g. 27ABCDE1234F1Z5.';
+    if (form.pincode && !/^[1-9][0-9]{5}$/.test(String(form.pincode))) return 'PIN code must be 6 digits.';
+    return '';
   };
 
-  const goToStep = (num) => {
-    if (num > 1 && !requireLegalName()) {
-      setStep(1);
-      return;
-    }
-    setStep(num);
-  };
-
-  const handleFinish = async () => {
-    if (!requireLegalName()) {
-      setStep(1);
+  const handleFinish = async (e) => {
+    e?.preventDefault();
+    const msg = validate();
+    if (msg) {
+      setError(msg);
       return;
     }
     setError('');
@@ -70,14 +66,14 @@ export function OnboardingPage() {
     try {
       const res = await apiRequest('/company/onboarding', {
         method: 'POST',
-        body: { ...form, createNew: isNewCompany },
+        body: { ...form, gstin: isRegistered ? form.gstin : '', createNew: isNewCompany },
       });
       if (isNewCompany) {
         await switchCompany(res.company.id);
       } else {
         setCompany(res.company);
       }
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -85,291 +81,154 @@ export function OnboardingPage() {
     }
   };
 
-  const steps = ['1. Profile', '2. Tax & GST', '3. Preferences', '4. Bank & Branding', '5. Ready'];
+  const fieldCls = 'h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface';
+  const set = (patch) => {
+    setForm((f) => ({ ...f, ...patch }));
+    if (error) setError('');
+  };
+  // Signed-in user with a company that is not set up yet (e.g. right after payment): no way to skip.
+  const canLeave = isNewCompany || !needsOnboarding(activeCompany);
+
+  const gstOptions = [
+    { value: 'REGULAR', title: 'With GST', hint: 'I have a GSTIN and charge GST', icon: BadgeCheck },
+    { value: 'UNREGISTERED', title: 'Without GST', hint: 'Not registered, bill of supply', icon: FileText },
+  ];
+  // Composition is set later in Settings; here it counts as "With GST".
+  const gstChoice = isRegistered ? 'REGULAR' : 'UNREGISTERED';
+  const chooseGst = (value) => {
+    if (value === 'REGULAR') set({ gstRegType: form.gstRegType === 'COMPOSITION' ? 'COMPOSITION' : 'REGULAR' });
+    else set({ gstRegType: 'UNREGISTERED' });
+  };
+  const labelCls = 'font-label text-label-md text-light-on-surface';
+  const inputCls = `${fieldCls} h-11 w-full focus:outline-none focus:ring-2 focus:ring-light-primary/30 focus:border-light-primary transition`;
 
   return (
-    <div className="min-h-screen bg-light-surface py-10 px-4">
-      <div className="max-w-3xl mx-auto flex flex-col gap-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-primary text-light-on-primary">
-              <ReceiptIndianRupee className="w-5 h-5" />
-            </span>
-            <div>
-              <h1 className="font-title text-title-lg">{isNewCompany ? 'Add Another Company' : 'Company Onboarding Wizard'}</h1>
-              <p className="text-body-sm text-light-on-surface-variant">Configure GST & invoice defaults in 2 minutes</p>
-            </div>
-          </div>
-          {(company || isNewCompany) && (
-            <button type="button" onClick={() => navigate('/dashboard')} className="text-label-md text-light-primary hover:underline">
-              {isNewCompany ? 'Cancel' : 'Skip to Dashboard'}
+    <div className="min-h-screen bg-gradient-to-b from-light-primary-container/40 via-light-surface to-light-surface px-4 py-10 sm:py-14">
+      <div className="max-w-lg mx-auto flex flex-col gap-6">
+        <div className="flex flex-col items-center text-center gap-3 relative">
+          {canLeave && (
+            <button type="button" onClick={() => navigate('/dashboard')} className="absolute right-0 top-0 text-label-md text-light-primary hover:underline">
+              {isNewCompany ? 'Cancel' : 'Back to dashboard'}
             </button>
           )}
+          <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-light-primary text-light-on-primary shadow-sm">
+            <ReceiptIndianRupee className="w-6 h-6" />
+          </span>
+          <div>
+            <h1 className="font-headline text-headline-md text-light-on-surface">{isNewCompany ? 'Add another company' : 'Set up your business'}</h1>
+            <p className="mt-1 text-body-md text-light-on-surface-variant">Just the basics. Takes under a minute, and you can change it anytime.</p>
+          </div>
         </div>
 
-        {/* Stepper */}
-        <div className="grid grid-cols-5 gap-2">
-          {steps.map((label, idx) => {
-            const num = idx + 1;
-            const active = step === num;
-            const done = step > num;
-            return (
-              <button
-                key={label}
-                type="button"
-                onClick={() => goToStep(num)}
-                className={`py-2 px-2 rounded-md border text-label-sm text-center transition-colors ${
-                  active
-                    ? 'bg-light-primary text-light-on-primary border-light-primary'
-                    : done
-                    ? 'bg-success-container text-on-success-container border-success-container'
-                    : 'bg-light-surface-container-lowest text-light-on-surface-variant border-light-outline-variant'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 flex flex-col gap-5">
-          {error && <div className="p-3 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
-
-          {step === 1 && (
-            <>
-              <h2 className="font-headline text-headline-md">Step 1 — Business profile</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1 sm:col-span-2">
-                  <span className="font-label text-label-md">Business Legal Name *</span>
-                  <input
-                    type="text"
-                    required
-                    value={form.legalName}
-                    onChange={(e) => {
-                      setForm({ ...form, legalName: e.target.value });
-                      if (error) setError('');
-                    }}
-                    placeholder="Kaveri Precision Engineering Pvt Ltd"
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Business Type</span>
-                  <select
-                    value={form.businessType}
-                    onChange={(e) => setForm({ ...form, businessType: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  >
-                    <option>Private Limited (Pvt Ltd)</option>
-                    <option>Sole Proprietorship</option>
-                    <option>Partnership / LLP</option>
-                    <option>Freelancer / Consultant</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Business Email</span>
-                  <input
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Phone Number</span>
-                  <input
-                    type="text"
-                    value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  />
-                </label>
-              </div>
-              <div className="flex justify-end">
-                <button type="button" onClick={() => goToStep(2)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
-                  Continue to Tax Details
-                </button>
-              </div>
-            </>
+        <form onSubmit={handleFinish} noValidate className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl shadow-sm p-6 sm:p-8 flex flex-col gap-5">
+          {error && (
+            <div role="alert" className="p-3 rounded-lg bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>
           )}
 
-          {step === 2 && (
-            <>
-              <h2 className="font-headline text-headline-md">Step 2 — Tax details</h2>
-              <fieldset className="flex flex-col gap-2">
-                <legend className="font-label text-label-md mb-1">GST registration</legend>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {GST_REG_OPTIONS.map(([value, label, hint]) => (
-                    <label
-                      key={value}
-                      className={`flex flex-col gap-0.5 p-3 rounded-md border cursor-pointer ${form.gstRegType === value ? 'border-light-primary bg-light-primary-container/40' : 'border-light-outline-variant'}`}
-                    >
-                      <span className="flex items-center gap-2 font-label text-label-md">
-                        <input
-                          type="radio"
-                          name="gstRegType"
-                          value={value}
-                          checked={form.gstRegType === value}
-                          onChange={() => setForm({ ...form, gstRegType: value })}
-                        />
-                        {label}
-                      </span>
-                      <span className="text-body-sm text-light-on-surface-variant">{hint}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {form.gstRegType !== 'UNREGISTERED' && (
-                  <label className="flex flex-col gap-1">
-                    <span className="font-label text-label-md">GSTIN</span>
-                    <input
-                      type="text"
-                      value={form.gstin}
-                      onChange={(e) => {
-                        const val = e.target.value.toUpperCase();
-                        const sc = val.length >= 2 && /^\d{2}/.test(val) ? val.slice(0, 2) : form.stateCode;
-                        setForm({ ...form, gstin: val, stateCode: sc });
-                      }}
-                      placeholder="27AABCK4512M1Z8"
-                      className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm"
-                    />
-                  </label>
-                )}
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">State of Registration</span>
-                  <select
-                    value={form.stateCode}
-                    onChange={(e) => setForm({ ...form, stateCode: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  >
-                    {INDIAN_STATES.map((s) => (
-                      <option key={s.code} value={s.code}>{s.name} ({s.code})</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 sm:col-span-2">
-                  <span className="font-label text-label-md">Registered Business Address</span>
-                  <input
-                    type="text"
-                    value={form.address}
-                    onChange={(e) => setForm({ ...form, address: e.target.value })}
-                    placeholder="Plot 42, MIDC Bhosari Industrial Area, Pune"
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  />
-                </label>
-              </div>
-              <div className="flex justify-between">
-                <button type="button" onClick={() => setStep(1)} className="h-10 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Back</button>
-                <button type="button" onClick={() => setStep(3)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">Continue</button>
-              </div>
-            </>
-          )}
+          <label className="flex flex-col gap-1.5">
+            <span className={labelCls}>Business name <span className="text-light-error">*</span></span>
+            <input
+              type="text"
+              autoFocus
+              value={form.legalName}
+              onChange={(e) => set({ legalName: e.target.value })}
+              placeholder="e.g. Sharma Traders Pvt Ltd"
+              className={inputCls}
+            />
+          </label>
 
-          {step === 3 && (
-            <>
-              <h2 className="font-headline text-headline-md">Step 3 — Business preferences</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Financial Year</span>
-                  <select
-                    value={form.financialYear}
-                    onChange={(e) => setForm({ ...form, financialYear: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
+          <div className="flex flex-col gap-1.5">
+            <span className={labelCls}>Is your business GST-registered? <span className="text-light-error">*</span></span>
+            <div role="radiogroup" className="grid grid-cols-2 gap-3">
+              {gstOptions.map(({ value, title, hint, icon: Icon }) => {
+                const active = gstChoice === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => chooseGst(value)}
+                    className={`relative text-left p-4 rounded-xl border-2 transition ${
+                      active
+                        ? 'border-light-primary bg-light-primary-container/40'
+                        : 'border-light-outline-variant hover:border-light-primary/50'
+                    }`}
                   >
-                    <option>FY 2025-26</option>
-                    <option>FY 2026-27</option>
-                    <option>FY 2024-25</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Invoice Prefix</span>
-                  <input
-                    type="text"
-                    value={form.invoicePrefix}
-                    onChange={(e) => setForm({ ...form, invoicePrefix: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Starting Invoice Number</span>
-                  <input
-                    type="number"
-                    value={form.nextInvoiceSeq}
-                    onChange={(e) => setForm({ ...form, nextInvoiceSeq: Number(e.target.value) })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Default Price Mode</span>
-                  <select
-                    value={form.priceMode}
-                    onChange={(e) => setForm({ ...form, priceMode: e.target.value })}
-                    className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface"
-                  >
-                    <option value="EXCLUSIVE">Tax Exclusive</option>
-                    <option value="INCLUSIVE">Tax Inclusive</option>
-                  </select>
-                </label>
-              </div>
-              <div className="flex justify-between">
-                <button type="button" onClick={() => setStep(2)} className="h-10 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Back</button>
-                <button type="button" onClick={() => setStep(4)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">Continue</button>
-              </div>
-            </>
-          )}
-
-          {step === 4 && (
-            <>
-              <h2 className="font-headline text-headline-md">Step 4 — Bank, UPI & Invoice Template</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Bank Name</span>
-                  <input type="text" value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} placeholder="HDFC Bank Ltd" className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">Account Number</span>
-                  <input type="text" value={form.bankAccountNo} onChange={(e) => setForm({ ...form, bankAccountNo: e.target.value })} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm" />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">IFSC Code</span>
-                  <input type="text" value={form.bankIfsc} onChange={(e) => setForm({ ...form, bankIfsc: e.target.value.toUpperCase() })} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface font-mono text-mono-sm" />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-md">UPI ID (for Payment QR)</span>
-                  <input type="text" value={form.upiId} onChange={(e) => setForm({ ...form, upiId: e.target.value })} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface" />
-                </label>
-              </div>
-              <div className="flex justify-between">
-                <button type="button" onClick={() => setStep(3)} className="h-10 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Back</button>
-                <button type="button" onClick={() => setStep(5)} className="h-10 px-5 rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">Review & Finish</button>
-              </div>
-            </>
-          )}
-
-          {step === 5 && (
-            <div className="text-center py-4 flex flex-col items-center gap-4">
-              <span className="w-12 h-12 rounded-full bg-success-container text-success flex items-center justify-center">
-                <CheckCircle2 className="w-6 h-6" />
-              </span>
-              <h2 className="font-headline text-headline-md">Ready to Launch {form.legalName || 'Your Workspace'}</h2>
-              <p className="text-body-md text-light-on-surface-variant max-w-md">
-                GSTIN: <span className="font-mono text-mono-sm">{form.gstin || 'Unregistered'}</span> · Series: <span className="font-mono text-mono-sm">{form.invoicePrefix}{form.nextInvoiceSeq}</span>
-              </p>
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setStep(4)} className="h-10 px-4 rounded-md border border-light-outline-variant font-label text-label-md">Back</button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleFinish}
-                  className="h-10 px-6 rounded-md bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg"
-                >
-                  {saving ? 'Saving Workspace...' : 'Save & Open Dashboard'}
-                </button>
-              </div>
+                    {active && <CheckCircle2 className="absolute top-3 right-3 w-5 h-5 text-light-primary" />}
+                    <Icon className={`w-5 h-5 mb-2 ${active ? 'text-light-primary' : 'text-light-on-surface-variant'}`} />
+                    <div className="font-label text-label-lg text-light-on-surface">{title}</div>
+                    <div className="text-body-sm text-light-on-surface-variant">{hint}</div>
+                  </button>
+                );
+              })}
             </div>
+          </div>
+
+          {!isRegistered && (
+            <p className="-mt-2 text-body-sm text-light-on-surface-variant">
+              Getting GST later? Switch to "With GST" and add your GSTIN anytime from Settings → Company profile.
+            </p>
           )}
+
+          {isRegistered && (
+            <label className="flex flex-col gap-1.5">
+              <span className={labelCls}>GSTIN <span className="font-normal text-light-on-surface-variant">(optional)</span></span>
+              <input
+                type="text"
+                maxLength={15}
+                value={form.gstin}
+                onChange={(e) => {
+                  const val = e.target.value.toUpperCase().replace(/\s/g, '');
+                  const sc = /^\d{2}/.test(val) ? val.slice(0, 2) : form.stateCode;
+                  set({ gstin: val, stateCode: sc });
+                }}
+                placeholder="27ABCDE1234F1Z5"
+                className={`${inputCls} font-mono tracking-wider uppercase`}
+              />
+              <span className="text-body-sm text-light-on-surface-variant">We fill in your state from the GSTIN.</span>
+            </label>
+          )}
+
+          <label className="flex flex-col gap-1.5">
+            <span className={labelCls}>State <span className="text-light-error">*</span></span>
+            <select value={form.stateCode} onChange={(e) => set({ stateCode: e.target.value })} className={inputCls}>
+              {INDIAN_STATES.map((s) => (
+                <option key={s.code} value={s.code}>{s.name} ({s.code})</option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-3 gap-3">
+              <label className="col-span-2 flex flex-col gap-1.5">
+                <span className={labelCls}>Address <span className="font-normal text-light-on-surface-variant">(optional)</span></span>
+                <input type="text" value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="12, MG Road, Pune" className={inputCls} />
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className={labelCls}>PIN code</span>
+                <input type="text" inputMode="numeric" maxLength={6} value={form.pincode} onChange={(e) => set({ pincode: e.target.value.replace(/\D/g, '') })} placeholder="411001" className={inputCls} />
+              </label>
+            </div>
+            <span className="text-body-sm text-light-on-surface-variant">Printed on your invoices.</span>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="h-12 mt-1 inline-flex items-center justify-center gap-2 rounded-xl bg-light-primary text-light-on-primary hover:bg-light-on-primary-container font-label text-label-lg shadow-sm transition disabled:opacity-60"
+          >
+            {saving ? 'Setting up your business...' : isNewCompany ? 'Create company' : 'Continue to dashboard'}
+            {!saving && <ArrowRight className="w-4 h-4" />}
+          </button>
+        </form>
+
+        <div className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-body-sm text-light-on-surface-variant">
+          {['Chart of accounts', 'GST rates', 'Invoice numbering', 'Invoice template'].map((t) => (
+            <span key={t} className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4 text-success" />{t} ready</span>
+          ))}
         </div>
+        <p className="text-center text-body-sm text-light-on-surface-variant -mt-3">Bank details and logo can be added later from your dashboard.</p>
       </div>
     </div>
   );

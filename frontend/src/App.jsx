@@ -1,9 +1,10 @@
 import React, { Suspense, lazy, useEffect } from 'react';
+import { needsOnboarding } from './utils/onboarding.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppShell } from './components/layout/AppShell.jsx';
-import { FeedbackHost } from './components/ui/feedback.jsx';
+import { FeedbackHost } from "./components/ui/feedback.jsx";
 
 // After a deploy, tabs that were already open still point at the old page files,
 // which no longer exist. Reload once to pick up the new version instead of failing.
@@ -82,6 +83,8 @@ function ProtectedApp({ children }) {
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'SUPER_ADMIN' && !company) return <Navigate to="/admin" replace />;
   if (!company) return <Navigate to="/onboarding" replace />;
+  // First open after payment: business basics must be filled before the app opens.
+  if (needsOnboarding(company) && user.role !== 'SUPER_ADMIN') return <Navigate to="/onboarding" replace />;
   return <AppShell>{children}</AppShell>;
 }
 

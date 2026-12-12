@@ -19,6 +19,7 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { SetupChecklist } from '../components/dashboard/SetupChecklist.jsx';
 
 export function DashboardPage() {
   const { company, subscription } = useAuth();
@@ -88,6 +89,7 @@ export function DashboardPage() {
         </div>
       </div>
 
+      <SetupChecklist company={company} hasInvoices={Boolean((data?.recentInvoices || []).length || kpis.finalizedInvoiceCount)} />
 
       {/* KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
