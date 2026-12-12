@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 
+const CONTACT_EMAIL = 'contact@techxsolutions.in';
+
 export function LegalPage({ type = 'privacy' }) {
   const [supportEmail, setSupportEmail] = useState('billing@techxsolutions.io');
   const [price, setPrice] = useState(1999);
@@ -23,7 +25,7 @@ export function LegalPage({ type = 'privacy' }) {
   const titles = {
     privacy: 'Privacy Policy',
     terms: 'Terms of Service',
-    refund: 'Cancellation & Refund Policy',
+    refund: 'Refund Policy',
   };
 
   return (
@@ -49,7 +51,7 @@ export function LegalPage({ type = 'privacy' }) {
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 sm:p-8 flex flex-col gap-4 leading-relaxed text-body-md text-light-on-surface-variant">
           <h1 className="font-headline text-headline-lg text-light-on-surface">{titles[type]}</h1>
-          <div className="text-body-sm text-light-outline">Effective Date: 01 December 2026 · TechX Invoice AI</div>
+          <div className="text-body-sm text-light-outline">Effective Date: {type === 'refund' ? '12 December 2026' : '01 December 2026'} · TechX Invoice AI</div>
 
           {type === 'privacy' && (
             <>
@@ -95,17 +97,95 @@ export function LegalPage({ type = 'privacy' }) {
 
           {type === 'refund' && (
             <>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">1. No refunds</h2>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">1. Introduction and scope</h2>
               <p>
-                All TechX plan purchases and AI credit top-ups are final. We do not offer refunds, full or partial, once a payment is confirmed. Please watch the product demo, view the sample invoice, or contact us for a walkthrough before you buy.
+                All payments made to Techxsolutions are final and non-refundable. This Refund Policy (&quot;Policy&quot;) applies to every subscription plan, AI credit top-up, add-on and other paid service of the TechX Invoice AI invoicing software-as-a-service platform (the &quot;Platform&quot;), whether bought on our website, in the app or through a sales invoice.
               </p>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. Payment problems</h2>
               <p>
-                If a payment failed but money was debited, or you were charged more than once for the same order, write to <strong className="text-light-on-surface">{supportEmail}</strong> with your Razorpay Payment ID (`pay_...`) and registered email address so we can look into it.
+                In this Policy, &quot;we&quot;, &quot;us&quot; and &quot;our&quot; mean Techxsolutions, Ahmedabad, Gujarat, India. &quot;You&quot; and &quot;Customer&quot; mean any person or business that registers for, buys or uses the Platform. This Policy forms part of our{' '}
+                <Link to="/terms" className="text-light-primary hover:underline">Terms of Service</Link> and should be read with them. By making a payment, you confirm that you have read, understood and accepted this Policy.
               </p>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">3. Cancellation</h2>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">2. No refund policy</h2>
+              <p>We do not offer refunds, whether full, partial or pro-rata, for any fees paid. This applies in every case, including when:</p>
+              <ol className="list-decimal pl-6 flex flex-col gap-1">
+                <li>You choose not to use the Platform after paying, or use it only partly.</li>
+                <li>You stop using the Platform before the end of your plan period.</li>
+                <li>You do not use the AI credits included in your plan or bought as a top-up.</li>
+                <li>Your account is suspended or terminated for breach of our Terms of Service, misuse, fraud or non-payment.</li>
+                <li>You no longer need the service, change your business, or move to another provider.</li>
+                <li>Features, pricing or plans change in line with our Terms of Service.</li>
+                <li>You bought the wrong plan, quantity or add-on.</li>
+              </ol>
               <p>
-                Plans do not auto-renew or charge you again without your action. You may stop using the service at any time; your plan stays active until its end date, and your historical reports remain exportable in read-only mode afterwards.
+                No credit, voucher or cash adjustment will be given in place of a refund, unless we choose to offer one in writing at our sole discretion. Such a goodwill gesture in one case does not create a right to it in any other case.
+              </p>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">3. No free trial, cancellation and plan changes</h2>
+              <p>
+                We do not offer any free trial, demo period or money-back guarantee. Please review the features, pricing and plan details on our website, and contact us with any questions, before you pay.
+              </p>
+              <ul className="list-disc pl-6 flex flex-col gap-1">
+                <li><strong className="text-light-on-surface">No free trial:</strong> TechX Invoice AI is offered on paid plans only. By paying, you confirm that you have checked that the Platform&apos;s features, invoice formats, GST settings and integrations meet your needs.</li>
+                <li><strong className="text-light-on-surface">No auto-renewal:</strong> Plans are prepaid for a fixed period and do not renew or charge you again without your action.</li>
+                <li><strong className="text-light-on-surface">Cancellation:</strong> You may stop using the Platform at any time. Your plan stays active until the end of the period already paid for, and no refund is due for the rest of that period.</li>
+                <li><strong className="text-light-on-surface">Plan changes:</strong> If you move to a different plan, the new price applies from the date of the change. No refund or cash adjustment is given for the earlier plan.</li>
+                <li><strong className="text-light-on-surface">Data after your plan ends:</strong> Please export your invoices, customer records and reports before your plan ends. We keep account data for 30 days after the plan ends, as set out in our{' '}
+                  <Link to="/privacy" className="text-light-primary hover:underline">Privacy Policy</Link>.</li>
+              </ul>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">4. Platform issues and support</h2>
+              <p>
+                If you face any problem with the Platform, we will provide support to fix it instead of a refund. Technical issues, bugs, downtime, slow performance or problems with features do not create a right to a refund.
+              </p>
+              <p>To get help:</p>
+              <ol className="list-decimal pl-6 flex flex-col gap-1">
+                <li>Raise a support ticket from the customer support section inside the Platform. Ticket generation is available 24 hours a day, 7 days a week. You may also write to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong>.</li>
+                <li>Give your registered email or account ID, a clear description of the problem, and screenshots or error messages if any.</li>
+                <li>Our support team works Monday to Friday, 10:00 AM to 6:30 PM IST, except public holidays. Tickets raised outside these hours are taken up on the next working day.</li>
+                <li>All support and communication is by email and in-platform tickets only. We do not provide phone support.</li>
+              </ol>
+              <p>
+                Support covers bugs, login and access issues, invoice generation and formatting problems, GST and tax setting help, data import and export, payment gateway or integration errors, and general guidance on using the Platform.
+              </p>
+              <p>
+                Resolution times depend on the nature of the issue. We do not guarantee that the Platform will be error-free or available without interruption. Problems caused by your own systems, internet connection, third-party services, incorrect data entered by you, or misuse are outside our responsibility, though we will still try to guide you.
+              </p>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">5. Duplicate payments, chargebacks and taxes</h2>
+              <p>The only case we will correct is a billing error made by us or our payment gateway.</p>
+              <ul className="list-disc pl-6 flex flex-col gap-1">
+                <li><strong className="text-light-on-surface">Duplicate or wrong charge:</strong> If a payment failed but money was debited, or you were charged twice for the same order, write to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong> within 7 days of the charge with your Razorpay Payment ID (pay_...) and registered email. After checking, we will reverse the extra amount to the original payment method. This is a correction of an error, not a refund.</li>
+                <li><strong className="text-light-on-surface">Chargebacks:</strong> Please contact us before raising a dispute or chargeback with your bank or card issuer. An unjustified chargeback is a breach of this Policy. We may suspend your account until it is resolved and recover the disputed amount plus any bank or gateway fees.</li>
+                <li><strong className="text-light-on-surface">Taxes:</strong> All fees are charged with applicable Goods and Services Tax (GST, currently {gst}%) and other taxes. Taxes paid are not refundable. GST invoices issued for a payment will not be cancelled because of a cancellation by you.</li>
+                <li><strong className="text-light-on-surface">Statutory rights:</strong> Nothing in this Policy limits any right you have that cannot be excluded under applicable Indian law, including the Consumer Protection Act, 2019, where it applies.</li>
+              </ul>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">6. Governing law and jurisdiction</h2>
+              <p>
+                This Policy is governed by the laws of India. The courts at Ahmedabad, Gujarat, India have exclusive jurisdiction over every dispute arising out of or relating to this Policy, any payment, or the use of the Platform.
+              </p>
+              <ol className="list-decimal pl-6 flex flex-col gap-1">
+                <li><strong className="text-light-on-surface">Amicable resolution first:</strong> Before taking any legal step, you agree to write to us at {CONTACT_EMAIL} with the details of your complaint. Both parties will try in good faith to settle it within 30 days.</li>
+                <li><strong className="text-light-on-surface">Arbitration:</strong> If not settled, the dispute may be referred to a sole arbitrator appointed by Techxsolutions under the Arbitration and Conciliation Act, 1996. The seat and venue of arbitration will be Ahmedabad, Gujarat, and the proceedings will be in English.</li>
+                <li><strong className="text-light-on-surface">Exclusive courts:</strong> Subject to the above, only the competent courts at Ahmedabad, Gujarat shall have jurisdiction. You agree not to file any claim in any other court, wherever you are located or wherever the payment was made.</li>
+              </ol>
+              <p>
+                Our total liability for any claim relating to the Platform shall not exceed the fees you actually paid to us in the 3 months before the claim arose.
+              </p>
+
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">7. Changes to this Policy and contact</h2>
+              <p>
+                We may update this Policy at any time by posting the new version on this page with a new effective date. Continued use of the Platform or any payment after an update means you accept the updated Policy.
+              </p>
+              <p>
+                <strong className="text-light-on-surface">Techxsolutions</strong><br />
+                Ahmedabad, Gujarat, India<br />
+                Email: {CONTACT_EMAIL}<br />
+                GSTIN: 24AAYFT1888M1Z4
+              </p>
+              <p>
+                All communication with us, including refund queries, billing issues, disputes and legal notices, must be made by email to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong>.
               </p>
             </>
           )}
