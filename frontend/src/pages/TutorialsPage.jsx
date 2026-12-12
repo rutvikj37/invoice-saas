@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Clock, Languages, PlayCircle, Video } from 'lucide-react';
+import { Clock, Languages, PlayCircle, Video, VolumeX } from 'lucide-react';
 import { TUTORIAL_MODULES, findTutorial } from '../utils/tutorials.js';
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -8,12 +8,36 @@ const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 function Player({ video }) {
   const ref = useRef(null);
   const [now, setNow] = useState(0);
+  const [mutedAuto, setMutedAuto] = useState(false);
+
+  // Start playing as soon as the page opens. Browsers allow sound only after the
+  // user has interacted with the site (e.g. clicked the sidebar link); otherwise
+  // fall back to muted playback and show a "tap for sound" button.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setMutedAuto(false);
+    el.muted = false;
+    el.play().catch(() => {
+      el.muted = true;
+      el.play().then(() => setMutedAuto(true)).catch(() => {});
+    });
+  }, [video.id]);
+
+  const unmute = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.muted = false;
+    el.play().catch(() => {});
+    setMutedAuto(false);
+  };
 
   const seek = (t) => {
     const el = ref.current;
     if (!el) return;
     el.currentTime = t;
-    el.play().catch(() => {});
+    if (mutedAuto) unmute();
+    else el.play().catch(() => {});
   };
 
   const chapters = video.chapters || [];
@@ -21,15 +45,25 @@ function Player({ video }) {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_260px] gap-4">
-      <div className="rounded-xl overflow-hidden bg-black">
+      <div className="relative rounded-xl overflow-hidden bg-black">
+        {mutedAuto && (
+          <button
+            type="button"
+            onClick={unmute}
+            className="absolute top-3 left-3 z-10 flex items-center gap-2 px-3 py-2 rounded-full bg-black/70 text-white text-label-lg font-label hover:bg-black/85"
+          >
+            <VolumeX className="w-4 h-4" /> Tap for sound
+          </button>
+        )}
         <video
           key={video.id}
           ref={ref}
           src={video.src}
           controls
           playsInline
-          preload="metadata"
+          preload="auto"
           onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
+          onVolumeChange={(e) => { if (!e.currentTarget.muted) setMutedAuto(false); }}
           className="w-full aspect-video"
         >
           {video.captions && <track kind="subtitles" src={video.captions} srcLang="hi" label={video.language || 'Subtitles'} default />}
