@@ -57,6 +57,7 @@ export function AppShell({ children }) {
   const searchInputRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   const notifRef = useRef(null);
   // Close the notifications popup on an outside click / tap, Escape, or when the page scrolls.
   useEffect(() => {
@@ -146,6 +147,8 @@ export function AppShell({ children }) {
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  // The popup lists what is new; read notifications stay reachable under "Show earlier".
+  const visibleNotifications = showEarlier ? notifications : notifications.filter((n) => !n.is_read);
 
   const markAllRead = async () => {
     await apiRequest('/workspace/notifications/all/read', { method: 'POST' }).catch(() => {});
@@ -659,7 +662,10 @@ export function AppShell({ children }) {
             <div className="relative" ref={notifRef}>
               <button
                 type="button"
-                onClick={() => setNotifOpen((o) => !o)}
+                onClick={() => {
+                  setShowEarlier(false);
+                  setNotifOpen((o) => !o);
+                }}
                 className="relative inline-flex items-center justify-center w-9 h-9 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant hover:bg-light-surface-container"
                 aria-label="Notifications"
               >
@@ -675,15 +681,19 @@ export function AppShell({ children }) {
                 <div className="absolute right-0 top-11 w-80 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50">
                   <div className="flex items-center justify-between pb-2 border-b border-light-outline-variant">
                     <span className="font-title text-title-md">Notifications</span>
-                    <button type="button" onClick={markAllRead} className="font-label text-label-sm text-light-primary hover:underline">
-                      Mark all read
-                    </button>
+                    {unreadCount > 0 && (
+                      <button type="button" onClick={markAllRead} className="font-label text-label-sm text-light-primary hover:underline">
+                        Mark all read
+                      </button>
+                    )}
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-light-outline-variant">
-                    {notifications.length === 0 ? (
-                      <p className="py-4 text-body-sm text-light-on-surface-variant text-center">No notifications</p>
+                    {visibleNotifications.length === 0 ? (
+                      <p className="py-4 text-body-sm text-light-on-surface-variant text-center">
+                        {notifications.length ? "You're all caught up" : 'No notifications'}
+                      </p>
                     ) : (
-                      notifications.slice(0, 8).map((n) => (
+                      visibleNotifications.slice(0, showEarlier ? 30 : 8).map((n) => (
                         <div
                           key={n.id}
                           onClick={() => {
@@ -704,6 +714,15 @@ export function AppShell({ children }) {
                       ))
                     )}
                   </div>
+                  {notifications.length > visibleNotifications.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEarlier(true)}
+                      className="w-full pt-2 mt-1 border-t border-light-outline-variant font-label text-label-sm text-light-primary hover:underline"
+                    >
+                      Show earlier
+                    </button>
+                  )}
                 </div>
               )}
             </div>
