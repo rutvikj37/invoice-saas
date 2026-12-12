@@ -5,6 +5,8 @@ import { calculateInvoiceTotals, getStateName, round2 } from '../services/gstEng
 import { formatDocNumber } from '../services/docTypes.js';
 import { logAudit } from '../services/auditService.js';
 import { applyReturnToBill } from '../services/purchaseBillService.js';
+import { resolveBranch } from '../services/branchService.js';
+import { moveBranchStockLines } from '../services/branchStockService.js';
 
 /**
  * Purchase returns (debit note to vendor): goods sent back to a supplier.
@@ -24,7 +26,8 @@ function ymd(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
-async function moveStock(conn, companyId, lines, direction) {
+async function moveStock(conn, companyId, lines, direction, branchId = null) {
+  await moveBranchStockLines(conn, companyId, branchId, lines, direction);
   for (const l of lines) {
     const itemId = l.itemId ?? l.item_id;
     if (!itemId) continue;
@@ -147,6 +150,8 @@ router.post('/', async (req, res, next) => {
     });
     const returnDate = ymd(req.body.returnDate) || new Date().toISOString().slice(0, 10);
 
+    // Goods go back from the branch that bought them (the bill's), else the branch being worked in.
+    const branchId = bill?.branch_id || (await resolveBranch(req))?.id || null;
     const created = await withTransaction(async (conn) => {
       const [cRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [req.company.id]);
       const fresh = cRows[0];
@@ -169,7 +174,8 @@ router.post('/', async (req, res, next) => {
           [ins.insertId, l.itemId || null, l.itemName, l.hsnSac || null, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
         );
       }
-      await moveStock(conn, req.company.id, calc.items, -1);
+      await conn.execute(`UPDATE purchase_returns SET branch_id = ? WHERE id = ?`, [branchId, ins.insertId]);
+      await moveStock(conn, req.company.id, calc.items, -1, branchId);
       await applyReturnToBill(conn, req.company.id, bill?.id, calc.grandTotal, 1);
       await conn.execute(`UPDATE companies SET next_pr_seq = next_pr_seq + 1 WHERE id = ?`, [req.company.id]);
       return { id: ins.insertId, returnNumber };
@@ -199,7 +205,7 @@ router.post('/:id/cancel', async (req, res, next) => {
       const pr = rows[0];
       if (pr.status === 'CANCELLED') return pr;
       const [lines] = await conn.execute(`SELECT item_id, qty FROM purchase_return_items WHERE return_id = ?`, [pr.id]);
-      await moveStock(conn, req.company.id, lines, +1);
+      await moveStock(conn, req.company.id, lines, +1, pr.branch_id);
       await applyReturnToBill(conn, req.company.id, pr.bill_id, pr.grand_total, -1);
       await conn.execute(`UPDATE purchase_returns SET status = 'CANCELLED' WHERE id = ?`, [pr.id]);
       return pr;

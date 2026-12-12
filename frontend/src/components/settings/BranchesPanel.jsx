@@ -8,6 +8,8 @@ import { refreshBranches } from '../../utils/branches.js';
 const EMPTY = {
   name: '', code: '', address: '', address_line2: '', city: '', pincode: '', state_code: '', gstin: '',
   phone: '', email: '', bank_name: '', bank_branch: '', bank_account_no: '', bank_ifsc: '', upi_id: '',
+  invoice_terms: '', quotation_terms: '', invoice_template: '', default_payment_terms: '', sender_name: '',
+  approval_limit: '', discount_limit_pct: '',
 };
 
 function BranchForm({ company, initial, onCancel, onSaved, fieldCls, labelCls }) {
@@ -26,6 +28,7 @@ function BranchForm({ company, initial, onCancel, onSaved, fieldCls, labelCls })
     try {
       const body = {};
       for (const k of Object.keys(EMPTY)) body[k] = form[k] ?? '';
+      for (const k of ['approval_limit', 'discount_limit_pct']) body[k] = form[k] === '' || form[k] === null ? 0 : Number(form[k]);
       body.code = String(body.code || '').toUpperCase();
       const res = isEdit
         ? await apiRequest(`/company/branches/${initial.id}`, { method: 'PUT', body })
@@ -124,6 +127,45 @@ function BranchForm({ company, initial, onCancel, onSaved, fieldCls, labelCls })
         {field('upi_id', 'UPI ID')}
       </div>
 
+      {!isHo && (
+        <>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-light-outline pt-1">Documents (optional)</div>
+          <p className="text-[12px] text-light-outline -mt-2">Leave empty to use the company's settings on this branch's documents.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <label className="flex flex-col gap-1.5">
+              <span className={labelCls}>Invoice template</span>
+              <select value={form.invoice_template || ''} onChange={set('invoice_template')} className={fieldCls}>
+                <option value="">Company default</option>
+                <option value="MODERN">Modern</option>
+                <option value="CLASSIC">Classic</option>
+                <option value="COMPACT">Compact</option>
+              </select>
+            </label>
+            {field('default_payment_terms', 'Payment terms', { placeholder: 'e.g. Net 30 Days', maxLength: 60 })}
+            {field('sender_name', 'Email sender name', { placeholder: 'e.g. Acme Pune', maxLength: 120 })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="flex flex-col gap-1.5">
+              <span className={labelCls}>Invoice terms</span>
+              <textarea rows={3} value={form.invoice_terms || ''} onChange={set('invoice_terms')} className={`${fieldCls} h-auto py-2`} />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className={labelCls}>Quotation terms</span>
+              <textarea rows={3} value={form.quotation_terms || ''} onChange={set('quotation_terms')} className={`${fieldCls} h-auto py-2`} />
+            </label>
+          </div>
+        </>
+      )}
+
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-light-outline pt-1">Approvals</div>
+      <p className="text-[12px] text-light-outline -mt-2">
+        When an accountant or staff member finalizes an invoice above these limits, it waits for an owner, admin or branch manager to approve it. 0 = no limit.
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {field('approval_limit', 'Invoice amount above (₹)', { type: 'number', min: 0, step: 'any', inputMode: 'decimal' })}
+        {field('discount_limit_pct', 'Discount above (%)', { type: 'number', min: 0, max: 100, step: 'any', inputMode: 'decimal' })}
+      </div>
+
       <div className="flex justify-end gap-2 pt-1">
         <button type="button" onClick={onCancel} className="h-9 px-4 rounded-lg border border-light-outline-variant text-[13px] font-medium">Cancel</button>
         <button type="submit" disabled={saving} className="h-9 px-4 rounded-lg bg-brand-crimson text-white text-[13px] font-semibold disabled:opacity-60">
@@ -138,11 +180,13 @@ export function BranchesPanel({ company, fieldCls, labelCls }) {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null); // null | {} (new) | branch
+  const [limit, setLimit] = useState(0); // branches allowed by the plan, 0 = unlimited
 
   const load = async () => {
     try {
       const res = await apiRequest('/company/branches');
       setBranches(res.branches || []);
+      setLimit(Number(res.limit || 0));
     } catch (err) {
       loadError(err);
     } finally {
@@ -205,6 +249,11 @@ export function BranchesPanel({ company, fieldCls, labelCls }) {
             <p className="text-[12.5px] text-light-outline mt-0.5 max-w-xl">
               Run several shops, offices or warehouses under one company. Customers and items are shared; each branch has its own address, GSTIN, bank account and invoice numbers.
             </p>
+            {limit > 0 && (
+              <p className={`text-[12px] mt-1 ${branches.length >= limit ? 'text-amber-700' : 'text-light-outline'}`}>
+                {branches.length} of {limit} branch{limit === 1 ? '' : 'es'} on your plan{branches.length >= limit ? ' — upgrade in Billing to add more.' : '.'}
+              </p>
+            )}
           </div>
           {!editing && (
             <button

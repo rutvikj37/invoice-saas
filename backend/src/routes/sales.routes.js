@@ -31,6 +31,7 @@ import {
 import { FREQUENCIES, generateFromSchedule, runDueSchedules } from '../services/recurringService.js';
 import { releaseAllocations } from '../services/settlementService.js';
 import { branchFilter, companyForBranch, getBranch, resolveBranch } from '../services/branchService.js';
+import { approvalReason, canApprove, clearApproval, markApproved, requestApproval } from '../services/approvalService.js';
 
 const router = Router();
 
@@ -339,6 +340,26 @@ router.post('/recurring/run-due', requirePermission('recurring.manage'), async (
 });
 
 // ----------------------------- Documents ----------------------------------
+/** Invoices waiting for approval in the caller's branches. */
+router.get('/approvals/pending', async (req, res, next) => {
+  try {
+    const bf = await branchFilter(req, 'si');
+    const rows = await query(
+      `SELECT si.id, si.invoice_number, si.invoice_date, si.doc_type, si.grand_total, si.branch_id, si.approval_reason, si.approval_requested_at,
+              p.name AS party_name, u.full_name AS requested_by_name, b.name AS branch_name
+       FROM sales_invoices si JOIN parties p ON p.id = si.party_id
+       LEFT JOIN users u ON u.id = si.approval_requested_by
+       LEFT JOIN branches b ON b.id = si.branch_id
+       WHERE si.company_id = ? AND si.status = 'DRAFT' AND si.approval_status = 'PENDING'${bf.sql}
+       ORDER BY si.approval_requested_at DESC LIMIT 200`,
+      [req.company.id, ...bf.params]
+    );
+    res.json({ pending: rows, canApprove: canApprove(req) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/', async (req, res, next) => {
   try {
     const { docType, status, paymentStatus, partyId, search, from, to } = req.query;
@@ -539,8 +560,14 @@ router.post('/', requirePermission('sales.write'), async (req, res, next) => {
     const company = await companyForBranch(req.company, await resolveBranch(req));
     const prep = await prepareSalesDocument(company, req.body);
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const hold = approvalReason(req, company, prep);
+    if (hold) prep.status = 'DRAFT';
     const created = await withTransaction((conn) => insertSalesDocument(conn, company, prep, req.user.id));
     const invoice = await afterSave(req, created, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_SAVED');
+    if (hold) {
+      await requestApproval(req, created.invoiceId, created.invoiceNumber, hold, company.__branch);
+      return res.status(202).json({ invoice: { ...invoice, approval_status: 'PENDING', approval_reason: hold }, approval: { pending: true, reason: hold } });
+    }
     res.status(201).json({ invoice });
   } catch (err) {
     next(err);
@@ -561,15 +588,25 @@ router.put('/:id', requirePermission('sales.write'), async (req, res, next) => {
     const company = await companyForBranch(req.company, (await getBranch(req.company.id, existing.branch_id)) || (await resolveBranch(req, null)));
     const prep = await prepareSalesDocument(company, { ...req.body, docType: req.body.docType || existing.doc_type }, { excludeInvoiceId: existing.id });
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const hold = approvalReason(req, company, prep);
+    if (hold) prep.status = 'DRAFT';
     const saved = await withTransaction((conn) => updateSalesDocument(conn, company, existing, prep, req.user.id));
     const invoice = await afterSave(req, saved, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_UPDATED');
+    if (hold) {
+      await requestApproval(req, existing.id, saved.invoiceNumber, hold, company.__branch);
+      return res.status(202).json({ invoice: { ...invoice, approval_status: 'PENDING', approval_reason: hold }, approval: { pending: true, reason: hold } });
+    }
+    if (prep.status === 'FINALIZED' && existing.approval_status === 'PENDING') await markApproved(req, existing.id);
+    else if (prep.status !== 'FINALIZED') await clearApproval(req.company.id, existing.id);
     res.json({ invoice });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/:id/finalize', requirePermission('sales.write'), async (req, res, next) => {
+router.post('/:id/finalize', requirePermission('sales.write'), (req, res, next) => finalizeHandler(req, res, next));
+
+async function finalizeHandler(req, res, next) {
   try {
     const doc = await loadRenderableInvoice({ id: req.params.id, companyId: req.company.id });
     if (!doc) return res.status(404).json({ error: 'Invoice not found.' });
@@ -582,9 +619,57 @@ router.post('/:id/finalize', requirePermission('sales.write'), async (req, res, 
       { excludeInvoiceId: doc.invoice.id }
     );
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    const hold = approvalReason(req, company, prep);
+    if (hold) {
+      if (doc.invoice.approval_status !== 'PENDING') await requestApproval(req, doc.invoice.id, doc.invoice.invoice_number, hold, company.__branch);
+      return res.status(202).json({ invoice: { ...doc.invoice, approval_status: 'PENDING', approval_reason: hold }, approval: { pending: true, reason: hold } });
+    }
     const saved = await withTransaction((conn) => updateSalesDocument(conn, company, doc.invoice, prep, req.user.id));
+    if (doc.invoice.approval_status === 'PENDING') await markApproved(req, doc.invoice.id, req.body?.note);
     const invoice = await afterSave(req, saved, prep, 'INVOICE_FINALIZED');
     res.json({ invoice });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Approver finalizes an invoice that was waiting for approval. */
+router.post('/:id/approve', requirePermission('sales.approve'), async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT id, status, approval_status FROM sales_invoices WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Invoice not found.' });
+    if (rows[0].status !== 'DRAFT' || rows[0].approval_status !== 'PENDING') {
+      return res.status(409).json({ error: 'This invoice is not waiting for approval.' });
+    }
+    // Same path as finalize; the approver's own role lets it through.
+    return finalizeHandler(req, res, next);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/reject', requirePermission('sales.approve'), async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT id, invoice_number, status, approval_status, approval_requested_by FROM sales_invoices WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Invoice not found.' });
+    const inv = rows[0];
+    if (inv.status !== 'DRAFT' || inv.approval_status !== 'PENDING') return res.status(409).json({ error: 'This invoice is not waiting for approval.' });
+    const note = String(req.body?.note || '').trim().slice(0, 255);
+    if (!note) return res.status(400).json({ error: 'Say why it was rejected, so the sender knows what to change.' });
+    await query(
+      `UPDATE sales_invoices SET approval_status = 'REJECTED', approved_by = ?, approved_at = NOW(), approval_note = ? WHERE id = ?`,
+      [req.user.id, note, inv.id]
+    );
+    await logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'SALES_INVOICE', entityId: String(inv.id), action: 'INVOICE_APPROVAL_REJECTED', details: { invoiceNumber: inv.invoice_number, note } });
+    await createNotification({
+      companyId: req.company.id,
+      userId: inv.approval_requested_by,
+      category: 'SYSTEM',
+      title: `${inv.invoice_number} was not approved`,
+      message: `${req.user.full_name || 'An approver'}: ${note}`,
+      linkPath: `/sales/${inv.id}`,
+    });
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
@@ -622,7 +707,7 @@ router.post('/:id/cancel', requirePermission('sales.cancel'), async (req, res, n
       }
       if (inv.status === 'FINALIZED') {
         const [lines] = await conn.execute(`SELECT item_id, qty FROM sales_invoice_items WHERE invoice_id = ?`, [inv.id]);
-        await applyStock(conn, req.company.id, inv.doc_type, lines, +1, { returnsStock: Boolean(inv.returns_stock) });
+        await applyStock(conn, req.company.id, inv.doc_type, lines, +1, { returnsStock: Boolean(inv.returns_stock), branchId: inv.branch_id });
         if (inv.doc_type === 'CREDIT_NOTE') {
           if (inv.against_invoice_id) await applyCreditToInvoice(conn, req.company.id, inv.against_invoice_id, inv.grand_total, -1);
           else await releaseUnlinkedCreditNote(conn, req.company.id, inv.id);
@@ -716,9 +801,14 @@ router.post('/:id/send-email', requirePermission('sales.write'), async (req, res
     const attachPdf = req.body.attachPdf !== undefined ? Boolean(req.body.attachPdf) : req.company.email_attach_pdf !== 0;
     const pdfBuffer = attachPdf ? await renderInvoicePdf(doc) : null;
     const shareUrl = `${env.clientUrl}/preview/${invoice.public_token}`;
+    // A branch can send under its own name and take replies at its own email.
+    const br = invoice.branch_id ? await getBranch(req.company.id, invoice.branch_id) : null;
+    const mailCompany = br && !Number(br.is_default)
+      ? { ...req.company, sender_name: br.sender_name || null, email: br.email || req.company.email }
+      : req.company;
     const result = await sendInvoiceEmail({
       to,
-      company: req.company,
+      company: mailCompany,
       invoice,
       shareUrl,
       customMessage: req.body.message || '',

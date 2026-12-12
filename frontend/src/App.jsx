@@ -59,6 +59,7 @@ const PurchaseOrdersPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.js
 const PurchaseReturnsPage = lazyNamed(() => import('./pages/PurchaseReturnsPage.jsx'), 'PurchaseReturnsPage');
 const ItemMastersPage = lazyNamed(() => import('./pages/ItemMastersPage.jsx'), 'ItemMastersPage');
 const StockAdjustmentsPage = lazyNamed(() => import('./pages/StockAdjustmentsPage.jsx'), 'StockAdjustmentsPage');
+const StockTransfersPage = lazyNamed(() => import('./pages/StockTransfersPage.jsx'), 'StockTransfersPage');
 const CustomFieldsPage = lazyNamed(() => import('./pages/CustomFieldsPage.jsx'), 'CustomFieldsPage');
 const AccountsPage = lazyNamed(() => import('./pages/AccountsPage.jsx'), 'AccountsPage');
 const BalanceSheetPage = lazyNamed(() => import('./pages/BalanceSheetPage.jsx'), 'BalanceSheetPage');
@@ -162,6 +163,7 @@ export default function App() {
           <Route path="/purchases/returns" element={<ProtectedApp><PurchaseReturnsPage /></ProtectedApp>} />
           <Route path="/items/masters" element={<ProtectedApp><ItemMastersPage /></ProtectedApp>} />
           <Route path="/items/adjustments" element={<ProtectedApp><StockAdjustmentsPage /></ProtectedApp>} />
+          <Route path="/items/transfers" element={<ProtectedApp><StockTransfersPage /></ProtectedApp>} />
           <Route path="/settings/custom-fields" element={<ProtectedApp><CustomFieldsPage /></ProtectedApp>} />
           <Route path="/accounts" element={<ProtectedApp><AccountsPage /></ProtectedApp>} />
           <Route path="/accounts/balance-sheet" element={<ProtectedApp><BalanceSheetPage /></ProtectedApp>} />

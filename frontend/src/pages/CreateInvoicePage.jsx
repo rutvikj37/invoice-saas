@@ -479,7 +479,7 @@ export function CreateInvoicePage() {
           currencyCode,
           exchangeRate,
           receiptPaymentMode,
-          templateStyle: pdfSettingsOverride?.template || company?.invoice_template || 'MODERN',
+          templateStyle: pdfSettingsOverride?.template || (currentBranch && !Number(currentBranch.is_default) && currentBranch.invoice_template) || company?.invoice_template || 'MODERN',
           pdfSettingsJson: pdfSettingsOverride,
           returnsStock: docType === 'CREDIT_NOTE' && returnsStock,
           againstInvoiceId: ['CREDIT_NOTE', 'DEBIT_NOTE'].includes(docType) && againstInvoiceId ? Number(againstInvoiceId) : null,
@@ -492,6 +492,7 @@ export function CreateInvoicePage() {
       }
       clearLocalDraft();
       markClean();
+      if (res.approval?.pending) toast(`Saved as draft and sent for approval. ${res.approval.reason}`);
       navigate(`/sales/${res.invoice.id}`);
     } catch (err) {
       setError(err.message);

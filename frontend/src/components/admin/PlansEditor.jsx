@@ -28,7 +28,7 @@ export function PlansEditor({ plans, gstRate = 18, onChange }) {
         <table className="w-full text-left border-collapse text-body-sm">
           <thead className="bg-light-surface-container">
             <tr>
-              {['', 'Name', 'Months', 'Days', 'Price (₹)', 'AI credits', 'Customer pays', 'On', ''].map((h, i) => (
+              {['', 'Name', 'Months', 'Days', 'Price (₹)', 'AI credits', 'Branches', 'Customer pays', 'On', ''].map((h, i) => (
                 <th key={i} className="px-2.5 py-2 font-label text-label-md text-light-on-surface-variant whitespace-nowrap">{h}</th>
               ))}
             </tr>
@@ -53,6 +53,7 @@ export function PlansEditor({ plans, gstRate = 18, onChange }) {
                   <td className="px-2.5 py-2 w-24"><input aria-label="Days" type="number" min="1" value={p.days} onChange={(e) => update(idx, { days: Number(e.target.value) })} className={cell} /></td>
                   <td className="px-2.5 py-2 w-28"><input aria-label="Price before GST" type="number" min="1" value={p.priceInr} onChange={(e) => update(idx, { priceInr: Number(e.target.value) })} className={cell} /></td>
                   <td className="px-2.5 py-2 w-24"><input aria-label="AI credits" type="number" min="0" value={p.aiCredits} onChange={(e) => update(idx, { aiCredits: Number(e.target.value) })} className={cell} /></td>
+                  <td className="px-2.5 py-2 w-24"><input aria-label="Branches allowed (0 = unlimited)" title="Branches allowed, head office included. 0 = unlimited." type="number" min="0" value={p.maxBranches ?? 0} onChange={(e) => update(idx, { maxBranches: Number(e.target.value) })} className={cell} /></td>
                   <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
                     {formatINR(total)}
                     <div className="text-label-sm text-light-on-surface-variant">{formatINR(price / Math.max(1, p.months))}/mo{save > 0 ? ` · save ${save}%` : ''}</div>

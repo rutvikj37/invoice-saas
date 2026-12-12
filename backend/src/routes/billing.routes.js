@@ -175,6 +175,8 @@ export function normalizePlans(raw, { strict = false } = {}) {
       days: Math.min(1900, Math.max(1, days)),
       priceInr,
       aiCredits: Math.max(0, Math.round(Number(item?.aiCredits ?? item?.ai_credits ?? 0))),
+      // Branches a company on this plan may have, head office included (0 = unlimited).
+      maxBranches: Math.max(0, Math.min(999, Math.round(Number(item?.maxBranches ?? item?.max_branches ?? 0)) || 0)),
       enabled: item?.enabled !== false && item?.enabled !== 0,
       popular: Boolean(item?.popular),
     });
@@ -208,6 +210,7 @@ function decoratePlan(p, gstPct, refPerMonth, refMonths) {
       'Quotations, Credit & Debit Notes',
       'Purchase Management & Inventory Tracking',
       `${p.aiCredits} AI Bill Scan Credits (1 image = 1 credit)`,
+      p.maxBranches ? (p.maxBranches === 1 ? 'Single location' : `Up to ${p.maxBranches} branches`) : 'Unlimited branches',
       'GSTR-1 Preparation, PDF & Excel/CSV Reports',
       'Free migration from Tally & other software',
       'Cloud Access on Mobile & Desktop + Auto Backup',

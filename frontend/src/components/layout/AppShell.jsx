@@ -297,6 +297,7 @@ export function AppShell({ children }) {
               <NavLink to="/items" end className={subLinkClass}>Products & Stock</NavLink>
               <NavLink to="/services" className={subLinkClass}>Services</NavLink>
               <NavLink to="/items/adjustments" className={subLinkClass}>Stock Adjustments</NavLink>
+              <NavLink to="/items/transfers" className={subLinkClass}>Stock Transfers</NavLink>
               <NavLink to="/items/masters" className={subLinkClass}>Groups, Categories & Units</NavLink>
             </div>
           )}

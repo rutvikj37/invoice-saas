@@ -35,6 +35,7 @@ export function activeCreditsRemaining(sub, now = new Date()) {
 
 import { releaseAllocations } from '../services/settlementService.js';
 import { branchFilter, branchScope, companyForBranch, guardDocs, resolveBranch } from '../services/branchService.js';
+import { moveBranchStock } from '../services/branchStockService.js';
 const router = Router();
 
 // Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
@@ -205,6 +206,7 @@ router.delete('/bills/:id', async (req, res, next) => {
               `UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
               [it.qty, it.item_id, req.company.id]
             );
+            await moveBranchStock(conn, req.company.id, bill.branch_id, it.item_id, -Number(it.qty || 0));
           }
         }
       }

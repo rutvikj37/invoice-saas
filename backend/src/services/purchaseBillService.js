@@ -1,5 +1,6 @@
 import { round2 } from './gstEngine.js';
 import { advanceSeries as bumpSeries, lockedNumbering, stampBranch } from './branchService.js';
+import { moveBranchStock } from './branchStockService.js';
 
 /**
  * Inserts an approved/draft purchase bill with its lines inside an open transaction,
@@ -60,6 +61,7 @@ export async function insertPurchaseBill(conn, company, {
         `UPDATE items SET stock_qty = stock_qty + ? WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
         [l.qty, l.itemId, company.id]
       );
+      await moveBranchStock(conn, company.id, company.__branch?.id || null, l.itemId, Number(l.qty || 0));
     }
   }
   if (externalRef || importSource || billRef) {

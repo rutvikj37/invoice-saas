@@ -69,31 +69,51 @@ export async function ensureDefaultAccounts(companyId) {
   return query(`SELECT * FROM ledger_accounts WHERE company_id = ? ORDER BY FIELD(kind, 'CASH','BANK','CAPITAL','LOAN','FIXED_ASSET','OTHER_ASSET','OTHER_LIABILITY','DUTIES_TAXES'), is_default DESC, id`, [companyId]);
 }
 
-/** SQL expression giving the cash/bank account a payment or expense went through. */
-function moneyAccountSql(alias, cashId, bankId) {
-  return `COALESCE(${alias}.account_id, CASE WHEN UPPER(${alias}.payment_mode) = 'CASH' THEN ${Number(cashId)} ELSE ${Number(bankId)} END)`;
+/**
+ * SQL expression giving the cash/bank account a payment or expense went through:
+ * the account picked on it, else its branch's own cash / bank account (the first
+ * active one of that kind assigned to the branch), else the company default.
+ */
+function moneyAccountSql(alias, d) {
+  const pick = (kind, fallback) => {
+    const cases = [...d.byBranch.entries()].filter(([, v]) => v[kind]).map(([bid, v]) => `WHEN ${Number(bid)} THEN ${Number(v[kind])}`);
+    return cases.length ? `CASE ${alias}.branch_id ${cases.join(' ')} ELSE ${Number(fallback)} END` : String(Number(fallback));
+  };
+  return `COALESCE(${alias}.account_id, CASE WHEN UPPER(${alias}.payment_mode) = 'CASH' THEN ${pick('cash', d.cash.id)} ELSE ${pick('bank', d.bank.id)} END)`;
 }
 
 async function defaults(companyId) {
   const accounts = await ensureDefaultAccounts(companyId);
-  const def = (k) => accounts.find((a) => a.kind === k && a.is_default) || accounts.find((a) => a.kind === k);
-  return { accounts, cash: def('CASH'), bank: def('BANK'), capital: def('CAPITAL'), taxes: def('DUTIES_TAXES') };
+  const def = (k) => accounts.find((a) => a.kind === k && a.is_default) || accounts.find((a) => a.kind === k && !a.branch_id) || accounts.find((a) => a.kind === k);
+  // Each branch's own cash / bank account (lowest id first), used when a payment names none.
+  // The head office keeps using the company's default accounts.
+  const [ho] = await query(`SELECT id FROM branches WHERE company_id = ? AND is_default = 1 LIMIT 1`, [companyId]).catch(() => []);
+  const byBranch = new Map();
+  for (const a of [...accounts].sort((x, y) => x.id - y.id)) {
+    if (!a.branch_id || (ho && Number(a.branch_id) === Number(ho.id)) || !Number(a.active ?? 1) || (a.kind !== 'CASH' && a.kind !== 'BANK')) continue;
+    const slot = byBranch.get(Number(a.branch_id)) || {};
+    const key = a.kind === 'CASH' ? 'cash' : 'bank';
+    if (!slot[key]) slot[key] = a.id;
+    byBranch.set(Number(a.branch_id), slot);
+  }
+  return { accounts, cash: def('CASH'), bank: def('BANK'), capital: def('CAPITAL'), taxes: def('DUTIES_TAXES'), byBranch };
 }
 
 /** Balance of every account on `asOf` (inclusive). Asset accounts: debit balance; liabilities: credit balance. */
 export async function accountBalances(companyId, asOf) {
-  const { accounts, cash, bank } = await defaults(companyId);
+  const d = await defaults(companyId);
+  const { accounts } = d;
   const flows = new Map(accounts.map((a) => [a.id, 0]));
   const add = (id, v) => flows.set(Number(id), round2((flows.get(Number(id)) || 0) + n(v)));
 
   const pay = await query(
-    `SELECT ${moneyAccountSql('p', cash.id, bank.id)} AS acc, SUM(CASE WHEN p.direction = 'INCOMING' THEN p.amount ELSE -p.amount END) AS net
+    `SELECT ${moneyAccountSql('p', d)} AS acc, SUM(CASE WHEN p.direction = 'INCOMING' THEN p.amount ELSE -p.amount END) AS net
      FROM payments p WHERE p.company_id = ? AND p.payment_date <= ? GROUP BY acc`,
     [companyId, asOf]
   );
   for (const r of pay) add(r.acc, r.net);
   const exp = await query(
-    `SELECT ${moneyAccountSql('e', cash.id, bank.id)} AS acc, SUM(COALESCE(e.net_payable, e.total_amount - e.tds_amount)) AS out_amt
+    `SELECT ${moneyAccountSql('e', d)} AS acc, SUM(COALESCE(e.net_payable, e.total_amount - e.tds_amount)) AS out_amt
      FROM expenses e WHERE e.company_id = ? AND e.expense_date <= ? GROUP BY acc`,
     [companyId, asOf]
   );
@@ -365,7 +385,8 @@ export async function trialBalance(companyId, asOf) {
 
 /** Cash / bank book for one account: opening, every movement in the range, closing. */
 export async function accountStatement(companyId, accountId, from, to) {
-  const { accounts, cash, bank } = await defaults(companyId);
+  const d = await defaults(companyId);
+  const { accounts } = d;
   const acc = accounts.find((a) => Number(a.id) === Number(accountId));
   if (!acc) throw Object.assign(new Error('Account not found.'), { status: 404 });
   const openingRow = (await accountBalances(companyId, prevDay(from))).find((a) => a.id === acc.id);
@@ -375,7 +396,7 @@ export async function accountStatement(companyId, accountId, from, to) {
     const pays = await query(
       `SELECT p.id, p.payment_date AS d, p.direction, p.amount, p.payment_mode, p.reference_no, pt.name AS party
        FROM payments p JOIN parties pt ON pt.id = p.party_id
-       WHERE p.company_id = ? AND p.payment_date BETWEEN ? AND ? AND ${moneyAccountSql('p', cash.id, bank.id)} = ?`,
+       WHERE p.company_id = ? AND p.payment_date BETWEEN ? AND ? AND ${moneyAccountSql('p', d)} = ?`,
       [companyId, from, to, acc.id]
     );
     for (const p of pays) {
@@ -383,7 +404,7 @@ export async function accountStatement(companyId, accountId, from, to) {
     }
     const exps = await query(
       `SELECT e.id, e.expense_date AS d, e.category, e.vendor_name, COALESCE(e.net_payable, e.total_amount - e.tds_amount) AS amt
-       FROM expenses e WHERE e.company_id = ? AND e.expense_date BETWEEN ? AND ? AND ${moneyAccountSql('e', cash.id, bank.id)} = ?`,
+       FROM expenses e WHERE e.company_id = ? AND e.expense_date BETWEEN ? AND ? AND ${moneyAccountSql('e', d)} = ?`,
       [companyId, from, to, acc.id]
     );
     for (const e of exps) rows.push({ source: 'EXPENSE', sourceId: e.id, date: e.d, type: 'Expense', particulars: `${e.category} · ${e.vendor_name}`, inflow: 0, outflow: n(e.amt) });

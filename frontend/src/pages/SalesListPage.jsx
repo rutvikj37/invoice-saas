@@ -36,6 +36,12 @@ export function SalesListPage({ mode = 'SALES' }) {
   const [salesTypeFilter, setSalesTypeFilter] = useState('SALES');
   const [error, setError] = useState('');
   const [zipBusy, setZipBusy] = useState(false);
+  // Invoices waiting for this approver (owner, admin, branch manager).
+  const [pending, setPending] = useState([]);
+  useEffect(() => {
+    if (mode !== 'SALES' || !can('sales.approve')) return;
+    apiRequest('/sales/approvals/pending').then((d) => setPending(d.pending || [])).catch(() => setPending([]));
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const listCtrl = useListControls(invoices, { defaultPageSize: 15 });
   const canDelete = can('records.delete');
@@ -133,6 +139,16 @@ export function SalesListPage({ mode = 'SALES' }) {
 
   return (
     <div className="flex flex-col gap-5">
+      {pending.length > 0 && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-body-sm flex flex-col gap-1.5">
+          <b>{pending.length} invoice{pending.length === 1 ? '' : 's'} waiting for your approval</b>
+          {pending.slice(0, 5).map((p) => (
+            <Link key={p.id} to={`/sales/${p.id}`} className="hover:underline">
+              {p.invoice_number} · {p.party_name} · {formatINR(p.grand_total)}{p.branch_name ? ` · ${p.branch_name}` : ''}{p.requested_by_name ? ` · by ${p.requested_by_name}` : ''}
+            </Link>
+          ))}
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-headline text-headline-lg">{title}</h1>
@@ -337,6 +353,8 @@ export function SalesListPage({ mode = 'SALES' }) {
                   <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status)}>
                     {inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status}
                   </Badge>
+                  {inv.status === 'DRAFT' && inv.approval_status === 'PENDING' && <Badge variant="warning" className="ml-1">Needs approval</Badge>}
+                  {inv.status === 'DRAFT' && inv.approval_status === 'REJECTED' && <Badge variant="error" className="ml-1">Rejected</Badge>}
                 </div>
               </Link>
             ))
@@ -408,6 +426,8 @@ export function SalesListPage({ mode = 'SALES' }) {
                       <Badge dot variant={statusVariant(inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status)}>
                         {inv.status === 'FINALIZED' && isRevenue ? inv.payment_status : inv.status}
                       </Badge>
+                      {inv.status === 'DRAFT' && inv.approval_status === 'PENDING' && <Badge variant="warning" className="ml-1">Needs approval</Badge>}
+                      {inv.status === 'DRAFT' && inv.approval_status === 'REJECTED' && <Badge variant="error" className="ml-1">Rejected</Badge>}
                       {inv.customer_signed_at && <div className="text-label-sm text-success mt-0.5">✓ Signed</div>}
                     </td>
                     <td className="px-4 py-3.5 text-right">

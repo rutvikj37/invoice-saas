@@ -6,6 +6,7 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { useBranches } from '../utils/branches.js';
 
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
 const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
@@ -101,6 +102,7 @@ export function AccountsPage() {
                 </div>
                 <div className={`font-title text-title-lg tabular-nums mt-2 ${Number(a.balance) < 0 ? 'text-light-error' : ''}`}>{formatINR(a.balance)}</div>
                 <div className="text-label-sm text-light-on-surface-variant">Opening {formatINR(a.opening_balance)}{a.account_no ? ` · A/c ${a.account_no}` : ''}</div>
+                {a.branch_name && <div className="text-label-sm text-light-on-surface-variant mt-0.5">{a.branch_id ? a.branch_name : `${a.branch_name} · company default`}</div>}
               </button>
             ))}
           </div>
@@ -200,17 +202,24 @@ export function AccountsPage() {
 }
 
 function AccountModal({ account, kinds, onClose, onSaved }) {
-  const [form, setForm] = useState({ name: '', kind: 'BANK', openingBalance: '', accountNo: '', notes: '' });
+  const [form, setForm] = useState({ name: '', kind: 'BANK', openingBalance: '', accountNo: '', notes: '', branchId: '' });
   const [error, setError] = useState('');
+  const { multiBranch, activeBranches, activeBranch, defaultBranch } = useBranches();
   useEffect(() => {
     if (!account) return;
     setError('');
-    setForm({ name: account.name || '', kind: account.kind || 'BANK', openingBalance: account.opening_balance ?? '', accountNo: account.account_no || '', notes: account.notes || '' });
-  }, [account]);
+    setForm({
+      name: account.name || '', kind: account.kind || 'BANK', openingBalance: account.opening_balance ?? '', accountNo: account.account_no || '', notes: account.notes || '',
+      branchId: String(account.id ? account.branch_id || '' : (activeBranch || defaultBranch)?.id || ''),
+    });
+  }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
+  const moneyKind = form.kind === 'CASH' || form.kind === 'BANK';
   const save = async () => {
     try {
-      if (account.id) await apiRequest(`/accounts/${account.id}`, { method: 'PUT', body: form });
-      else await apiRequest('/accounts', { method: 'POST', body: form });
+      const body = { ...form };
+      if (!multiBranch || !moneyKind || (account.id && account.is_default)) delete body.branchId;
+      if (account.id) await apiRequest(`/accounts/${account.id}`, { method: 'PUT', body });
+      else await apiRequest('/accounts', { method: 'POST', body });
       onSaved();
     } catch (e) {
       setError(e.message);
@@ -245,6 +254,17 @@ function AccountModal({ account, kinds, onClose, onSaved }) {
           <input type="number" step="0.01" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} className={`${inputCls} tabular-nums`} />
           <span className="text-label-sm text-light-on-surface-variant">Balance on the day your books start. Use a minus sign for an overdrawn bank account.</span>
         </label>
+        {multiBranch && moneyKind && !(account?.id && account.is_default) && (
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-md">Branch</span>
+            <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} className={inputCls}>
+              {!account?.id && !activeBranches.length && <option value="">Company-wide</option>}
+              {account?.id && !account.branch_id && <option value="">Company-wide</option>}
+              {activeBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+            <span className="text-label-sm text-light-on-surface-variant">Receipts, payments and expenses of a branch (other than the head office) go into its first cash account when paid in cash, otherwise into its first bank account.</span>
+          </label>
+        )}
         {(form.kind === 'BANK' || form.kind === 'LOAN') && (
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Account number</span>

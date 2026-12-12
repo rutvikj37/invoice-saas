@@ -3,10 +3,11 @@ import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { getStateName, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
-import { BRANCH_COLUMNS, branchAccess, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches } from '../services/branchService.js';
+import { BRANCH_COLUMNS, BRANCH_LIMIT_COLUMNS, branchAccess, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches } from '../services/branchService.js';
 import { BRANCH_DOC_TABLES } from '../db/migrateBranches.js';
 import { NUMBER_SERIES } from '../services/financialYearService.js';
 import { formatDocNumber } from '../services/docTypes.js';
+import { getPlans } from './billing.routes.js';
 
 /** Settings → Branches. Mounted at /api/company/branches. */
 const router = Router();
@@ -57,6 +58,21 @@ async function cleanBranch(company, body, existing = null) {
     }
   }
   if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) throw fail(400, 'Enter a valid email address.');
+  if (out.invoice_template) {
+    out.invoice_template = String(out.invoice_template).toUpperCase();
+    if (!['MODERN', 'CLASSIC', 'COMPACT'].includes(out.invoice_template)) throw fail(400, 'Invoice template must be Modern, Classic or Compact.');
+  }
+  if (out.default_payment_terms) out.default_payment_terms = out.default_payment_terms.slice(0, 60);
+  if (out.sender_name) out.sender_name = out.sender_name.slice(0, 120);
+  for (const col of BRANCH_LIMIT_COLUMNS) {
+    const key = col.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
+    const v = body[col] !== undefined ? body[col] : body[key];
+    if (v === undefined) continue;
+    const num = v === null || v === '' ? 0 : Number(v);
+    if (!Number.isFinite(num) || num < 0) throw fail(400, 'Approval limits must be zero (no limit) or more.');
+    if (col === 'discount_limit_pct' && num > 100) throw fail(400, 'The discount limit is a percentage between 0 and 100.');
+    out[col] = Math.round(num * 100) / 100;
+  }
   if (out.pincode && !/^\d{6}$/.test(out.pincode)) throw fail(400, 'Pincode must be 6 digits.');
   return out;
 }
@@ -87,15 +103,35 @@ router.get('/', async (req, res, next) => {
     res.json({
       branches: await withCounts(req.company, branches),
       access: { all: access.all, defaultBranchId: access.defaultId },
+      limit: await branchLimit(req.company),
     });
   } catch (err) {
     next(err);
   }
 });
 
+/**
+ * Branch limit of the company's plan (0 = unlimited). The plan is the owner's latest
+ * subscription; trials and unknown plans are not limited.
+ */
+async function branchLimit(company) {
+  const subs = await query(`SELECT plan_code, status FROM subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [company.owner_user_id]);
+  if (!subs[0]?.plan_code) return 0;
+  const plans = await getPlans({ includeDisabled: true });
+  const plan = plans.find((p) => p.code === String(subs[0].plan_code).toUpperCase());
+  return plan ? Number(plan.maxBranches || 0) : 0;
+}
+
 router.post('/', requirePermission('settings.manage'), async (req, res, next) => {
   try {
     await createHeadOffice(req.company.id);
+    const limit = await branchLimit(req.company);
+    if (limit) {
+      const [{ n }] = await query(`SELECT COUNT(*) AS n FROM branches WHERE company_id = ?`, [req.company.id]);
+      if (Number(n) >= limit) {
+        throw fail(402, `Your plan allows ${limit} branch${limit === 1 ? '' : 'es'} (head office included). Upgrade your plan in Billing to add more.`);
+      }
+    }
     const data = await cleanBranch(req.company, req.body);
     if (!data.state_code) {
       data.state_code = req.company.state_code;
@@ -164,9 +200,25 @@ router.post('/:id/make-default', requirePermission('settings.manage'), async (re
       // Documents without a branch belong to the current head office: pin them there first.
       const [cur] = await conn.execute(`SELECT id FROM branches WHERE company_id = ? AND is_default = 1 LIMIT 1`, [req.company.id]);
       if (cur[0]) {
-        for (const t of BRANCH_DOC_TABLES) {
+        for (const t of [...BRANCH_DOC_TABLES, 'purchase_returns', 'stock_adjustments']) {
           await conn.execute(`UPDATE ${t} SET branch_id = ? WHERE company_id = ? AND branch_id IS NULL`, [cur[0].id, req.company.id]);
         }
+      }
+      if (cur[0] && Number(cur[0].id) !== Number(existing.id)) {
+        // Stock: the head office holds the remainder. Give the old head office its own row with
+        // what it holds now, and let the new head office's row fold into the remainder.
+        await conn.execute(
+          `INSERT INTO item_branch_stock (item_id, branch_id, company_id, qty)
+           SELECT i.id, ?, i.company_id, i.stock_qty - COALESCE(s.q, 0) - COALESCE(t.q, 0)
+           FROM items i
+           LEFT JOIN (SELECT item_id, SUM(qty) AS q FROM item_branch_stock WHERE company_id = ? GROUP BY item_id) s ON s.item_id = i.id
+           LEFT JOIN (SELECT x.item_id, SUM(x.qty) AS q FROM stock_transfer_items x JOIN stock_transfers st ON st.id = x.transfer_id
+                      WHERE st.company_id = ? AND st.status = 'IN_TRANSIT' GROUP BY x.item_id) t ON t.item_id = i.id
+           WHERE i.company_id = ? AND i.item_type = 'GOODS'
+           ON DUPLICATE KEY UPDATE qty = VALUES(qty)`,
+          [cur[0].id, req.company.id, req.company.id, req.company.id]
+        );
+        await conn.execute(`DELETE FROM item_branch_stock WHERE branch_id = ?`, [existing.id]);
       }
       await conn.execute(`UPDATE branches SET is_default = 0 WHERE company_id = ?`, [req.company.id]);
       await conn.execute(`UPDATE branches SET is_default = 1 WHERE id = ?`, [existing.id]);
@@ -188,6 +240,14 @@ router.delete('/:id', requirePermission('settings.manage'), async (req, res, nex
       const rows = await query(`SELECT COUNT(*) AS n FROM ${t} WHERE company_id = ? AND branch_id = ?`, [req.company.id, existing.id]).catch(() => [{ n: 0 }]);
       if (Number(rows[0].n)) return res.status(409).json({ error: `${existing.name} already has documents, so it can't be deleted. Switch it off instead.` });
     }
+    const [held] = await query(`SELECT COUNT(*) AS n FROM item_branch_stock WHERE branch_id = ? AND qty <> 0`, [existing.id]);
+    const [moved] = await query(`SELECT COUNT(*) AS n FROM stock_transfers WHERE from_branch_id = ? OR to_branch_id = ?`, [existing.id, existing.id]);
+    const [adj] = await query(`SELECT COUNT(*) AS n FROM stock_adjustments WHERE branch_id = ?`, [existing.id]);
+    if (Number(held.n) || Number(moved.n) || Number(adj.n)) {
+      return res.status(409).json({ error: `${existing.name} holds stock or has stock transfers, so it can't be deleted. Switch it off instead.` });
+    }
+    const [acc] = await query(`SELECT COUNT(*) AS n FROM ledger_accounts WHERE branch_id = ?`, [existing.id]);
+    if (Number(acc.n)) return res.status(409).json({ error: `${existing.name} has its own cash or bank accounts. Move or delete them in Accounts first.` });
     await query(`DELETE FROM branches WHERE id = ? AND company_id = ?`, [existing.id, req.company.id]);
     await logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'BRANCH', entityId: existing.id, action: 'BRANCH_DELETED', details: { name: existing.name, code: existing.code } });
     res.json({ success: true });

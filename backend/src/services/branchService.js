@@ -26,12 +26,20 @@ const OVERLAY = [
   ['bank_ifsc', 'bank_ifsc'],
   ['upi_id', 'upi_id'],
   ['logo_url', 'logo_url'],
+  ['invoice_terms', 'invoice_terms'],
+  ['quotation_terms', 'quotation_terms'],
+  ['invoice_template', 'invoice_template'],
+  ['default_payment_terms', 'default_payment_terms'],
 ];
 
 export const BRANCH_COLUMNS = [
   'name', 'code', 'address', 'address_line2', 'city', 'pincode', 'state_code', 'state_name', 'gstin',
   'phone', 'email', 'bank_name', 'bank_branch', 'bank_account_no', 'bank_ifsc', 'upi_id', 'logo_url',
+  'invoice_terms', 'quotation_terms', 'invoice_template', 'default_payment_terms', 'sender_name',
 ];
+
+/** Approval limits per branch (numbers, 0 = no limit). */
+export const BRANCH_LIMIT_COLUMNS = ['approval_limit', 'discount_limit_pct'];
 
 function filled(v) {
   return v !== null && v !== undefined && String(v).trim() !== '';

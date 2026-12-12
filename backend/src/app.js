@@ -23,6 +23,7 @@ import workspaceRoutes from './routes/workspace.routes.js';
 import purchaseOrdersRoutes from './routes/purchaseOrders.routes.js';
 import attachmentsRoutes from './routes/attachments.routes.js';
 import importsRoutes from './routes/imports.routes.js';
+import stockTransfersRoutes from './routes/stockTransfers.routes.js';
 
 const app = express();
 // Behind the local reverse proxy: take the client IP from X-Forwarded-For only when the proxy is on this machine,
@@ -62,6 +63,7 @@ app.use('/api/attachments', attachmentsRoutes);
 app.use('/api/imports', importsRoutes);
 app.use('/api/purchase-returns', purchaseReturnsRoutes);
 app.use('/api/inventory', inventoryRoutes);
+app.use('/api/stock-transfers', stockTransfersRoutes);
 app.use('/api/custom-fields', customFieldsRoutes);
 app.use('/api/accounts', accountsRoutes);
 

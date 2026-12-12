@@ -84,7 +84,16 @@ export function InvoiceDetailPage() {
     }
   };
 
-  const handleFinalize = () => run(() => apiRequest(`/sales/${id}/finalize`, { method: 'POST' }), 'Document finalized.').then(load);
+  const handleFinalize = () =>
+    run(() => apiRequest(`/sales/${id}/finalize`, { method: 'POST' }), (r) => (r?.approval?.pending ? `Sent for approval. ${r.approval.reason}` : 'Document finalized.')).then(load);
+  const handleApprove = () => run(() => apiRequest(`/sales/${id}/approve`, { method: 'POST' }), 'Approved and finalized.').then(load);
+  const handleReject = async () => {
+    const note = window.prompt('Why is it not approved? The sender sees this note.');
+    if (!note || !note.trim()) return;
+    await run(() => apiRequest(`/sales/${id}/reject`, { method: 'POST', body: { note: note.trim() } }), 'Rejected. The sender has been notified.');
+    load();
+  };
+  const pendingApproval = data?.invoice?.status === 'DRAFT' && data?.invoice?.approval_status === 'PENDING';
 
   const handleConvert = async (targetDocType = 'TAX_INVOICE') => {
     const r = await run(() => apiRequest(`/sales/${id}/convert-to-invoice`, { method: 'POST', body: { targetDocType } }));
@@ -263,9 +272,18 @@ export function InvoiceDetailPage() {
               <Link to={`/sales/${invoice.id}/edit`} className={btn}>
                 <Pencil className="w-3.5 h-3.5" /> Edit
               </Link>
-              <button type="button" disabled={busy} onClick={handleFinalize} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
-                <CheckCircle2 className="w-4 h-4" /> Finalize
-              </button>
+              {pendingApproval && can('sales.approve') ? (
+                <>
+                  <button type="button" disabled={busy} onClick={handleReject} className={btn}>Reject</button>
+                  <button type="button" disabled={busy} onClick={handleApprove} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
+                    <CheckCircle2 className="w-4 h-4" /> Approve & finalize
+                  </button>
+                </>
+              ) : !pendingApproval && (
+                <button type="button" disabled={busy} onClick={handleFinalize} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md">
+                  <CheckCircle2 className="w-4 h-4" /> Finalize
+                </button>
+              )}
             </>
           )}
           {meta.convertible && !['CONVERTED', 'CANCELLED'].includes(invoice.status) && can('sales.write') && (
@@ -314,6 +332,16 @@ export function InvoiceDetailPage() {
       </div>
 
       {feedback && <div className="p-3 rounded-lg bg-light-primary-container text-light-on-primary-container text-body-sm no-print" role="status">{feedback}</div>}
+      {invoice.status === 'DRAFT' && invoice.approval_status === 'PENDING' && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-body-sm no-print" role="status">
+          <b>Waiting for approval.</b> {invoice.approval_reason || ''} {can('sales.approve') ? 'Approve to finalize it, or reject with a note.' : 'An owner, admin or branch manager will review it.'}
+        </div>
+      )}
+      {invoice.status === 'DRAFT' && invoice.approval_status === 'REJECTED' && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-body-sm no-print" role="status">
+          <b>Not approved:</b> {invoice.approval_note || '—'} Edit the draft and finalize again to resubmit.
+        </div>
+      )}
 
       {showWaForm && (
         <div className="bg-light-surface-container-lowest border border-emerald-500/40 rounded-lg p-4 flex flex-col gap-3 no-print">

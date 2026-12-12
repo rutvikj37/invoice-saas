@@ -9,6 +9,7 @@ export const PERMISSIONS = [
   'reports.view',
   'sales.write',
   'sales.cancel',
+  'sales.approve',
   'purchases.write',
   'payments.write',
   'expenses.write',
