@@ -5,6 +5,7 @@ import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { getStateName, round2, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
+import { RETURN_BRANCH, reportScope, scopeInfo, scopeSql } from '../services/branchService.js';
 
 import { RECEIVABLE_DOC_SQL } from '../services/settlementService.js';
 const router = Router();
@@ -230,38 +231,43 @@ router.get('/:id/ledger', async (req, res, next) => {
     ]);
     if (!parties.length) return res.status(404).json({ error: 'Party not found.' });
     const party = parties[0];
+    // Filtered by the branch switcher (or ?branchId= / ?gstin=). The opening balance belongs to the head office.
+    const sc = await reportScope(req);
+    const S = (col) => scopeSql(sc, col);
+    const hoIncluded = !sc.ids || sc.ids.includes(Number(sc.hoId));
 
     const [salesRows, purchaseRows, paymentRows, purchaseReturnRows] = await Promise.all([
       query(
         `SELECT id, doc_type, returns_stock, invoice_number, invoice_date, grand_total, payment_status
          FROM sales_invoices
-         WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE')
+         WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE')${S('branch_id')}
          ORDER BY invoice_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
       query(
         `SELECT id, bill_number, vendor_invoice_no, bill_date, grand_total, payment_status
          FROM purchase_bills
-         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED'
+         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED'${S('branch_id')}
          ORDER BY bill_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
       query(
         `SELECT id, direction, payment_date, amount, payment_mode, reference_no, notes
          FROM payments
-         WHERE company_id = ? AND party_id = ?
+         WHERE company_id = ? AND party_id = ?${S('branch_id')}
          ORDER BY payment_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
       query(
         `SELECT id, return_number, return_date, grand_total FROM purchase_returns
-         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED' ORDER BY return_date ASC, id ASC`,
+         WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED'${S(RETURN_BRANCH('purchase_returns'))} ORDER BY return_date ASC, id ASC`,
         [req.company.id, party.id]
       ),
     ]);
 
-    const { entries, totals } = buildPartyLedgerEntries(party, salesRows, purchaseRows, paymentRows, purchaseReturnRows);
-    res.json({ party, entries, totals });
+    const ledgerParty = hoIncluded ? party : { ...party, opening_balance: 0 };
+    const { entries, totals } = buildPartyLedgerEntries(ledgerParty, salesRows, purchaseRows, paymentRows, purchaseReturnRows);
+    res.json({ party, entries, totals, scope: scopeInfo(sc) });
   } catch (err) {
     next(err);
   }

@@ -5,12 +5,13 @@ import { apiRequest, downloadText } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Modal } from '../common/Modal.jsx';
 import { formatDateSlash, formatMoney, formatNumberIN } from '../../utils/format.js';
+import { BranchFilter, branchName, branchParam, useReportBranch } from './BranchFilter.jsx';
 
 function ymd(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function presetRange(key) {
+export function presetRange(key) {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth();
@@ -28,7 +29,7 @@ function presetRange(key) {
   }
 }
 
-const PRESETS = [
+export const PRESETS = [
   ['THIS_MONTH', 'This month'],
   ['LAST_MONTH', 'Last month'],
   ['THIS_QUARTER', 'This quarter'],
@@ -61,6 +62,8 @@ export function BusinessReports({ initialReport = 'summary' }) {
   const [emailOpen, setEmailOpen] = useState(false);
   const [emailTo, setEmailTo] = useState(company?.email || user?.email || '');
   const [emailMsg, setEmailMsg] = useState('');
+  const { branchId, setBranchId, branches, access } = useReportBranch();
+  const bq = branchParam(branchId);
 
   useEffect(() => {
     apiRequest('/reports/business/catalog').then((d) => setCatalog(d.catalog || [])).catch(loadError);
@@ -69,23 +72,24 @@ export function BusinessReports({ initialReport = 'summary' }) {
   useEffect(() => {
     setLoading(true);
     setError('');
-    apiRequest(`/reports/business/${active}?from=${range[0]}&to=${range[1]}`)
+    apiRequest(`/reports/business/${active}?from=${range[0]}&to=${range[1]}&${bq}`)
       .then((d) => setReport(d.report))
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [active, range]);
+  }, [active, range, bq]);
 
   const title = useMemo(() => catalog.flatMap((g) => g.reports).find((r) => r.key === active)?.title || 'Report', [catalog, active]);
 
   const exportCsv = async () => {
-    const csv = await apiRequest(`/reports/business/${active}?from=${range[0]}&to=${range[1]}&format=csv`, { rawText: true });
-    downloadText(csv, `${active}-${range[0]}-to-${range[1]}.csv`);
+    const csv = await apiRequest(`/reports/business/${active}?from=${range[0]}&to=${range[1]}&format=csv&${bq}`, { rawText: true });
+    const code = branchId !== 'all' && !report?.companyWide ? `-${branches.find((b) => String(b.id) === String(branchId))?.code || branchId}` : '';
+    downloadText(csv, `${active}${code}-${range[0]}-to-${range[1]}.csv`);
   };
 
   const sendEmail = async () => {
     setEmailMsg('');
     try {
-      const r = await apiRequest(`/reports/business/${active}/email`, { method: 'POST', body: { to: emailTo, from: range[0], toDate: range[1] } });
+      const r = await apiRequest(`/reports/business/${active}/email`, { method: 'POST', body: { to: emailTo, from: range[0], toDate: range[1], branchId } });
       setEmailMsg(`Sent to ${r.sentTo}.`);
       setTimeout(() => setEmailOpen(false), 1200);
     } catch (e) {
@@ -130,6 +134,7 @@ export function BusinessReports({ initialReport = 'summary' }) {
                 {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </label>
+            <BranchFilter value={branchId} onChange={setBranchId} branches={branches} access={access} />
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-sm">From</span>
               <input type="date" value={range[0]} onChange={(e) => { setPreset('CUSTOM'); setRange([e.target.value, range[1]]); }} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
@@ -149,7 +154,7 @@ export function BusinessReports({ initialReport = 'summary' }) {
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden">
           <div className="px-5 py-4 border-b border-light-outline-variant">
             <h2 className="font-title text-title-lg inline-flex items-center gap-2"><BarChart3 className="w-5 h-5" /> {title}</h2>
-            <p className="text-body-sm text-light-on-surface-variant">{company?.legal_name} · {formatDateSlash(range[0])} – {formatDateSlash(range[1])}{report?.note ? ` · ${report.note}` : ''}</p>
+            <p className="text-body-sm text-light-on-surface-variant">{company?.legal_name}{branches.length > 1 ? ` · ${report?.companyWide ? 'Whole company' : branchName(branches, branchId, access)}` : ''} · {formatDateSlash(range[0])} – {formatDateSlash(range[1])}{report?.note ? ` · ${report.note}` : ''}</p>
           </div>
           {error ? (
             <p className="p-5 text-body-sm text-light-error" role="alert">{error}</p>

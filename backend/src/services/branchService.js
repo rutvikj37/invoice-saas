@@ -1,6 +1,8 @@
 import { branchContext } from './requestContext.js';
 import { query } from '../db/pool.js';
 import { NUMBER_SERIES } from './financialYearService.js';
+import { SALES_DOC_SQL } from './docTypes.js';
+import { RECEIVABLE_DOC_SQL } from './settlementService.js';
 
 /**
  * Branches: one company, many locations. Masters (parties, items) are shared;
@@ -333,4 +335,211 @@ export function guardDocs(rules) {
 export function noteBranch(branchId) {
   const store = branchContext.getStore();
   if (store && branchId) store.branchId = Number(branchId);
+}
+
+// ---------------------------------------------------------------------------
+// Reports (phase 4): which branches a report covers
+// ---------------------------------------------------------------------------
+
+/** The GSTIN a branch files under: its own, else the company's. */
+export function branchGstin(branch, company) {
+  return String(branch?.gstin || company?.gstin || '').trim().toUpperCase();
+}
+
+function branchState(branch, company) {
+  const code = branch?.state_code || company?.state_code || '';
+  return { state_code: code ? String(code).padStart(2, '0') : '', state_name: branch?.state_name || company?.state_name || '' };
+}
+
+/**
+ * The branches a report covers, from (in order) ?branchId= (a report's own
+ * filter, "all" included), ?gstin= (every branch filing under one GST
+ * registration), else the header switcher; always within the caller's access.
+ *
+ * Returns { ids, hoId, branches, allowed, gstins, registration, label }:
+ * ids is null when every branch of the company is covered (no filter needed),
+ * registration is { gstin, state_code, state_name } when the covered branches
+ * file under exactly one GSTIN.
+ */
+export async function reportScope(req) {
+  const company = req.company;
+  const access = await branchAccess(req);
+  const all = await listBranches(company.id);
+  const ho = all.find((b) => Number(b.is_default) === 1) || (await getHeadOffice(company.id));
+  const allowed = access.all ? all : all.filter((b) => access.ids.includes(Number(b.id)));
+  const q = req.query || {};
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+
+  let picked = null;
+  const gstinParam = String(q.gstin || '').trim().toUpperCase();
+  if (gstinParam) {
+    picked = allowed.filter((b) => branchGstin(b, company) === gstinParam);
+    if (!picked.length) throw fail(403, `None of your branches files GST under ${gstinParam}.`);
+  } else {
+    const explicit = Object.prototype.hasOwnProperty.call(q, 'branchId');
+    const id = explicit ? q.branchId : req.get?.('X-Branch-Id');
+    if (id && id !== 'all') {
+      const b = allowed.find((x) => String(x.id) === String(id));
+      if (b) picked = [b];
+      else if (explicit) throw fail(403, "That branch doesn't exist or you don't have access to it.");
+    }
+  }
+  const covered = picked || allowed;
+  const whole = !picked && access.all;
+  const gstins = [...new Set(covered.map((b) => branchGstin(b, company)).filter(Boolean))];
+  let registration = null;
+  if (gstins.length === 1) {
+    const first = covered.find((b) => branchGstin(b, company) === gstins[0]);
+    registration = { gstin: gstins[0], ...branchState(isHeadOffice(first) && !first.gstin ? null : first, company) };
+  }
+  let label = 'All branches';
+  if (picked && gstinParam) label = `GSTIN ${gstinParam}`;
+  else if (picked) label = picked[0].name;
+  else if (!access.all) label = covered.length === 1 ? covered[0].name : `Your ${covered.length} branches`;
+  return {
+    ids: whole ? null : covered.map((b) => Number(b.id)),
+    hoId: ho ? Number(ho.id) : null,
+    branches: covered,
+    allowed,
+    gstins,
+    registration,
+    label,
+    single: covered.length === 1 ? covered[0] : null,
+  };
+}
+
+/**
+ * SQL condition (with a leading AND) limiting `col` to the scope's branches.
+ * Ids are integers checked here, so the fragment is inlined and the caller's
+ * parameter list stays as it is. A NULL branch is the head office.
+ */
+export function scopeSql(scope, col) {
+  if (!scope || !scope.ids) return '';
+  const ids = scope.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) return ' AND 1 = 0';
+  const nullOk = scope.hoId && ids.includes(Number(scope.hoId));
+  return ` AND (${col} IN (${ids.join(',')})${nullOk ? ` OR ${col} IS NULL` : ''})`;
+}
+
+/** Branch of a purchase return: the branch of the bill it returns (no bill = head office). */
+export const RETURN_BRANCH = (alias) => `(SELECT rb.branch_id FROM purchase_bills rb WHERE rb.id = ${alias}.bill_id)`;
+
+/** Short tag for export file names: the branch code, the GSTIN, or nothing for the whole company. */
+export function scopeFileTag(scope) {
+  if (!scope || !scope.ids) return '';
+  if (scope.single) return `-${String(scope.single.code || scope.single.id).replace(/[^A-Za-z0-9]+/g, '')}`;
+  if (scope.registration && scope.ids.length) return `-${scope.registration.gstin}`;
+  return '-branches';
+}
+
+/** Public description of a scope for API responses. */
+export function scopeInfo(scope) {
+  return {
+    label: scope.label,
+    branchIds: scope.ids,
+    gstin: scope.registration?.gstin || null,
+    multipleGstins: scope.gstins.length > 1,
+  };
+}
+
+/**
+ * Side-by-side figures per branch for a period: sales, collections,
+ * outstanding, purchases, expenses and profit (all excluding GST).
+ */
+export async function branchComparison(company, scope, from, to) {
+  const cid = company.id;
+  const ho = Number(scope.hoId) || 0;
+  const B = (col) => `COALESCE(${col}, ${ho})`;
+  const [sales, recv, coll, bills, rets, exps, paid] = await Promise.all([
+    query(
+      `SELECT ${B('branch_id')} AS b,
+              COUNT(CASE WHEN doc_type IN (${SALES_DOC_SQL}) THEN 1 END) AS invoices,
+              COALESCE(SUM(CASE WHEN doc_type = 'CREDIT_NOTE' THEN -taxable_total ELSE taxable_total END), 0) AS sales,
+              COALESCE(SUM(CASE WHEN doc_type = 'CREDIT_NOTE' THEN -(cgst_total + sgst_total + igst_total) ELSE cgst_total + sgst_total + igst_total END), 0) AS output_gst
+       FROM sales_invoices
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE') AND invoice_date BETWEEN ? AND ?${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [cid, from, to]
+    ),
+    query(
+      `SELECT ${B('branch_id')} AS b, COALESCE(SUM(balance_due), 0) AS receivables,
+              COALESCE(SUM(CASE WHEN balance_due > 0 AND COALESCE(due_date, invoice_date) < CURDATE() THEN balance_due ELSE 0 END), 0) AS overdue
+       FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${RECEIVABLE_DOC_SQL})${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [cid]
+    ),
+    query(
+      `SELECT ${B('branch_id')} AS b, COALESCE(SUM(amount), 0) AS collections
+       FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date BETWEEN ? AND ?${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [cid, from, to]
+    ),
+    query(
+      `SELECT ${B('branch_id')} AS b, COALESCE(SUM(CASE WHEN bill_date BETWEEN ? AND ? THEN taxable_total ELSE 0 END), 0) AS purchases,
+              COALESCE(SUM(CASE WHEN bill_date BETWEEN ? AND ? THEN cgst_total + sgst_total + igst_total ELSE 0 END), 0) AS input_gst,
+              COALESCE(SUM(balance_due), 0) AS payables
+       FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED'${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [from, to, from, to, cid]
+    ),
+    query(
+      `SELECT ${B(RETURN_BRANCH('pr'))} AS b, COALESCE(SUM(pr.taxable_total), 0) AS returns_taxable,
+              COALESCE(SUM(pr.cgst_total + pr.sgst_total + pr.igst_total), 0) AS returns_tax
+       FROM purchase_returns pr WHERE pr.company_id = ? AND pr.status = 'APPROVED' AND pr.return_date BETWEEN ? AND ?${scopeSql(scope, RETURN_BRANCH('pr'))}
+       GROUP BY b`,
+      [cid, from, to]
+    ).catch(() => []),
+    query(
+      `SELECT ${B('branch_id')} AS b, COALESCE(SUM(taxable_amount), 0) AS expenses,
+              COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS expense_itc
+       FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ?${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [cid, from, to]
+    ),
+    query(
+      `SELECT ${B('branch_id')} AS b, COALESCE(SUM(amount), 0) AS payments_made
+       FROM payments WHERE company_id = ? AND direction = 'OUTGOING' AND payment_date BETWEEN ? AND ?${scopeSql(scope, 'branch_id')}
+       GROUP BY b`,
+      [cid, from, to]
+    ),
+  ]);
+  const by = (list) => new Map(list.map((r) => [Number(r.b), r]));
+  const m = { sales: by(sales), recv: by(recv), coll: by(coll), bills: by(bills), rets: by(rets), exps: by(exps), paid: by(paid) };
+  const n = (map, id, k) => Number(map.get(id)?.[k] || 0);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const rows = scope.branches.map((b) => {
+    const id = Number(b.id);
+    const salesAmt = r2(n(m.sales, id, 'sales'));
+    const purchases = r2(n(m.bills, id, 'purchases') - n(m.rets, id, 'returns_taxable'));
+    const expenses = r2(n(m.exps, id, 'expenses'));
+    const outputGst = r2(n(m.sales, id, 'output_gst'));
+    const inputGst = r2(n(m.bills, id, 'input_gst') - n(m.rets, id, 'returns_tax') + n(m.exps, id, 'expense_itc'));
+    return {
+      branchId: id,
+      branch: b.name,
+      code: b.code,
+      gstin: branchGstin(b, company),
+      active: Number(b.is_active) === 1,
+      invoices: Number(m.sales.get(id)?.invoices || 0),
+      sales: salesAmt,
+      collections: r2(n(m.coll, id, 'collections')),
+      receivables: r2(n(m.recv, id, 'receivables')),
+      overdue: r2(n(m.recv, id, 'overdue')),
+      purchases,
+      payables: r2(n(m.bills, id, 'payables')),
+      paymentsMade: r2(n(m.paid, id, 'payments_made')),
+      expenses,
+      profit: r2(salesAmt - purchases - expenses),
+      outputGst,
+      inputGst,
+    };
+  });
+  const keys = ['invoices', 'sales', 'collections', 'receivables', 'overdue', 'purchases', 'payables', 'paymentsMade', 'expenses', 'profit', 'outputGst', 'inputGst'];
+  const totals = Object.fromEntries(keys.map((k) => [k, r2(rows.reduce((s, r) => s + r[k], 0))]));
+  for (const r of rows) {
+    r.salesShare = totals.sales ? r2((r.sales / totals.sales) * 100) : 0;
+    r.margin = r.sales ? r2((r.profit / r.sales) * 100) : 0;
+  }
+  totals.margin = totals.sales ? r2((totals.profit / totals.sales) * 100) : 0;
+  return { from, to, rows, totals };
 }

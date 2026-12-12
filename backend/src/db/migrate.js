@@ -93,6 +93,15 @@ export async function ensureOcrSchema() {
     await query(`ALTER TABLE ai_bill_scans ADD INDEX idx_scan_comp_hash (company_id, sha256_hash)`);
   }
 
+  // Per-line discount on purchase bills (scanned supplier bills print Disc % / scheme per line)
+  const pbiCols = await query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'purchase_bill_items'`,
+    [env.db.database]
+  );
+  if (pbiCols.length && !pbiCols.some((c) => c.COLUMN_NAME === 'discount_pct')) {
+    await query(`ALTER TABLE purchase_bill_items ADD COLUMN discount_pct DECIMAL(8,4) NOT NULL DEFAULT 0 AFTER rate`);
+  }
+
   // Ensure extended company numbering, terms, and bank columns exist
   const compCols = await query(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'companies'`,

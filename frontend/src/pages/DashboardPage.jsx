@@ -20,6 +20,8 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { SetupChecklist } from '../components/dashboard/SetupChecklist.jsx';
+import { BranchBreakdown } from '../components/dashboard/BranchBreakdown.jsx';
+import { BranchFilter, branchParam, useReportBranch } from '../components/reports/BranchFilter.jsx';
 
 export function DashboardPage() {
   const { company, subscription } = useAuth();
@@ -27,11 +29,13 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const [failed, setFailed] = useState(false);
+  const { branchId, setBranchId, branches, access } = useReportBranch();
+  const bq = branchParam(branchId);
 
   const load = () => {
-    setLoading(true);
+    setLoading(data === null);
     setFailed(false);
-    apiRequest('/reports/dashboard')
+    apiRequest(`/reports/dashboard?${bq}`)
       .then(setData)
       .catch((e) => {
         setFailed(true);
@@ -39,7 +43,7 @@ export function DashboardPage() {
       })
       .finally(() => setLoading(false));
   };
-  useEffect(load, []);
+  useEffect(load, [bq]);
 
   if (loading) return <PageSkeleton />;
   if (failed && !data) {
@@ -69,9 +73,11 @@ export function DashboardPage() {
           </h1>
           <p className="text-body-md text-light-on-surface-variant">
             {company?.financial_year || 'FY 2025-26'} · {company?.state_name} ({company?.state_code})
+            {data?.scope && branches.length > 1 ? ` · ${data.scope.label}` : ''}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <BranchFilter value={branchId} onChange={setBranchId} branches={branches} access={access} label="Showing" />
           <Link
             to="/purchases/scanner"
             className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-md"
@@ -155,6 +161,10 @@ export function DashboardPage() {
       </div>
 
       <TrendChart rows={data?.monthlyTrend || []} />
+
+      {data?.branchBreakdown && (
+        <BranchBreakdown breakdown={data.branchBreakdown} onPick={(id) => setBranchId(String(id))} />
+      )}
 
       {/* Main Content Split */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">

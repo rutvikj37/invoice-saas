@@ -6,6 +6,9 @@ import { apiRequest, openBlob } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { BusinessReports } from '../components/reports/BusinessReports.jsx';
+import { BranchComparison } from '../components/reports/BranchComparison.jsx';
+import { getActiveBranchId } from '../api/client.js';
+import { useBranches } from '../utils/branches.js';
 
 function triggerDownload(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -68,6 +71,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
       fd.append('file', file);
       if (g2bFrom) fd.append('fromDate', g2bFrom);
       if (g2bTo) fd.append('toDate', g2bTo);
+      if (gstin) fd.append('gstin', gstin);
       const res = await apiRequest('/reports/gstr2b/reconcile', {
         method: 'POST',
         body: fd,
@@ -111,6 +115,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
         method: 'POST',
         body: {
           rows: sampleRows,
+          gstin: gstin || undefined,
           fromDate: g2bFrom || undefined,
           toDate: g2bTo || undefined,
         },
@@ -136,12 +141,32 @@ function GstReports({ initialTab = 'GSTR1' }) {
   };
 
   const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  // GST is filed per GSTIN: with branches in several states, pick the registration to report on.
+  const [regs, setRegs] = useState(null);
+  const [gstin, setGstin] = useState('');
   useEffect(() => {
+    apiRequest('/reports/gst-registrations')
+      .then((r) => {
+        const list = r.registrations || [];
+        setRegs(list);
+        if (list.length > 1) {
+          const active = getActiveBranchId();
+          const mine = list.find((g) => g.branches.some((b) => String(b.id) === String(active)));
+          setGstin((mine || list[0]).gstin || '');
+        }
+      })
+      .catch(() => setRegs([]));
+  }, []);
+  const multiReg = (regs || []).length > 1;
+  const gq = gstin ? `gstin=${encodeURIComponent(gstin)}` : 'branchId=all';
+  const regTag = gstin && multiReg ? `-${gstin}` : '';
+  useEffect(() => {
+    if (regs === null) return;
     setData(null);
-    apiRequest(`/reports/gstr1?month=${gstMonth}`).then(setData).catch(loadError);
+    apiRequest(`/reports/gstr1?month=${gstMonth}&${gq}`).then(setData).catch(loadError);
     setCheck(null);
-    apiRequest(`/reports/gstr1/check?month=${gstMonth}`).then(setCheck).catch(() => {});
-  }, [gstMonth]);
+    apiRequest(`/reports/gstr1/check?month=${gstMonth}&${gq}`).then(setCheck).catch(() => {});
+  }, [gstMonth, gq, regs]);
   const [check, setCheck] = useState(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const fyStart = () => {
@@ -152,26 +177,34 @@ function GstReports({ initialTab = 'GSTR1' }) {
   const [tally, setTally] = useState({ open: false, from: fyStart(), to: new Date().toISOString().slice(0, 10), type: 'all', busy: false });
 
   const exportCsv = async (type) => {
-    const csv = await apiRequest(`/reports/export/csv?type=${type}`, { rawText: true });
-    triggerDownload(csv, `techx-${type}-register.csv`, 'text/csv;charset=utf-8;');
+    const csv = await apiRequest(`/reports/export/csv?type=${type}&${gq}`, { rawText: true });
+    triggerDownload(csv, `techx-${type}-register${regTag}.csv`, 'text/csv;charset=utf-8;');
   };
 
   const exportGstr1Json = async () => {
-    const jsonText = await apiRequest(`/reports/gstr1/json?month=${gstMonth}`, { rawText: true });
-    triggerDownload(jsonText, `gstr1-${gstMonth}.json`, 'application/json;charset=utf-8;');
+    if (multiReg && !gstin) {
+      toast.error('Pick one GST registration first: each GSTIN files its own GSTR-1.');
+      return;
+    }
+    const jsonText = await apiRequest(`/reports/gstr1/json?month=${gstMonth}&${gq}`, { rawText: true });
+    triggerDownload(jsonText, `gstr1${regTag}-${gstMonth}.json`, 'application/json;charset=utf-8;');
   };
 
   const exportEinvoiceJson = async () => {
-    const jsonText = await apiRequest('/reports/export/einvoice', { rawText: true });
-    triggerDownload(jsonText, 'techx-einvoice-irn.json', 'application/json;charset=utf-8;');
+    if (multiReg && !gstin) {
+      toast.error('Pick one GST registration first: e-invoices are generated per GSTIN.');
+      return;
+    }
+    const jsonText = await apiRequest(`/reports/export/einvoice?${gq}`, { rawText: true });
+    triggerDownload(jsonText, `techx-einvoice-irn${regTag}.json`, 'application/json;charset=utf-8;');
   };
 
   const exportTallyXml = async (part = 'all') => {
     setTally((t) => ({ ...t, busy: true }));
     try {
-      const q = new URLSearchParams({ type: tally.type, part, from: tally.from, to: tally.to });
+      const q = new URLSearchParams({ type: tally.type, part, from: tally.from, to: tally.to, ...(gstin ? { gstin } : { branchId: 'all' }) });
       const xml = await apiRequest(`/reports/export/tally-xml?${q}`, { rawText: true });
-      triggerDownload(xml, `tally-${part === 'masters' ? 'ledgers' : tally.type}-${tally.from}-to-${tally.to}.xml`, 'application/xml;charset=utf-8;');
+      triggerDownload(xml, `tally-${part === 'masters' ? 'ledgers' : tally.type}${regTag}-${tally.from}-to-${tally.to}.xml`, 'application/xml;charset=utf-8;');
     } catch (err) {
       toast.error(err.message || 'Unable to export Tally XML.');
     } finally {
@@ -182,7 +215,7 @@ function GstReports({ initialTab = 'GSTR1' }) {
   const exportInvoicesZip = async () => {
     setZipBusy(true);
     try {
-      await openBlob('/reports/export/invoices-zip', 'techx-finalized-invoices.zip');
+      await openBlob(`/reports/export/invoices-zip?${gq}`, `techx-finalized-invoices${regTag}.zip`);
     } catch (err) {
       toast.error(err.message || 'Unable to export PDF ZIP.');
     } finally {
@@ -275,7 +308,23 @@ function GstReports({ initialTab = 'GSTR1' }) {
           Return period
           <input type="month" value={gstMonth} onChange={(e) => e.target.value && setGstMonth(e.target.value)} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
         </label>
-        <span className="text-body-sm text-light-on-surface-variant">GSTR-1, GSTR-3B, HSN and the JSON export cover only documents dated in this month.</span>
+        {multiReg && (
+          <label className="flex items-center gap-2 font-label text-label-md">
+            GST registration
+            <select value={gstin} onChange={(e) => setGstin(e.target.value)} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm max-w-[360px]">
+              {regs.map((g) => (
+                <option key={g.gstin || 'none'} value={g.gstin || ''} disabled={!g.gstin}>
+                  {g.gstin || 'No GSTIN'} · {g.stateName || g.stateCode || ''} · {g.branches.map((b) => b.name).join(', ')}
+                </option>
+              ))}
+              <option value="">All registrations (combined, view only)</option>
+            </select>
+          </label>
+        )}
+        <span className="text-body-sm text-light-on-surface-variant">
+          GSTR-1, GSTR-3B, HSN and the JSON export cover only documents dated in this month
+          {multiReg ? (gstin ? `, for the branches filing under ${gstin}. Exports above follow this registration.` : '. Combined figures are for review only: file each GSTIN separately.') : '.'}
+        </span>
       </div>
 
       {check && (
@@ -717,8 +766,11 @@ function GstReports({ initialTab = 'GSTR1' }) {
 export function ReportsPage() {
   // Sidebar links open a specific screen: ?view=gst&tab=GSTR1 | GSTR3B | GSTR2B, ?view=business&report=balance-sheet
   const [params, setParams] = useSearchParams();
-  const view = String(params.get('view') || 'business').toUpperCase() === 'GST' ? 'GST' : 'BUSINESS';
-  const setView = (v) => setParams(v === 'GST' ? { view: 'gst' } : { view: 'business' });
+  const { branches } = useBranches();
+  const showBranches = branches.length > 1;
+  const raw = String(params.get('view') || 'business').toUpperCase();
+  const view = raw === 'GST' ? 'GST' : raw === 'BRANCHES' && showBranches ? 'BRANCHES' : 'BUSINESS';
+  const setView = (v) => setParams({ view: v.toLowerCase() });
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
@@ -727,12 +779,12 @@ export function ReportsPage() {
           <p className="text-body-md text-light-on-surface-variant">Business reports, Balance Sheet, Trading P&L, cash & bank book, plus GST returns (GSTR-1, GSTR-3B, GSTR-2B, HSN) and Tally / portal exports.</p>
         </div>
         <div className="inline-flex rounded-md bg-light-surface-container p-1 text-label-md" role="tablist">
-          {[['BUSINESS', 'Business reports'], ['GST', 'GST returns & exports']].map(([v, l]) => (
+          {[['BUSINESS', 'Business reports'], ...(showBranches ? [['BRANCHES', 'Branch comparison']] : []), ['GST', 'GST returns & exports']].map(([v, l]) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-sm ${view === v ? 'bg-light-surface-container-lowest shadow-sm font-semibold' : ''}`}>{l}</button>
           ))}
         </div>
       </div>
-      {view === 'BUSINESS' ? <BusinessReports initialReport={params.get('report') || 'summary'} /> : <GstReports initialTab={String(params.get('tab') || 'GSTR1').toUpperCase()} />}
+      {view === 'BRANCHES' ? <BranchComparison /> : view === 'BUSINESS' ? <BusinessReports initialReport={params.get('report') || 'summary'} /> : <GstReports initialTab={String(params.get('tab') || 'GSTR1').toUpperCase()} />}
     </div>
   );
 }

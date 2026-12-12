@@ -2,6 +2,7 @@ import { query } from '../db/pool.js';
 import { round2 } from './gstEngine.js';
 import { DOC_TITLES, SALES_DOC_SQL } from './docTypes.js';
 import { RECEIVABLE_DOC_SQL } from './settlementService.js';
+import { RETURN_BRANCH, scopeSql } from './branchService.js';
 import { accountBalances, accountStatement, balanceSheet, tradingProfit } from './accountsService.js';
 
 /**
@@ -67,37 +68,37 @@ function fyQuarter(dateStr) {
   return { key: `${fyStart}-Q${q}`, label: `Q${q} FY ${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}` };
 }
 
-async function salesTotals(cid, from, to) {
+async function salesTotals(cid, from, to, sc) {
   const [s] = await query(
     `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax,
             COALESCE(SUM(grand_total),0) AS total, COALESCE(SUM(balance_due),0) AS balance, COUNT(*) AS cnt
-     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND invoice_date BETWEEN ? AND ?`,
+     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND invoice_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`,
     [cid, from, to]
   );
   const [cn] = await query(
     `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax
-     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type = 'CREDIT_NOTE' AND invoice_date BETWEEN ? AND ?`,
+     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type = 'CREDIT_NOTE' AND invoice_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`,
     [cid, from, to]
   );
   const [dn] = await query(
     `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax
-     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type = 'DEBIT_NOTE' AND invoice_date BETWEEN ? AND ?`,
+     FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type = 'DEBIT_NOTE' AND invoice_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`,
     [cid, from, to]
   );
   return { s, cn, dn };
 }
 
-async function purchaseTotals(cid, from, to) {
+async function purchaseTotals(cid, from, to, sc) {
   const [b] = await query(
     `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax,
             COALESCE(SUM(grand_total),0) AS total, COALESCE(SUM(balance_due),0) AS balance
-     FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date BETWEEN ? AND ?`,
+     FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`,
     [cid, from, to]
   );
   // Purchase returns reduce purchases and the input tax claimed on them.
   const [pr] = await query(
     `SELECT COALESCE(SUM(taxable_total),0) AS taxable, COALESCE(SUM(cgst_total+sgst_total+igst_total),0) AS tax, COALESCE(SUM(grand_total),0) AS total
-     FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED' AND return_date BETWEEN ? AND ?`,
+     FROM purchase_returns WHERE company_id = ? AND status = 'APPROVED' AND return_date BETWEEN ? AND ?${scopeSql(sc, RETURN_BRANCH('purchase_returns'))}`,
     [cid, from, to]
   );
   b.gross_taxable = Number(b.taxable);
@@ -108,20 +109,20 @@ async function purchaseTotals(cid, from, to) {
   const [e] = await query(
     `SELECT COALESCE(SUM(taxable_amount),0) AS taxable, COALESCE(SUM(total_amount),0) AS total,
             COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount+sgst_amount+igst_amount ELSE 0 END),0) AS itc
-     FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ?`,
+     FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`,
     [cid, from, to]
   );
   return { b, e };
 }
 
 const REPORTS = {
-  async summary(cid, from, to) {
-    const { s, cn, dn } = await salesTotals(cid, from, to);
-    const { b, e } = await purchaseTotals(cid, from, to);
-    const [recv] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date BETWEEN ? AND ?`, [cid, from, to]);
-    const [paid] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'OUTGOING' AND payment_date BETWEEN ? AND ?`, [cid, from, to]);
-    const [ar] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${RECEIVABLE_DOC_SQL})`, [cid]);
-    const [ap] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED'`, [cid]);
+  async summary(cid, from, to, sc) {
+    const { s, cn, dn } = await salesTotals(cid, from, to, sc);
+    const { b, e } = await purchaseTotals(cid, from, to, sc);
+    const [recv] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`, [cid, from, to]);
+    const [paid] = await query(`SELECT COALESCE(SUM(amount),0) AS amt FROM payments WHERE company_id = ? AND direction = 'OUTGOING' AND payment_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')}`, [cid, from, to]);
+    const [ar] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${RECEIVABLE_DOC_SQL})${scopeSql(sc, 'branch_id')}`, [cid]);
+    const [ap] = await query(`SELECT COALESCE(SUM(balance_due),0) AS amt FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED'${scopeSql(sc, 'branch_id')}`, [cid]);
     const netSales = round2(Number(s.taxable) - Number(cn.taxable) + Number(dn.taxable));
     const gross = round2(netSales - Number(b.taxable));
     const net = round2(gross - Number(e.taxable));
@@ -147,10 +148,10 @@ const REPORTS = {
     return { columns: [col('metric', 'Metric'), col('value', 'Amount', 'money')], rows };
   },
 
-  async quarters(cid, from, to) {
-    const sales = await query(`SELECT DATE_FORMAT(invoice_date, '%Y-%m-01') AS m, SUM(CASE WHEN doc_type = 'CREDIT_NOTE' THEN -taxable_total ELSE taxable_total END) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE') AND invoice_date BETWEEN ? AND ? GROUP BY m`, [cid, from, to]);
-    const bills = await query(`SELECT DATE_FORMAT(bill_date, '%Y-%m-01') AS m, SUM(taxable_total) AS amt FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date BETWEEN ? AND ? GROUP BY m`, [cid, from, to]);
-    const exps = await query(`SELECT DATE_FORMAT(expense_date, '%Y-%m-01') AS m, SUM(taxable_amount) AS amt FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ? GROUP BY m`, [cid, from, to]);
+  async quarters(cid, from, to, sc) {
+    const sales = await query(`SELECT DATE_FORMAT(invoice_date, '%Y-%m-01') AS m, SUM(CASE WHEN doc_type = 'CREDIT_NOTE' THEN -taxable_total ELSE taxable_total END) AS amt FROM sales_invoices WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE') AND invoice_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} GROUP BY m`, [cid, from, to]);
+    const bills = await query(`SELECT DATE_FORMAT(bill_date, '%Y-%m-01') AS m, SUM(taxable_total) AS amt FROM purchase_bills WHERE company_id = ? AND status = 'APPROVED' AND bill_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} GROUP BY m`, [cid, from, to]);
+    const exps = await query(`SELECT DATE_FORMAT(expense_date, '%Y-%m-01') AS m, SUM(taxable_amount) AS amt FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} GROUP BY m`, [cid, from, to]);
     const map = new Map();
     const add = (list, field) => list.forEach((r) => {
       const q = fyQuarter(r.m);
@@ -169,14 +170,14 @@ const REPORTS = {
     };
   },
 
-  async 'profit-by-product'(cid, from, to) {
+  async 'profit-by-product'(cid, from, to, sc) {
     const rows = await query(
       `SELECT sii.item_name AS item, COALESCE(it.sku, '') AS sku, SUM(sii.qty) AS qty, SUM(sii.taxable_amount) AS sales,
               SUM(sii.qty * COALESCE(it.purchase_price, 0)) AS cost
        FROM sales_invoice_items sii
        JOIN sales_invoices si ON si.id = sii.invoice_id
        LEFT JOIN items it ON it.id = sii.item_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        GROUP BY sii.item_name, it.sku ORDER BY sales DESC`,
       [cid, from, to]
     );
@@ -193,7 +194,7 @@ const REPORTS = {
     };
   },
 
-  async 'profit-loss'(cid, from, to) {
+  async 'profit-loss'(cid, from, to, sc) {
     const t = await tradingProfit(cid, from, to);
     const rows = [
       { particulars: 'TRADING ACCOUNT', amount: null, section: true },
@@ -219,7 +220,7 @@ const REPORTS = {
     };
   },
 
-  async 'balance-sheet'(cid, from, to) {
+  async 'balance-sheet'(cid, from, to, sc) {
     const bs = await balanceSheet(cid, to);
     const side = (title, groups, total) => [
       { particulars: title, amount: null, section: true },
@@ -238,7 +239,7 @@ const REPORTS = {
     };
   },
 
-  async 'cash-bank'(cid, from, to) {
+  async 'cash-bank'(cid, from, to, sc) {
     const accounts = (await accountBalances(cid, to)).filter((a) => a.kind === 'CASH' || a.kind === 'BANK');
     const rows = [];
     for (const a of accounts) {
@@ -253,7 +254,7 @@ const REPORTS = {
     };
   },
 
-  async 'invoice-aging'(cid, from, to) {
+  async 'invoice-aging'(cid, from, to, sc) {
     // Age as of the period end, but never a future date: for the current year that is today,
     // otherwise invoices due next week would all show as 90+ days overdue.
     const today = new Date().toISOString().slice(0, 10);
@@ -261,7 +262,7 @@ const REPORTS = {
     const rows = await query(
       `SELECT si.invoice_number, si.invoice_date, si.due_date, si.balance_due, p.name AS customer, DATEDIFF(?, COALESCE(si.due_date, si.invoice_date)) AS days
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${RECEIVABLE_DOC_SQL}) AND si.balance_due > 0 AND si.invoice_date <= ?`,
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${RECEIVABLE_DOC_SQL}) AND si.balance_due > 0 AND si.invoice_date <= ?${scopeSql(sc, 'si.branch_id')}`,
       [asOf, cid, to]
     );
     const by = new Map();
@@ -284,12 +285,12 @@ const REPORTS = {
     };
   },
 
-  async sales(cid, from, to) {
+  async sales(cid, from, to, sc) {
     const rows = await query(
       `SELECT si.invoice_date, si.invoice_number, si.doc_type, p.name AS customer, p.gstin, si.taxable_total, (si.cgst_total + si.sgst_total + si.igst_total) AS tax,
               si.grand_total, si.paid_amount, si.balance_due, si.payment_status
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        ORDER BY si.invoice_date, si.id`,
       [cid, from, to]
     );
@@ -301,12 +302,12 @@ const REPORTS = {
     };
   },
 
-  async estimate(cid, from, to) {
+  async estimate(cid, from, to, sc) {
     const rows = await query(
       `SELECT si.invoice_date, si.invoice_number, si.doc_type, p.name AS customer, si.grand_total, si.status, si.customer_signed_name,
               (SELECT x.invoice_number FROM sales_invoices x WHERE x.source_doc_id = si.id LIMIT 1) AS converted_to
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.doc_type IN ('QUOTATION', 'PROFORMA') AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.doc_type IN ('QUOTATION', 'PROFORMA') AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        ORDER BY si.invoice_date, si.id`,
       [cid, from, to]
     );
@@ -318,11 +319,11 @@ const REPORTS = {
     };
   },
 
-  async payment(cid, from, to) {
+  async payment(cid, from, to, sc) {
     const rows = await query(
       `SELECT pay.payment_date, p.name AS party, si.invoice_number, pay.payment_mode, pay.reference_no, pay.amount
        FROM payments pay JOIN parties p ON p.id = pay.party_id LEFT JOIN sales_invoices si ON si.id = pay.sales_invoice_id
-       WHERE pay.company_id = ? AND pay.direction = 'INCOMING' AND pay.payment_date BETWEEN ? AND ? ORDER BY pay.payment_date, pay.id`,
+       WHERE pay.company_id = ? AND pay.direction = 'INCOMING' AND pay.payment_date BETWEEN ? AND ?${scopeSql(sc, 'pay.branch_id')} ORDER BY pay.payment_date, pay.id`,
       [cid, from, to]
     );
     const out = rows.map((r) => ({ ...r, payment_date: ymd(r.payment_date), invoice_number: r.invoice_number || 'On account' }));
@@ -333,12 +334,12 @@ const REPORTS = {
     };
   },
 
-  async 'sales-by-customer'(cid, from, to) {
+  async 'sales-by-customer'(cid, from, to, sc) {
     const rows = await query(
       `SELECT p.name AS customer, p.gstin, COUNT(*) AS invoices, SUM(si.taxable_total) AS taxable, SUM(si.cgst_total + si.sgst_total + si.igst_total) AS tax,
               SUM(si.grand_total) AS total, SUM(si.paid_amount) AS paid, SUM(si.balance_due) AS balance
        FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        GROUP BY p.id, p.name, p.gstin ORDER BY total DESC`,
       [cid, from, to]
     );
@@ -349,12 +350,12 @@ const REPORTS = {
     };
   },
 
-  async 'sales-by-user'(cid, from, to) {
+  async 'sales-by-user'(cid, from, to, sc) {
     const rows = await query(
       `SELECT COALESCE(u.full_name, 'System / Recurring') AS created_by_name, COALESCE(NULLIF(si.salesperson, ''), '—') AS salesperson, COUNT(*) AS invoices,
               SUM(si.taxable_total) AS taxable, SUM(si.grand_total) AS total
        FROM sales_invoices si LEFT JOIN users u ON u.id = si.created_by
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        GROUP BY created_by_name, salesperson ORDER BY total DESC`,
       [cid, from, to]
     );
@@ -365,20 +366,20 @@ const REPORTS = {
     };
   },
 
-  async 'sales-by-product'(cid, from, to) {
-    return salesByLineType(cid, from, to, 'PRODUCT');
+  async 'sales-by-product'(cid, from, to, sc) {
+    return salesByLineType(cid, from, to, 'PRODUCT', sc);
   },
 
-  async 'sales-by-service'(cid, from, to) {
-    return salesByLineType(cid, from, to, 'SERVICE');
+  async 'sales-by-service'(cid, from, to, sc) {
+    return salesByLineType(cid, from, to, 'SERVICE', sc);
   },
 
-  async 'sales-by-category'(cid, from, to) {
+  async 'sales-by-category'(cid, from, to, sc) {
     const rows = await query(
       `SELECT COALESCE(NULLIF(it.category, ''), 'Uncategorised') AS category, COUNT(DISTINCT si.id) AS invoices, SUM(sii.qty) AS qty,
               SUM(sii.taxable_amount) AS taxable, SUM(sii.line_total) AS total
        FROM sales_invoice_items sii JOIN sales_invoices si ON si.id = sii.invoice_id LEFT JOIN items it ON it.id = sii.item_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        GROUP BY category ORDER BY total DESC`,
       [cid, from, to]
     );
@@ -389,12 +390,12 @@ const REPORTS = {
     };
   },
 
-  async bill(cid, from, to) {
+  async bill(cid, from, to, sc) {
     const rows = await query(
       `SELECT pb.bill_date, pb.bill_number, pb.vendor_invoice_no, p.name AS vendor, pb.taxable_total, (pb.cgst_total + pb.sgst_total + pb.igst_total) AS tax,
               pb.grand_total, pb.paid_amount, pb.balance_due, pb.payment_status, pb.entry_source
        FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-       WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ? ORDER BY pb.bill_date, pb.id`,
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?${scopeSql(sc, 'pb.branch_id')} ORDER BY pb.bill_date, pb.id`,
       [cid, from, to]
     );
     const out = rows.map((r) => ({ ...r, bill_date: ymd(r.bill_date) }));
@@ -405,11 +406,11 @@ const REPORTS = {
     };
   },
 
-  async 'purchase-order'(cid, from, to) {
+  async 'purchase-order'(cid, from, to, sc) {
     const rows = await query(
       `SELECT po.po_date, po.po_number, p.name AS vendor, po.expected_date, po.status, po.grand_total, COALESCE(pb.bill_number, '') AS bill_number
        FROM purchase_orders po JOIN parties p ON p.id = po.vendor_id LEFT JOIN purchase_bills pb ON pb.id = po.linked_bill_id
-       WHERE po.company_id = ? AND po.po_date BETWEEN ? AND ? ORDER BY po.po_date, po.id`,
+       WHERE po.company_id = ? AND po.po_date BETWEEN ? AND ?${scopeSql(sc, 'po.branch_id')} ORDER BY po.po_date, po.id`,
       [cid, from, to]
     );
     const out = rows.map((r) => ({ ...r, po_date: ymd(r.po_date), expected_date: ymd(r.expected_date) }));
@@ -420,14 +421,14 @@ const REPORTS = {
     };
   },
 
-  async 'po-by-vendor'(cid, from, to) {
+  async 'po-by-vendor'(cid, from, to, sc) {
     const rows = await query(
       `SELECT p.name AS vendor, COUNT(*) AS orders,
               SUM(CASE WHEN po.status IN ('OPEN','SENT','DRAFT') THEN 1 ELSE 0 END) AS open_orders,
               SUM(CASE WHEN po.status = 'CONVERTED' THEN 1 ELSE 0 END) AS converted,
               SUM(CASE WHEN po.status <> 'CANCELLED' THEN po.grand_total ELSE 0 END) AS total
        FROM purchase_orders po JOIN parties p ON p.id = po.vendor_id
-       WHERE po.company_id = ? AND po.po_date BETWEEN ? AND ? GROUP BY p.id, p.name ORDER BY total DESC`,
+       WHERE po.company_id = ? AND po.po_date BETWEEN ? AND ?${scopeSql(sc, 'po.branch_id')} GROUP BY p.id, p.name ORDER BY total DESC`,
       [cid, from, to]
     );
     return {
@@ -437,19 +438,19 @@ const REPORTS = {
     };
   },
 
-  async 'purchase-by-product'(cid, from, to) {
-    return purchaseByType(cid, from, to, 'GOODS');
+  async 'purchase-by-product'(cid, from, to, sc) {
+    return purchaseByType(cid, from, to, 'GOODS', sc);
   },
 
-  async 'purchase-by-service'(cid, from, to) {
-    return purchaseByType(cid, from, to, 'SERVICE');
+  async 'purchase-by-service'(cid, from, to, sc) {
+    return purchaseByType(cid, from, to, 'SERVICE', sc);
   },
 
-  async 'payment-made'(cid, from, to) {
+  async 'payment-made'(cid, from, to, sc) {
     const rows = await query(
       `SELECT pay.payment_date, p.name AS party, pb.bill_number, pay.payment_mode, pay.reference_no, pay.amount
        FROM payments pay JOIN parties p ON p.id = pay.party_id LEFT JOIN purchase_bills pb ON pb.id = pay.purchase_bill_id
-       WHERE pay.company_id = ? AND pay.direction = 'OUTGOING' AND pay.payment_date BETWEEN ? AND ? ORDER BY pay.payment_date, pay.id`,
+       WHERE pay.company_id = ? AND pay.direction = 'OUTGOING' AND pay.payment_date BETWEEN ? AND ?${scopeSql(sc, 'pay.branch_id')} ORDER BY pay.payment_date, pay.id`,
       [cid, from, to]
     );
     const out = rows.map((r) => ({ ...r, payment_date: ymd(r.payment_date), bill_number: r.bill_number || 'On account' }));
@@ -460,11 +461,11 @@ const REPORTS = {
     };
   },
 
-  async expense(cid, from, to) {
+  async expense(cid, from, to, sc) {
     const rows = await query(
       `SELECT expense_date, category, vendor_name, taxable_amount, (cgst_amount + sgst_amount + igst_amount) AS gst, total_amount, payment_mode,
               CASE WHEN itc_eligible = 1 THEN 'Yes' ELSE 'No' END AS itc, CASE WHEN recurring_frequency <> 'NONE' THEN recurring_frequency WHEN source_expense_id IS NOT NULL THEN 'Auto' ELSE '' END AS recurring
-       FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ? ORDER BY expense_date, id`,
+       FROM expenses WHERE company_id = ? AND expense_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} ORDER BY expense_date, id`,
       [cid, from, to]
     );
     const out = rows.map((r) => ({ ...r, expense_date: ymd(r.expense_date) }));
@@ -475,13 +476,13 @@ const REPORTS = {
     };
   },
 
-  async stock(cid, from, to) {
+  async stock(cid, from, to, sc) {
     const rows = await query(
       `SELECT it.sku, it.name, COALESCE(it.category, '') AS category, it.unit, it.stock_qty, it.low_stock_alert, it.purchase_price, it.sale_price,
               COALESCE((SELECT SUM(sii.qty) FROM sales_invoice_items sii JOIN sales_invoices si ON si.id = sii.invoice_id
-                        WHERE sii.item_id = it.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?), 0) AS sold,
+                        WHERE sii.item_id = it.id AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}), 0) AS sold,
               COALESCE((SELECT SUM(pbi.qty) FROM purchase_bill_items pbi JOIN purchase_bills pb ON pb.id = pbi.bill_id
-                        WHERE pbi.item_id = it.id AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?), 0) AS purchased
+                        WHERE pbi.item_id = it.id AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?${scopeSql(sc, 'pb.branch_id')}), 0) AS purchased
        FROM items it WHERE it.company_id = ? AND it.item_type = 'GOODS' ORDER BY it.name`,
       [from, to, from, to, cid]
     );
@@ -505,36 +506,36 @@ const REPORTS = {
     };
   },
 
-  async tax(cid, from, to) {
+  async tax(cid, from, to, sc) {
     const out = await query(
       `SELECT sii.gst_rate AS rate,
               SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -sii.taxable_amount ELSE sii.taxable_amount END) AS taxable,
               SUM(CASE WHEN si.doc_type = 'CREDIT_NOTE' THEN -(sii.cgst_amount + sii.sgst_amount + sii.igst_amount) ELSE sii.cgst_amount + sii.sgst_amount + sii.igst_amount END) AS tax
        FROM sales_invoice_items sii JOIN sales_invoices si ON si.id = sii.invoice_id
-       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE') AND si.invoice_date BETWEEN ? AND ?
+       WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE') AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')}
        GROUP BY sii.gst_rate`,
       [cid, from, to]
     );
     const shipping = await query(
       `SELECT shipping_tax_rate AS rate, SUM(shipping_cost) AS taxable, SUM(shipping_tax_amount) AS tax FROM sales_invoices
-       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND shipping_cost > 0 AND invoice_date BETWEEN ? AND ? GROUP BY shipping_tax_rate`,
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND shipping_cost > 0 AND invoice_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} GROUP BY shipping_tax_rate`,
       [cid, from, to]
     );
     const inBills = await query(
       `SELECT pbi.gst_rate AS rate, SUM(pbi.taxable_amount) AS taxable, SUM(pbi.cgst_amount + pbi.sgst_amount + pbi.igst_amount) AS tax
        FROM purchase_bill_items pbi JOIN purchase_bills pb ON pb.id = pbi.bill_id
-       WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ? GROUP BY pbi.gst_rate`,
+       WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?${scopeSql(sc, 'pb.branch_id')} GROUP BY pbi.gst_rate`,
       [cid, from, to]
     );
     const inRet = await query(
       `SELECT pri.gst_rate AS rate, -SUM(pri.taxable_amount) AS taxable, -SUM(pri.cgst_amount + pri.sgst_amount + pri.igst_amount) AS tax
        FROM purchase_return_items pri JOIN purchase_returns pr ON pr.id = pri.return_id
-       WHERE pr.company_id = ? AND pr.status = 'APPROVED' AND pr.return_date BETWEEN ? AND ? GROUP BY pri.gst_rate`,
+       WHERE pr.company_id = ? AND pr.status = 'APPROVED' AND pr.return_date BETWEEN ? AND ?${scopeSql(sc, RETURN_BRANCH('pr'))} GROUP BY pri.gst_rate`,
       [cid, from, to]
     );
     const inExp = await query(
       `SELECT gst_rate AS rate, SUM(taxable_amount) AS taxable, SUM(cgst_amount + sgst_amount + igst_amount) AS tax
-       FROM expenses WHERE company_id = ? AND itc_eligible = 1 AND expense_date BETWEEN ? AND ? GROUP BY gst_rate`,
+       FROM expenses WHERE company_id = ? AND itc_eligible = 1 AND expense_date BETWEEN ? AND ?${scopeSql(sc, 'branch_id')} GROUP BY gst_rate`,
       [cid, from, to]
     );
     const map = new Map();
@@ -559,12 +560,12 @@ const REPORTS = {
   },
 };
 
-async function salesByLineType(cid, from, to, lineType) {
+async function salesByLineType(cid, from, to, lineType, sc) {
   const rows = await query(
     `SELECT sii.item_name AS item, MAX(sii.hsn_sac) AS hsn, SUM(sii.qty) AS qty, MAX(sii.unit) AS unit,
             SUM(sii.taxable_amount) AS taxable, SUM(sii.cgst_amount + sii.sgst_amount + sii.igst_amount) AS tax, SUM(sii.line_total) AS total
      FROM sales_invoice_items sii JOIN sales_invoices si ON si.id = sii.invoice_id
-     WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ? AND sii.line_type = ?
+     WHERE si.company_id = ? AND si.status = 'FINALIZED' AND si.doc_type IN (${SALES_DOC_SQL}) AND si.invoice_date BETWEEN ? AND ?${scopeSql(sc, 'si.branch_id')} AND sii.line_type = ?
      GROUP BY sii.item_name ORDER BY total DESC`,
     [cid, from, to, lineType]
   );
@@ -575,14 +576,14 @@ async function salesByLineType(cid, from, to, lineType) {
   };
 }
 
-async function purchaseByType(cid, from, to, itemType) {
+async function purchaseByType(cid, from, to, itemType, sc) {
   const typeFilter = itemType === 'SERVICE' ? `it.item_type = 'SERVICE'` : `(it.item_type = 'GOODS' OR it.id IS NULL)`;
   const rows = await query(
     `SELECT pbi.item_name AS item, MAX(pbi.hsn_sac) AS hsn, SUM(pbi.qty) AS qty, MAX(pbi.unit) AS unit,
             SUM(pbi.taxable_amount) AS taxable, SUM(pbi.cgst_amount + pbi.sgst_amount + pbi.igst_amount) AS tax, SUM(pbi.line_total) AS total,
             ROUND(SUM(pbi.taxable_amount) / NULLIF(SUM(pbi.qty), 0), 2) AS avg_rate
      FROM purchase_bill_items pbi JOIN purchase_bills pb ON pb.id = pbi.bill_id LEFT JOIN items it ON it.id = pbi.item_id
-     WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ? AND ${typeFilter}
+     WHERE pb.company_id = ? AND pb.status = 'APPROVED' AND pb.bill_date BETWEEN ? AND ?${scopeSql(sc, 'pb.branch_id')} AND ${typeFilter}
      GROUP BY pbi.item_name ORDER BY total DESC`,
     [cid, from, to]
   );
@@ -599,13 +600,23 @@ export function defaultRange() {
   return { from: `${fyStart}-04-01`, to: `${fyStart + 1}-03-31` };
 }
 
-export async function runBusinessReport(key, companyId, from, to) {
+/** Reports built from the ledger, which isn't split by branch yet: always for the whole company. */
+export const COMPANY_WIDE_REPORTS = new Set(['profit-loss', 'balance-sheet', 'cash-bank']);
+
+export async function runBusinessReport(key, companyId, from, to, scope = null) {
   const fn = REPORTS[key];
   if (!fn) return null;
   const range = defaultRange();
   const f = /^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) ? from : range.from;
   const t = /^\d{4}-\d{2}-\d{2}$/.test(String(to || '')) ? to : range.to;
-  const result = await fn(companyId, f, t);
+  const narrowed = Boolean(scope?.ids);
+  const sc = COMPANY_WIDE_REPORTS.has(key) ? null : scope;
+  const result = await fn(companyId, f, t, sc);
+  if (narrowed && COMPANY_WIDE_REPORTS.has(key)) {
+    result.note = `Shown for the whole company: the books of account aren't split by branch.${result.note ? ` ${result.note}` : ''}`;
+  } else if (narrowed && key === 'stock') {
+    result.note = 'Stock in hand is held company-wide; purchased and sold quantities are for the selected branch.';
+  }
   const coerce = (r) => {
     const o = { ...r };
     for (const c of result.columns) {
@@ -615,7 +626,7 @@ export async function runBusinessReport(key, companyId, from, to) {
     }
     return o;
   };
-  return { key, title: TITLES[key], from: f, to: t, ...result, rows: result.rows.map(coerce), totals: result.totals ? coerce(result.totals) : null };
+  return { key, title: TITLES[key], from: f, to: t, branchLabel: scope?.label || 'All branches', companyWide: COMPANY_WIDE_REPORTS.has(key), ...result, rows: result.rows.map(coerce), totals: result.totals ? coerce(result.totals) : null };
 }
 
 export function reportsToCsv(report) {

@@ -52,9 +52,9 @@ export async function insertPurchaseBill(conn, company, {
   );
   for (const l of calc.items) {
     await conn.execute(
-      `INSERT INTO purchase_bill_items (bill_id, item_id, item_name, hsn_sac, qty, unit, rate, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
+      `INSERT INTO purchase_bill_items (bill_id, item_id, item_name, hsn_sac, qty, unit, rate, discount_pct, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ins.insertId, l.itemId, l.itemName, l.hsnSac, l.qty, l.unit, l.rate, Number(l.discountPct || 0), l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
     );
     if (moveStock && status === 'APPROVED' && l.itemId) {
       await conn.execute(

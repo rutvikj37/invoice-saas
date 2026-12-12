@@ -263,3 +263,91 @@ test('Invoice-level discount and line pre-tax rate reconcile deterministically',
   assert.equal(gstVal.grand_total_expected, 1055);
   assert.equal(gstVal.discrepancy_amount, 0);
 });
+
+function formNet(n) {
+  const gross = n.items.reduce((s, it) => {
+    const g = Math.round(it.qty * it.rate * 100) / 100;
+    const t = Math.round((g - Math.round(g * (it.discountPct || 0)) / 100) * 100) / 100;
+    return s + t + (t * it.gstRate) / 100;
+  }, 0);
+  return Math.round(gross - n.discountTotal);
+}
+
+test('Scanner autofill: line discount is kept as a discount % so the form total matches the bill', () => {
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'Shree Traders', vendorGstin: '27AABCB3456D1Z4', invoiceNumber: 'ST-9', placeOfSupplyCode: '27',
+    taxableTotal: 900, cgstTotal: 81, sgstTotal: 81, grandTotal: 1062,
+    items: [{ itemName: 'Cable', qty: 10, rate: 100, discountPct: 10, taxableAmount: 900, gstRate: 18, cgstAmount: 81, sgstAmount: 81, lineTotal: 1062 }],
+  }, '27');
+  assert.equal(n.items[0].rate, 100);
+  assert.equal(n.items[0].discountPct, 10);
+  assert.equal(formNet(n), 1062);
+});
+
+test('Scanner autofill: GST % comes from the printed tax amounts, not a guessed 18%', () => {
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'Fresh Foods', invoiceNumber: 'FF-1', placeOfSupplyCode: '27', grandTotal: 1050,
+    items: [{ itemName: 'Rice', qty: 10, rate: 100, taxableAmount: 1000, gstRate: 18, cgstAmount: 25, sgstAmount: 25 }],
+  }, '27');
+  assert.equal(n.items[0].gstRate, 5);
+  assert.equal(formNet(n), 1050);
+});
+
+test('Scanner autofill: tax-inclusive (MRP) rates are converted to pre-tax rates', () => {
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'Mart', invoiceNumber: 'M-77', placeOfSupplyCode: '27', grandTotal: 2360,
+    items: [{ itemName: 'Soap box', qty: 20, rate: 118, gstRate: 18 }],
+  }, '27');
+  assert.equal(n.reconciliation, 'RATES_WERE_TAX_INCLUSIVE');
+  assert.equal(n.items[0].rate, 100);
+  assert.equal(formNet(n), 2360);
+});
+
+test('Scanner autofill: a bill discount already inside the line amounts is not subtracted twice', () => {
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'Mart', invoiceNumber: 'M-78', placeOfSupplyCode: '27', discountTotal: 100, grandTotal: 1180,
+    items: [{ itemName: 'Tray', qty: 10, rate: 100, gstRate: 18 }],
+  }, '27');
+  assert.equal(n.discountTotal, 0);
+  assert.equal(formNet(n), 1180);
+});
+
+// Real distributor bill (NOVAARA VENTUR INVH/050393): MRP + Rate columns, 0.23% discount, scheme on one line,
+// Grand Total 3149 then a credit-note adjustment of 305 -> Amount Payable 2844.
+const novaaraBill = (overrides = {}) => ({
+  vendorName: 'NOVAARA VENTUR', vendorGstin: '27AAWFN0072D1Z7', invoiceNumber: 'INVH/050393', placeOfSupplyCode: '27',
+  taxableTotal: 2669, cgstTotal: 240.21, sgstTotal: 240.21, grandTotal: 3149, creditAdjustment: 305, creditNoteRef: 'CN/024382', amountPayable: 2844,
+  items: [
+    { itemName: '3442693 RADICOOL ESSENTIAL 20X1L', qty: 4, unit: 'Pack', rate: 234.35, mrp: 367, taxableAmount: 935.23, gstRate: 18, cgstAmount: 84.17, sgstAmount: 84.17 },
+    { itemName: '3442930 CRB ESS 15W40 CI-4 PLUS 4X5L', qty: 1, unit: 'Pack', rate: 1355.42, mrp: 1999, taxableAmount: 1352.31, gstRate: 18, cgstAmount: 121.71, sgstAmount: 121.71 },
+    { itemName: '3442521 ACTIV SCT+GR 12X.8ML', qty: 1, unit: 'Pack', rate: 385.46, mrp: 535, schemeDiscount: 3.12, taxableAmount: 381.46, gstRate: 18, cgstAmount: 34.33, sgstAmount: 34.33 },
+  ],
+  ...overrides,
+});
+
+test('Scanner autofill: distributor bill keeps printed rates, adds discount % and matches 3149', () => {
+  const n = normalizeGeminiInvoicePayload(novaaraBill(), '27');
+  assert.deepEqual(n.items.map((it) => it.rate), [234.35, 1355.42, 385.46]);
+  assert.ok(n.items.every((it) => it.discountPct > 0 && it.discountPct < 1.2));
+  assert.ok(Math.abs(formNet(n) - 3149) <= 1);
+  assert.equal(n.creditAdjustment, 305);
+});
+
+test('Scanner autofill: grand total read as Amount Payable is restored to the invoice value', () => {
+  const n = normalizeGeminiInvoicePayload(novaaraBill({ grandTotal: 2844, amountPayable: 0 }), '27');
+  assert.equal(n.grandTotal, 3149);
+  assert.equal(n.amountPayable, 2844);
+});
+
+test('Scanner autofill: lines above the printed taxable total get the missing discount spread over them', () => {
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'Dist', invoiceNumber: 'D-1', placeOfSupplyCode: '27', taxableTotal: 900, cgstTotal: 81, sgstTotal: 81, grandTotal: 1062,
+    items: [
+      { itemName: 'A', qty: 2, rate: 300, gstRate: 18 },
+      { itemName: 'B', qty: 4, rate: 100, gstRate: 18 },
+    ],
+  }, '27');
+  assert.equal(n.reconciliation, 'LINE_DISCOUNT_ADDED');
+  assert.equal(n.items[0].discountPct, 10);
+  assert.ok(Math.abs(formNet(n) - 1062) <= 1);
+});
