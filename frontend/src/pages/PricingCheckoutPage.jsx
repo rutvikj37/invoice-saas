@@ -240,7 +240,7 @@ export function PricingCheckoutPage() {
             By continuing, you agree to our{' '}
             <Link to="/terms" className="text-light-primary hover:underline">Terms of Service</Link>,{' '}
             <Link to="/privacy" className="text-light-primary hover:underline">Privacy Policy</Link>, and{' '}
-            <Link to="/refund" className="text-light-primary hover:underline">Cancellation &amp; Refund Policy</Link>.
+            <Link to="/refund" className="text-light-primary hover:underline">Refund Policy</Link>.
           </p>
         </div>
       </main>
