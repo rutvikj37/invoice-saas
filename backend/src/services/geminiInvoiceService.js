@@ -376,6 +376,10 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isReasoningModel(model) {
+  return /^(gpt-5|o\d)/i.test(String(model || ''));
+}
+
 async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal }) {
   const mime = mimeType || 'application/pdf';
   const b64 = buffer.toString('base64');
@@ -435,7 +439,9 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
   const primaryModel = env.openaiModel || 'gpt-4o';
   const candidateModels = primaryModel === 'gpt-4o-mini'
     ? [primaryModel, primaryModel]
-    : [primaryModel, primaryModel, 'gpt-4o-mini'];
+    : isReasoningModel(primaryModel)
+      ? [primaryModel, primaryModel, 'gpt-4o']
+      : [primaryModel, primaryModel, 'gpt-4o-mini'];
 
   let lastError = null;
   for (let i = 0; i < candidateModels.length; i += 1) {
@@ -453,7 +459,8 @@ async function callOpenAiExtraction({ prompt, buffer, fileName, mimeType, signal
       },
       body: JSON.stringify({
         model,
-        temperature: 0,
+        // GPT-5 / o-series reasoning models reject a temperature setting; they take a reasoning effort instead.
+        ...(isReasoningModel(model) ? { reasoning: { effort: env.openaiReasoningEffort || 'low' } } : { temperature: 0 }),
         input: [
           {
             role: 'user',

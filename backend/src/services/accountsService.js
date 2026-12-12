@@ -283,12 +283,13 @@ export async function gstPosition(companyId, asOf, taxesAccountBalance = 0) {
 export async function balanceSheet(companyId, asOf) {
   const fy = fyLabelForDate(asOf);
   const fyStart = fyRange(fy).from;
-  const [accounts, parties, stock, current, earlier] = await Promise.all([
+  const [accounts, parties, stock, current, earlier, booksOpeningStock] = await Promise.all([
     accountBalances(companyId, asOf),
     partyBalances(companyId, asOf),
     stockValueAt(companyId, asOf),
     tradingProfit(companyId, fyStart, asOf),
     tradingProfit(companyId, null, prevDay(fyStart)),
+    stockValueAt(companyId, null),
   ]);
   const byKind = (k) => accounts.filter((a) => a.kind === k);
   const sum = (list) => round2(list.reduce((t, a) => t + n(a.balance), 0));
@@ -333,6 +334,15 @@ export async function balanceSheet(companyId, asOf) {
   const total = (side) => round2(side.reduce((t, g) => t + g.lines.reduce((x, l) => x + n(l.amount), 0), 0));
   let totalL = total(liabilities);
   let totalA = total(assets);
+  // Stock entered on items when the books began is owner's capital brought into the business. Without an
+  // opening capital entry for it, credit it to capital (up to the gap) instead of showing it as a difference.
+  let openingStockCapital = 0;
+  const gap = round2(totalA - totalL);
+  if (gap >= 0.01 && booksOpeningStock.value > 0) {
+    openingStockCapital = round2(Math.min(gap, booksOpeningStock.value));
+    liabilities[0].lines.splice(capitalAccounts.length, 0, { name: 'Opening stock brought in (capital)', amount: openingStockCapital });
+    totalL = total(liabilities);
+  }
   const difference = round2(totalA - totalL);
   if (Math.abs(difference) >= 0.01) {
     const line = { name: 'Difference in opening balances', amount: Math.abs(difference), difference: true };
@@ -341,7 +351,7 @@ export async function balanceSheet(companyId, asOf) {
     totalL = total(liabilities);
     totalA = total(assets);
   }
-  return { asOf, fy, liabilities, assets, totalLiabilities: totalL, totalAssets: totalA, difference, profit: current, gst, stock };
+  return { asOf, fy, liabilities, assets, totalLiabilities: totalL, totalAssets: totalA, difference, openingStockCapital, profit: current, gst, stock };
 }
 
 /**
@@ -366,6 +376,7 @@ export async function trialBalance(companyId, asOf) {
     const debitNormal = !['CAPITAL', 'LOAN', 'OTHER_LIABILITY'].includes(a.kind);
     add(ACCOUNT_KINDS[a.kind]?.label || a.kind, a.name, n(a.balance), debitNormal);
   }
+  add('Capital account', 'Opening stock brought in (capital)', bs.openingStockCapital || 0, false);
   add('Capital account', 'Profit / loss of earlier years', earlier, false);
   for (const x of parties) add(x.balance >= 0 ? 'Sundry debtors' : 'Sundry creditors', x.name, x.balance, true);
   add('Stock', `Opening stock (${fyStart})`, p.openingStock, true);

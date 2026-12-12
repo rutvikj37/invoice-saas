@@ -286,7 +286,14 @@ export function PurchaseScannerPage() {
         }));
       }
     } catch (err) {
-      setError(err.message);
+      const existing = err.status === 409 && err.data?.party;
+      if (existing) {
+        // Vendor with this GSTIN already exists: select it rather than creating a duplicate.
+        setVendors((prev) => (prev.some((v) => String(v.id) === String(existing.id)) ? prev : [...prev, existing]));
+        setEditForm((prev) => ({ ...prev, vendorId: String(existing.id), stateCode: existing.state_code || prev.stateCode }));
+      } else {
+        setError(err.message);
+      }
     } finally {
       setCreatingVendor(false);
     }
@@ -1526,6 +1533,17 @@ export function PurchaseScannerPage() {
                     {' '}(difference {formatINR(Math.abs(formSummary.grand - Number(extracted.grandTotal)))}). Check each line's qty, rate, discount and GST % against the bill before posting.
                   </div>
                 )}
+                {(() => {
+                  const d = Date.parse(`${editForm?.billDate || ''}T00:00:00`);
+                  if (!Number.isFinite(d)) return null;
+                  const days = (Date.now() - d) / 86400000;
+                  if (days >= -1 && days <= 180) return null;
+                  return (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-body-sm text-amber-900">
+                      Bill date {editForm.billDate} is {days < 0 ? 'in the future' : 'more than 6 months old'}. Check the date on the bill before posting; a wrong year moves this bill out of this year's books and GST returns.
+                    </div>
+                  );
+                })()}
                 {Number(extracted.creditAdjustment || 0) > 0 && (
                   <div className="mt-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-body-sm text-sky-900">
                     This bill has a credit note adjustment of {formatINR(extracted.creditAdjustment)}

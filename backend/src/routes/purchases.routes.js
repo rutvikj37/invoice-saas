@@ -337,6 +337,11 @@ async function createPurchaseBillFromPayload({
     tcsRate,
     items: resolvedItems,
   });
+  if (status === 'APPROVED' && !(Number(calc.grandTotal) > 0)) {
+    const err = new Error('This bill adds up to ₹0. Enter the qty and rate of each line before posting it.');
+    err.status = 400;
+    throw err;
+  }
 
   const dueFallback = new Date(
     Date.parse(`${billDate || new Date().toISOString().slice(0, 10)}T00:00:00Z`) +
@@ -1032,7 +1037,9 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
         continue;
       }
 
-      const posted = await createPurchaseBillFromPayload({
+      let posted;
+      try {
+        posted = await createPurchaseBillFromPayload({
         company: scanCompany,
         user: req.user,
         vendor,
@@ -1053,9 +1060,16 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
           qty: Number(it.qty || 1),
           unit: it.unit || 'Nos',
           rate: Number(it.rate || 0),
+          // The scanner expresses scheme / cash discounts as a line discount % so the bill matches its printed total.
+          discountPct: Number(it.discountPct || 0),
           gstRate: Number(it.gstRate ?? 18),
         })),
-      });
+        });
+      } catch (postErr) {
+        if (!postErr.status) throw postErr;
+        skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: postErr.message });
+        continue;
+      }
 
       approved.push({
         scanId: scan.id,

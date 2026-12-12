@@ -67,6 +67,15 @@ router.post('/', async (req, res, next) => {
       const v = validateGstin(gstin);
       if (!v.valid) return res.status(400).json({ error: v.error });
       if (v.stateCode) resolvedStateCode = v.stateCode;
+      // One party per GSTIN: a second "NOVAARA VENTUR" splits the ledger and the duplicate-bill check.
+      const existing = await query(`SELECT * FROM parties WHERE company_id = ? AND UPPER(gstin) = ? LIMIT 1`, [req.company.id, gstin.trim().toUpperCase()]);
+      if (existing.length) {
+        return res.status(409).json({
+          error: `${existing[0].name} already has GSTIN ${gstin.trim().toUpperCase()}. Use that party instead of creating a new one.`,
+          code: 'DUPLICATE_GSTIN',
+          party: existing[0],
+        });
+      }
     }
     const stateName = getStateName(resolvedStateCode);
 
