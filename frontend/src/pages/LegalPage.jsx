@@ -6,21 +6,15 @@ import { apiRequest } from '../api/client.js';
 const CONTACT_EMAIL = 'contact@techxsolutions.in';
 
 export function LegalPage({ type = 'privacy' }) {
-  const [supportEmail, setSupportEmail] = useState('billing@techxsolutions.io');
-  const [price, setPrice] = useState(1999);
   const [gst, setGst] = useState(18);
 
   useEffect(() => {
     apiRequest('/billing/public-config')
       .then((d) => {
-        if (d.config?.support_email) setSupportEmail(d.config.support_email);
-        if (d.config?.annual_base_price) setPrice(Number(d.config.annual_base_price));
         if (d.config?.gst_rate) setGst(Number(d.config.gst_rate));
       })
       .catch(() => {});
   }, []);
-
-  const total = (price * (1 + gst / 100)).toFixed(2);
 
   const titles = {
     privacy: 'Privacy Policy',
@@ -51,7 +45,7 @@ export function LegalPage({ type = 'privacy' }) {
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 sm:p-8 flex flex-col gap-4 leading-relaxed text-body-md text-light-on-surface-variant">
           <h1 className="font-headline text-headline-lg text-light-on-surface">{titles[type]}</h1>
-          <div className="text-body-sm text-light-outline">Effective Date: {type === 'refund' ? '12 December 2026' : '01 December 2026'} · TechX Invoice AI</div>
+          <div className="text-body-sm text-light-outline">Effective Date: 12 December 2026 · TechX Invoice AI</div>
 
           {type === 'privacy' && (
             <>
@@ -69,7 +63,10 @@ export function LegalPage({ type = 'privacy' }) {
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">4. Data Retention &amp; Contact</h2>
               <p>
-                After subscription expiry, your workspace enters read-only mode so you can download GSTR-1 and accounting registers anytime. For privacy or deletion requests, contact <strong className="text-light-on-surface">{supportEmail}</strong>.
+                After your plan ends, your workspace stays in read-only mode for 30 days so you can download GSTR-1, invoices and accounting registers. After 30 days, we may permanently delete your workspace data. Please export everything you need before then.
+              </p>
+              <p>
+                For privacy or deletion requests, write to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong>. Techxsolutions, Ahmedabad, Gujarat, India. All communication is by email only.
               </p>
             </>
           )}
@@ -82,16 +79,28 @@ export function LegalPage({ type = 'privacy' }) {
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">2. Subscription Plans &amp; Expiry</h2>
               <p>
-                Plans are prepaid for a fixed period (currently 6 months or 1 year) at the price shown at checkout, plus {gst}% GST. Payments are non-refundable (see the Cancellation &amp; Refund Policy). Upon expiration, creating or modifying invoices, purchases, parties, or payments is paused until renewal, while read-only access and CSV/PDF report exports remain available.
+                Plans are prepaid for a fixed period (currently 6 months or 1 year) at the price shown at checkout, plus {gst}% GST. We do not offer a free trial, and plans do not renew automatically. Payments are non-refundable (see the <Link to="/refund" className="text-light-primary hover:underline">Refund Policy</Link>). Upon expiration, creating or modifying invoices, purchases, parties, or payments is paused until renewal, while read-only access and CSV/PDF report exports remain available for 30 days. After that, we may permanently delete your workspace data.
               </p>
               <h2 className="font-title text-title-md text-light-on-surface pt-2">3. AI Bill Scanning Credits</h2>
               <p>
                 Each plan includes an AI credit allowance for bill scanning and confirmed AI assistant actions. Manual purchase entry and deterministic GST invoicing always consume 0 AI credits. Extracted AI bill fields must be reviewed and approved by an authorized user before posting.
               </p>
-              <h2 className="font-title text-title-md text-light-on-surface pt-2">4. Contact</h2>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">4. Support</h2>
               <p>
-                For billing or legal inquiries, write to <strong className="text-light-on-surface">{supportEmail}</strong>.
+                If you face any problem with the Platform, raise a support ticket from the customer support section inside the app (available 24 hours a day, 7 days a week) or write to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong>. Our team works Monday to Friday, 10:00 AM to 6:30 PM IST, except public holidays. Support is by email and in-app tickets only; we do not provide phone support.
               </p>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">5. Governing Law &amp; Jurisdiction</h2>
+              <p>
+                These Terms are governed by the laws of India. The courts at Ahmedabad, Gujarat, India have exclusive jurisdiction over all disputes relating to these Terms, any payment, or the use of TechX Invoice AI. Disputes may first be referred to arbitration seated in Ahmedabad under the Arbitration and Conciliation Act, 1996, as described in the Refund Policy.
+              </p>
+              <h2 className="font-title text-title-md text-light-on-surface pt-2">6. Contact</h2>
+              <p>
+                <strong className="text-light-on-surface">Techxsolutions</strong><br />
+                Ahmedabad, Gujarat, India<br />
+                Email: {CONTACT_EMAIL}<br />
+                GSTIN: 24AAYFT1888M1Z4
+              </p>
+              <p>All billing, legal and support communication must be made by email to <strong className="text-light-on-surface">{CONTACT_EMAIL}</strong>.</p>
             </>
           )}
 
