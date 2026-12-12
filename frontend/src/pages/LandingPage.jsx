@@ -96,6 +96,7 @@ export function LandingPage() {
   const [promoError, setPromoError] = useState('');
   const [showPromoPopup, setShowPromoPopup] = useState(false);
   const [showSampleInvoice, setShowSampleInvoice] = useState(false);
+  const [showOnboardingVideo, setShowOnboardingVideo] = useState(false);
 
   const dismissPromoPopup = () => {
     setShowPromoPopup(false);
@@ -295,17 +296,24 @@ export function LandingPage() {
     };
   }, [activePromo, appliedPromo, rzpBusy]);
 
+  const openOnboardingVideo = () => {
+    // Pause the hero reel so two videos don't play at once.
+    videoRef.current?.pause();
+    setShowOnboardingVideo(true);
+  };
+
   useEffect(() => {
-    if (!showPromoPopup && !showSampleInvoice) return undefined;
+    if (!showPromoPopup && !showSampleInvoice && !showOnboardingVideo) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (showOnboardingVideo) setShowOnboardingVideo(false);
         if (showSampleInvoice) setShowSampleInvoice(false);
         if (showPromoPopup) dismissPromoPopup();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showPromoPopup, showSampleInvoice, activePromo]);
+  }, [showPromoPopup, showSampleInvoice, showOnboardingVideo, activePromo]);
 
   useEffect(() => {
     const tick = () => {
@@ -682,6 +690,14 @@ export function LandingPage() {
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
                   <span className="underline sm:no-underline">View Sample GST Invoice</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={openOnboardingVideo}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 sm:border sm:border-white/35 sm:hover:bg-white/10 text-white/95 hover:text-white font-semibold text-xs sm:text-sm py-1.5 sm:px-4 sm:py-3 rounded-xl transition-colors cursor-pointer"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                  <span className="underline sm:no-underline">Watch Setup Video (2 min)</span>
+                </button>
               </div>
 
               <p className="mt-2.5 sm:mt-3 text-xs sm:text-[15px] text-[#DCE6FF]">
@@ -797,6 +813,14 @@ export function LandingPage() {
                 <p className="mt-2.5 mb-0 text-xs text-[#DCE6FF] text-center font-medium">
                   Watch how businesses create GST bills in 30 sec
                 </p>
+                <button
+                  type="button"
+                  onClick={openOnboardingVideo}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                  See the full setup — login to first invoice
+                </button>
               </div>
             </div>
           </div>
@@ -1589,6 +1613,58 @@ export function LandingPage() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" className="cta-arrow"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         </button>
       </div>
+
+      {/* Onboarding Video Modal */}
+      {showOnboardingVideo && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="onb-video-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1B3F]/80 backdrop-blur-xs p-3 sm:p-5"
+          onClick={() => setShowOnboardingVideo(false)}
+        >
+          <div
+            className="relative w-full max-w-4xl rounded-2xl bg-[#0B1B3F] shadow-2xl border border-white/15 overflow-hidden animate-fade-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 text-white">
+              <div className="min-w-0">
+                <h3 id="onb-video-title" className="text-sm sm:text-lg font-extrabold m-0">
+                  Complete setup in 2 minutes — login to your first GST invoice
+                </h3>
+                <p className="text-[11px] sm:text-xs text-[#C7D2EA] m-0">Hindi · with subtitles · 1:46</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close video"
+                onClick={() => setShowOnboardingVideo(false)}
+                className="shrink-0 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <video
+              src="/videos/onboarding-hindi.mp4"
+              controls
+              autoPlay
+              playsInline
+              className="w-full aspect-video bg-black"
+            >
+              <track kind="subtitles" src="/videos/onboarding-hindi.vtt" srcLang="hi" label="Hindi" default />
+            </video>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 px-4 sm:px-5 py-3 bg-[#06112B]">
+              <span className="text-xs sm:text-sm text-[#DCE6FF]">Ready to start? Your account is activated instantly after payment.</span>
+              <button
+                type="button"
+                onClick={() => { setShowOnboardingVideo(false); handleBuyNow(); }}
+                className="w-full sm:w-auto bg-[#FACC15] hover:bg-[#FDE047] text-[#0B1B3F] font-extrabold text-sm px-5 py-2.5 rounded-xl cursor-pointer"
+              >
+                Buy Now – ₹{effectivePriceLabel}/{perShort}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Sample GST Tax Invoice Modal */}
       {showSampleInvoice && (
