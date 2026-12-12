@@ -77,9 +77,10 @@ export function CreateInvoicePage() {
   const { id: editId } = useParams();
   const [searchParams] = useSearchParams();
   const { company, setCompany, can } = useAuth();
-  const { activeBranches, activeBranch, defaultBranch, multiBranch, branches } = useBranches();
+  const { activeBranches, activeBranch, defaultBranch, multiBranch, branches, access } = useBranches();
   const [branchId, setBranchId] = useState('');
-  const currentBranch = branches.find((b) => String(b.id) === String(branchId)) || activeBranch || defaultBranch || null;
+  const myDefault = branches.find((b) => Number(b.id) === Number(access.defaultBranchId) && Number(b.is_active));
+  const currentBranch = branches.find((b) => String(b.id) === String(branchId)) || activeBranch || myDefault || defaultBranch || activeBranches[0] || null;
   const branchCompany = useMemo(() => companyAsBranch(company, currentBranch), [company, currentBranch]);
   const branchParam = currentBranch ? `&branchId=${currentBranch.id}` : '';
   const isEditing = Boolean(editId);

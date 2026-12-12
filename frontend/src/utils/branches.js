@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest, getActiveBranchId, getActiveCompanyId } from '../api/client.js';
+import { apiRequest, getActiveBranchId, getActiveCompanyId, setActiveBranchId } from '../api/client.js';
 
 // One fetch per company per page load, shared by the header, forms and settings.
 const cache = new Map();
@@ -9,7 +9,16 @@ function load(force = false) {
   const key = getActiveCompanyId() || 'default';
   if (!force && cache.has(key)) return cache.get(key);
   const p = apiRequest('/company/branches')
-    .then((r) => r.branches || [])
+    .then((r) => {
+      const list = r.branches || [];
+      list.access = r.access || { all: true, defaultBranchId: null };
+      // The picked branch was removed or the member lost access to it: go back to all of theirs.
+      const picked = getActiveBranchId();
+      if (picked !== 'all' && r.branches && !list.some((b) => String(b.id) === String(picked) && Number(b.is_active))) {
+        setActiveBranchId('all');
+      }
+      return list;
+    })
     .catch(() => []);
   cache.set(key, p);
   return p;
@@ -49,10 +58,11 @@ export function useBranches(enabled = true) {
   const activeId = getActiveBranchId();
   const activeBranches = branches.filter((b) => Number(b.is_active));
   const defaultBranch = branches.find((b) => Number(b.is_default)) || null;
-  const activeBranch = activeId !== 'all' ? branches.find((b) => String(b.id) === String(activeId)) || null : null;
+  const activeBranch = activeId !== 'all' ? branches.find((b) => String(b.id) === String(activeId) && Number(b.is_active)) || null : null;
   const reload = useCallback(() => refreshBranches(), []);
 
   return {
+    access: branches.access || { all: true, defaultBranchId: null },
     branches,
     activeBranches,
     defaultBranch,

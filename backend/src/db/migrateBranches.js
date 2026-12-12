@@ -72,6 +72,31 @@ export async function ensureBranchSchema() {
     }
   }
 
+  // ---- Phase 2: branch access per team member ----
+  if (!(await hasColumn('company_users', 'all_branches'))) {
+    await query(`ALTER TABLE company_users ADD COLUMN all_branches TINYINT(1) NOT NULL DEFAULT 1, ADD COLUMN default_branch_id INT NULL`);
+  }
+  const roleCol = await query(
+    `SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'company_users' AND COLUMN_NAME = 'role'`,
+    [env.db.database]
+  );
+  if (roleCol[0] && !String(roleCol[0].COLUMN_TYPE).includes('BRANCH_MANAGER')) {
+    await query(`ALTER TABLE company_users MODIFY COLUMN role ENUM('OWNER', 'ADMIN', 'BRANCH_MANAGER', 'ACCOUNTANT', 'STAFF') NOT NULL DEFAULT 'STAFF'`);
+  }
+  await query(`
+    CREATE TABLE IF NOT EXISTS company_user_branches (
+      company_user_id INT NOT NULL,
+      branch_id INT NOT NULL,
+      PRIMARY KEY (company_user_id, branch_id),
+      KEY idx_cub_branch (branch_id),
+      CONSTRAINT fk_cub_member FOREIGN KEY (company_user_id) REFERENCES company_users(id) ON DELETE CASCADE,
+      CONSTRAINT fk_cub_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+  if (!(await hasColumn('audit_logs', 'branch_id'))) {
+    await query(`ALTER TABLE audit_logs ADD COLUMN branch_id INT NULL, ADD KEY idx_audit_branch (company_id, branch_id)`);
+  }
+
   // One Head Office per company, from its own profile.
   await query(`
     INSERT INTO branches (company_id, name, code, is_default, is_active, state_code, state_name, gstin)

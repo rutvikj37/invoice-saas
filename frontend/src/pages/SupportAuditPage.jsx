@@ -188,6 +188,8 @@ export function SupportAuditPage() {
   const [tickets, setTickets] = useState([]);
   const [meta, setMeta] = useState(null);
   const [logs, setLogs] = useState([]);
+  const [auditBranches, setAuditBranches] = useState([]);
+  const [auditBranch, setAuditBranch] = useState('');
   const [filter, setFilter] = useState('ACTIVE');
   const [search, setSearch] = useState('');
   const [active, setActive] = useState(null);
@@ -214,6 +216,7 @@ export function SupportAuditPage() {
     loadList();
     apiRequest('/workspace/support/meta').then(setMeta).catch(() => {});
     apiRequest('/workspace/audit-logs').then((d) => setLogs(d.logs || [])).catch(() => {});
+    apiRequest('/company/branches').then((d) => setAuditBranches(d.branches || [])).catch(() => {});
     const id = params.get('ticket');
     if (id) openTicket(id);
     // Pick up replies from the team without a page refresh.
@@ -386,6 +389,15 @@ export function SupportAuditPage() {
         </>
       ) : (
         <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-x-auto">
+          {auditBranches.length > 1 && (
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-light-outline-variant">
+              <label htmlFor="audit-branch" className="text-body-sm text-light-on-surface-variant">Branch</label>
+              <select id="audit-branch" value={auditBranch} onChange={(e) => setAuditBranch(e.target.value)} className="h-8 px-2 rounded-md border border-light-outline-variant bg-light-surface text-body-sm">
+                <option value="">All branches</option>
+                {auditBranches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+          )}
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
@@ -393,15 +405,17 @@ export function SupportAuditPage() {
                 <th className="px-4 py-3 font-label text-label-md">Actor</th>
                 <th className="px-4 py-3 font-label text-label-md">Action</th>
                 <th className="px-4 py-3 font-label text-label-md">Entity</th>
+                {auditBranches.length > 1 && <th className="px-4 py-3 font-label text-label-md">Branch</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant">
-              {logs.map((l) => (
+              {logs.filter((l) => !auditBranch || String(l.branch_id) === auditBranch).map((l) => (
                 <tr key={l.id}>
                   <td className="px-4 py-3 text-body-sm tabular-nums">{formatDate(l.created_at)}</td>
                   <td className="px-4 py-3 font-medium">{l.actor_name}</td>
                   <td className="px-4 py-3 font-mono text-mono-sm">{l.action}</td>
                   <td className="px-4 py-3 text-body-sm">{l.entity_type} #{l.entity_id}</td>
+                  {auditBranches.length > 1 && <td className="px-4 py-3 text-body-sm">{l.branch_name ? `${l.branch_name} (${l.branch_code})` : '—'}</td>}
                 </tr>
               ))}
             </tbody>

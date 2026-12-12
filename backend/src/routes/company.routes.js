@@ -12,6 +12,59 @@ import { GST_REG_TYPES, formatDocNumber } from '../services/docTypes.js';
 import { getMailStatus, sendMail, verifySmtpConnection } from '../services/mailService.js';
 import branchesRoutes from './branches.routes.js';
 
+const TEAM_ROLES = ['ADMIN', 'BRANCH_MANAGER', 'ACCOUNTANT', 'STAFF'];
+
+/** Team list with each member's branch access. */
+async function teamMembers(companyId) {
+  const members = await query(
+    `SELECT cu.id, cu.role, cu.status, cu.created_at, cu.all_branches, cu.default_branch_id,
+            u.id AS user_id, u.full_name, u.email, u.phone, u.last_login_at
+     FROM company_users cu
+     JOIN users u ON u.id = cu.user_id
+     WHERE cu.company_id = ?
+     ORDER BY cu.id ASC`,
+    [companyId]
+  );
+  const links = await query(
+    `SELECT cub.company_user_id, cub.branch_id FROM company_user_branches cub
+     JOIN company_users cu ON cu.id = cub.company_user_id WHERE cu.company_id = ?`,
+    [companyId]
+  );
+  return members.map((m) => ({
+    ...m,
+    all_branches: Number(m.all_branches) === 1 || ['OWNER', 'ADMIN'].includes(m.role),
+    branch_ids: links.filter((l) => l.company_user_id === m.id).map((l) => l.branch_id),
+  }));
+}
+
+/**
+ * Validates { allBranches, branchIds, defaultBranchId } from the team form.
+ * Returns null when the body says nothing about branches.
+ */
+async function cleanBranchAccess(companyId, body, role) {
+  if (body.allBranches === undefined && body.branchIds === undefined && body.defaultBranchId === undefined) return null;
+  const branches = await query(`SELECT id, is_active FROM branches WHERE company_id = ?`, [companyId]);
+  const known = new Set(branches.map((b) => Number(b.id)));
+  const all = role === 'ADMIN' ? true : body.allBranches !== false && body.allBranches !== 0 && body.allBranches !== '0';
+  const ids = all ? [] : [...new Set((Array.isArray(body.branchIds) ? body.branchIds : []).map(Number))];
+  if (ids.some((id) => !known.has(id))) throw Object.assign(new Error('One of the selected branches does not belong to this company.'), { status: 400 });
+  if (!all && !ids.length) throw Object.assign(new Error('Pick at least one branch, or give access to all branches.'), { status: 400 });
+  let def = body.defaultBranchId ? Number(body.defaultBranchId) : null;
+  if (def && !known.has(def)) def = null;
+  if (def && !all && !ids.includes(def)) def = ids[0];
+  if (!def && !all) def = ids[0];
+  return { all, ids, def };
+}
+
+async function saveBranchAccess(conn, memberId, access) {
+  if (!access) return;
+  await conn.execute(`UPDATE company_users SET all_branches = ?, default_branch_id = ? WHERE id = ?`, [access.all ? 1 : 0, access.def, memberId]);
+  await conn.execute(`DELETE FROM company_user_branches WHERE company_user_id = ?`, [memberId]);
+  for (const id of access.ids) {
+    await conn.execute(`INSERT INTO company_user_branches (company_user_id, branch_id) VALUES (?, ?)`, [memberId, id]);
+  }
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGO_DIR = path.resolve(__dirname, '../../uploads/logos');
 fs.mkdirSync(LOGO_DIR, { recursive: true });
@@ -460,15 +513,7 @@ router.delete('/logo', requireAuth, requireCompany, requirePermission('settings.
 
 router.get('/team', requireAuth, requireCompany, async (req, res, next) => {
   try {
-    const members = await query(
-      `SELECT cu.id, cu.role, cu.status, cu.created_at, u.id AS user_id, u.full_name, u.email, u.phone, u.last_login_at
-       FROM company_users cu
-       JOIN users u ON u.id = cu.user_id
-       WHERE cu.company_id = ?
-       ORDER BY cu.id ASC`,
-      [req.company.id]
-    );
-    res.json({ members });
+    res.json({ members: await teamMembers(req.company.id) });
   } catch (err) {
     next(err);
   }
@@ -478,12 +523,18 @@ router.post('/team/invite', requireAuth, requireCompany, requirePermission('team
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
     const fullName = String(req.body.fullName || '').trim() || 'Team Member';
-    const role = ['ADMIN', 'ACCOUNTANT', 'STAFF'].includes(req.body.role) ? req.body.role : 'STAFF';
+    const role = TEAM_ROLES.includes(req.body.role) ? req.body.role : 'STAFF';
     if (role === 'ADMIN' && req.companyRole !== 'OWNER') {
       return res.status(403).json({ error: 'Only the workspace owner can add admins.' });
     }
     if (!email || !email.includes('@')) {
       return res.status(400).json({ error: 'Valid email is required.' });
+    }
+    let access;
+    try {
+      access = await cleanBranchAccess(req.company.id, req.body, role);
+    } catch (e) {
+      return res.status(e.status || 400).json({ error: e.message });
     }
 
     await withTransaction(async (conn) => {
@@ -503,6 +554,8 @@ router.post('/team/invite', requireAuth, requireCompany, requirePermission('team
          ON DUPLICATE KEY UPDATE role = VALUES(role), status = 'ACTIVE'`,
         [req.company.id, userId, role]
       );
+      const [cu] = await conn.execute(`SELECT id FROM company_users WHERE company_id = ? AND user_id = ?`, [req.company.id, userId]);
+      await saveBranchAccess(conn, cu[0].id, access);
     });
 
     await logAudit({
@@ -512,15 +565,10 @@ router.post('/team/invite', requireAuth, requireCompany, requirePermission('team
       entityType: 'TEAM',
       entityId: email,
       action: 'TEAM_MEMBER_ADDED',
-      details: { email, role },
+      details: { email, role, branches: access ? (access.all ? 'ALL' : access.ids) : 'ALL' },
     });
 
-    const members = await query(
-      `SELECT cu.id, cu.role, cu.status, cu.created_at, u.id AS user_id, u.full_name, u.email, u.phone, u.last_login_at
-       FROM company_users cu JOIN users u ON u.id = cu.user_id WHERE cu.company_id = ?`,
-      [req.company.id]
-    );
-    res.status(201).json({ members });
+    res.status(201).json({ members: await teamMembers(req.company.id) });
   } catch (err) {
     next(err);
   }
@@ -529,8 +577,8 @@ router.post('/team/invite', requireAuth, requireCompany, requirePermission('team
 router.patch('/team/:id', requireAuth, requireCompany, requirePermission('team.manage'), async (req, res, next) => {
   try {
     const { role, status } = req.body;
-    if (role && !['ADMIN', 'ACCOUNTANT', 'STAFF'].includes(role)) {
-      return res.status(400).json({ error: 'Role must be ADMIN, ACCOUNTANT or STAFF.' });
+    if (role && !TEAM_ROLES.includes(role)) {
+      return res.status(400).json({ error: 'Role must be ADMIN, BRANCH_MANAGER, ACCOUNTANT or STAFF.' });
     }
     if (status && !['ACTIVE', 'DISABLED'].includes(status)) {
       return res.status(400).json({ error: 'Status must be ACTIVE or DISABLED.' });
@@ -543,10 +591,22 @@ router.patch('/team/:id', requireAuth, requireCompany, requirePermission('team.m
     if (Number(target[0].user_id) === Number(target[0].owner_user_id)) {
       return res.status(400).json({ error: "The owner's access cannot be changed." });
     }
-    await query(
-      `UPDATE company_users SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ? AND company_id = ?`,
-      [role || null, status || null, req.params.id, req.company.id]
-    );
+    if (target[0].role === 'ADMIN' && role && role !== 'ADMIN' && req.companyRole !== 'OWNER') {
+      return res.status(403).json({ error: 'Only the workspace owner can change an admin.' });
+    }
+    let access;
+    try {
+      access = await cleanBranchAccess(req.company.id, req.body, role || target[0].role);
+    } catch (e) {
+      return res.status(e.status || 400).json({ error: e.message });
+    }
+    await withTransaction(async (conn) => {
+      await conn.execute(
+        `UPDATE company_users SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ? AND company_id = ?`,
+        [role || null, status || null, req.params.id, req.company.id]
+      );
+      await saveBranchAccess(conn, target[0].id, access || ((role || target[0].role) === 'ADMIN' ? { all: true, ids: [], def: target[0].default_branch_id } : null));
+    });
     await logAudit({
       companyId: req.company.id,
       userId: req.user.id,
@@ -554,9 +614,9 @@ router.patch('/team/:id', requireAuth, requireCompany, requirePermission('team.m
       entityType: 'TEAM',
       entityId: String(req.params.id),
       action: 'TEAM_MEMBER_UPDATED',
-      details: { role, status },
+      details: { role, status, branches: access ? (access.all ? 'ALL' : access.ids) : undefined },
     });
-    res.json({ success: true });
+    res.json({ success: true, members: await teamMembers(req.company.id) });
   } catch (err) {
     next(err);
   }

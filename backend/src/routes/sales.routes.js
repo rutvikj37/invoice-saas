@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { branchScope, guardDocs } from '../services/branchService.js';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
@@ -166,6 +167,7 @@ router.post('/public/:token/payment-claim', async (req, res, next) => {
 // Authenticated workspace endpoints
 // ---------------------------------------------------------------------------
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/recurring\/(\d+)/, 'recurring_schedules'], [/^\/(\d+)(?:\/|$)/, 'sales_invoices']]));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);

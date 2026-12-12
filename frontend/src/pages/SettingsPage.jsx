@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { loadError } from '../components/ui/feedback.jsx';
 import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
 import { BranchesPanel } from '../components/settings/BranchesPanel.jsx';
+import { MemberBranchAccess } from '../components/settings/MemberBranchAccess.jsx';
+import { useBranches } from '../utils/branches.js';
 import {
   Building2,
   CheckCircle2,
@@ -57,6 +59,8 @@ function previewDocNumber(prefix, seq, financialYear, digits) {
 export function SettingsPage() {
   const { company, setCompany, can, user } = useAuth();
   const canManage = can('settings.manage');
+  const { branches: allBranches } = useBranches(Boolean(company));
+  const multiBranch = allBranches.length > 1;
   const { theme, setTheme } = useTheme();
   const [tab, setTab] = useState(can('settings.manage') ? 'NUMBERING' : 'SECURITY');
   const [form, setForm] = useState(company || {});
@@ -1143,6 +1147,7 @@ export function SettingsPage() {
                     className={fieldCls}
                   >
                     {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
+                    <option value="BRANCH_MANAGER">Branch manager</option>
                     <option value="ACCOUNTANT">Accountant / CA</option>
                     <option value="STAFF">Staff</option>
                   </select>
@@ -1161,6 +1166,7 @@ export function SettingsPage() {
                     <tr className="bg-light-surface border-b border-light-outline-variant">
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Member</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Role</th>
+                      {multiBranch && <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Branches</th>}
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Status</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant text-right">Access</th>
                     </tr>
@@ -1184,11 +1190,17 @@ export function SettingsPage() {
                             >
                               {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
                               {m.role === 'ADMIN' && company?.effective_role !== 'OWNER' && <option value="ADMIN">Admin</option>}
+                              <option value="BRANCH_MANAGER">Branch manager</option>
                               <option value="ACCOUNTANT">Accountant</option>
                               <option value="STAFF">Staff</option>
                             </select>
                           )}
                         </td>
+                        {multiBranch && (
+                          <td className="px-4 py-3">
+                            <MemberBranchAccess member={m} isOwner={m.user_id === company?.owner_user_id} canEdit={can('team.manage')} onSaved={(list) => list && setMembers(list)} />
+                          </td>
+                        )}
                         <td className="px-4 py-3"><Badge variant={m.status === 'ACTIVE' ? 'success' : 'neutral'}>{m.status}</Badge></td>
                         <td className="px-4 py-3 text-right">
                           {m.user_id !== company?.owner_user_id && m.user_id !== user?.id && (

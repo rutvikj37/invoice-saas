@@ -480,7 +480,7 @@ export function AppShell({ children }) {
                   {company?.legal_name || 'Setup Workspace'}
                 </span>
                 {company?.gstin && (
-                  <span className="hidden md:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
+                  <span className="hidden xl:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
                 )}
                 {role && role !== 'OWNER' && (
                   <span className="hidden md:inline px-1.5 py-0.5 rounded bg-light-surface-container text-label-sm text-light-on-surface-variant">{role}</span>
@@ -526,7 +526,7 @@ export function AppShell({ children }) {
           </div>
 
           {/* Global Search */}
-          <div className="relative flex-1 max-w-md">
+          <div className="relative flex-1 min-w-0 max-w-md">
             <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               ref={searchInputRef}
@@ -537,7 +537,7 @@ export function AppShell({ children }) {
               className="w-full h-9 pl-9 pr-14 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             />
             {!searchQuery && (
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+              <kbd className="hidden xl:inline-flex items-center whitespace-nowrap px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
                 Ctrl K
               </kbd>
             )}

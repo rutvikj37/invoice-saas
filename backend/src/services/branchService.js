@@ -1,3 +1,4 @@
+import { branchContext } from './requestContext.js';
 import { query } from '../db/pool.js';
 import { NUMBER_SERIES } from './financialYearService.js';
 
@@ -93,14 +94,21 @@ export function requestedBranchId(req) {
 }
 
 export async function resolveBranch(req, explicitId = undefined) {
-  const id = explicitId !== undefined ? explicitId : requestedBranchId(req);
-  if (id && id !== 'all') {
+  const access = req.user ? await branchAccess(req) : { all: true, ids: [] };
+  let id = explicitId !== undefined ? explicitId : requestedBranchId(req);
+  if (!id || id === 'all') id = access.defaultId || null;
+  if (id) {
     const b = await getBranch(req.company.id, id);
     if (!b) throw Object.assign(new Error('That branch does not belong to this company.'), { status: 400 });
+    if (!access.all && !access.ids.includes(Number(b.id))) throw forbidden(`You don't have access to the ${b.name} branch.`);
     if (!Number(b.is_active)) throw Object.assign(new Error(`Branch "${b.name}" is switched off. Switch it on in Settings → Branches first.`), { status: 400 });
+    noteBranch(b.id);
     return b;
   }
-  return getHeadOffice(req.company.id);
+  if (!access.all) throw forbidden('You have not been given access to any branch yet. Ask the workspace owner.');
+  const ho = await getHeadOffice(req.company.id);
+  noteBranch(ho?.id);
+  return ho;
 }
 
 /**
@@ -179,12 +187,23 @@ export async function stampBranch(conn, table, id, company) {
  * branch). Documents without a branch belong to the head office.
  */
 export async function branchFilter(req, alias) {
+  const access = req.user ? await branchAccess(req) : { all: true, ids: [] };
   const id = req.get?.('X-Branch-Id') || req.query?.branchId;
-  if (!id || id === 'all') return { sql: '', params: [] };
-  const b = await getBranch(req.company.id, id);
-  if (!b) return { sql: '', params: [] };
-  if (isHeadOffice(b)) return { sql: ` AND (${alias}.branch_id = ? OR ${alias}.branch_id IS NULL)`, params: [b.id] };
-  return { sql: ` AND ${alias}.branch_id = ?`, params: [b.id] };
+  const ho = await getHeadOffice(req.company.id);
+  const clause = (ids) => {
+    if (!ids.length) return { sql: ' AND 1 = 0', params: [] };
+    const nullOk = ho && ids.includes(Number(ho.id));
+    return {
+      sql: ` AND (${alias}.branch_id IN (${ids.map(() => '?').join(',')})${nullOk ? ` OR ${alias}.branch_id IS NULL` : ''})`,
+      params: ids,
+    };
+  };
+  if (id && id !== 'all') {
+    const b = await getBranch(req.company.id, id);
+    if (b && (access.all || access.ids.includes(Number(b.id)))) return clause([Number(b.id)]);
+  }
+  if (access.all) return { sql: '', params: [] };
+  return clause(access.ids);
 }
 
 /** Replaces company details on a loaded document with its branch's. */
@@ -198,4 +217,112 @@ export function overlayRenderable(row, branch) {
   const out = { ...row, branch_name: branch.name, branch_code: branch.code };
   for (const [from, to] of Object.entries(map)) if (filled(branch[from])) out[to] = branch[from];
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Branch access per user (phase 2)
+// ---------------------------------------------------------------------------
+export { branchContext };
+
+function forbidden(message) {
+  return Object.assign(new Error(message), { status: 403 });
+}
+
+/**
+ * Which branches the caller may use in the active company:
+ * { all: true } for owners, admins and members set to "All branches",
+ * otherwise { all: false, ids: [..], defaultId }. Cached on the request.
+ */
+export async function branchAccess(req) {
+  if (req._branchAccess) return req._branchAccess;
+  let access = { all: true, ids: [], defaultId: null };
+  const role = req.companyRole;
+  if (req.user?.role !== 'SUPER_ADMIN' && role && role !== 'OWNER' && role !== 'ADMIN') {
+    const rows = await query(
+      `SELECT id, all_branches, default_branch_id FROM company_users WHERE company_id = ? AND user_id = ? LIMIT 1`,
+      [req.company.id, req.user.id]
+    );
+    const cu = rows[0];
+    if (cu && !Number(cu.all_branches)) {
+      const br = await query(
+        `SELECT cub.branch_id FROM company_user_branches cub JOIN branches b ON b.id = cub.branch_id
+         WHERE cub.company_user_id = ? AND b.company_id = ?`,
+        [cu.id, req.company.id]
+      );
+      const ids = br.map((r) => Number(r.branch_id));
+      access = { all: false, ids, defaultId: ids.includes(Number(cu.default_branch_id)) ? Number(cu.default_branch_id) : ids[0] || null };
+    } else if (cu?.default_branch_id) {
+      access.defaultId = Number(cu.default_branch_id);
+    }
+  }
+  req._branchAccess = access;
+  return access;
+}
+
+export function canUseBranch(access, branchId, headOfficeId = null) {
+  if (access.all) return true;
+  const id = Number(branchId || headOfficeId);
+  return access.ids.includes(id);
+}
+
+/** Throws 403 unless the caller may open documents of this branch (NULL = head office). */
+export async function assertBranchAllowed(req, branchId) {
+  const access = await branchAccess(req);
+  if (access.all) return;
+  let id = branchId;
+  if (!id) id = (await getHeadOffice(req.company.id))?.id;
+  if (!access.ids.includes(Number(id))) throw forbidden('This document belongs to a branch you don\'t have access to.');
+}
+
+/**
+ * Router middleware: records branch access + the requested branch for audit
+ * entries, and rejects an X-Branch-Id the caller may not use.
+ */
+export function branchScope() {
+  return async (req, res, next) => {
+    try {
+      if (!req.company) return next();
+      const access = await branchAccess(req);
+      // A branch the caller may not use is ignored here: lists fall back to their own
+      // branches and creating a document in it is refused by resolveBranch.
+      const hdr = req.get('X-Branch-Id');
+      const allowed = hdr && hdr !== 'all' && (access.all || access.ids.includes(Number(hdr)));
+      branchContext.enterWith({ branchId: allowed ? Number(hdr) : null });
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+/**
+ * Router middleware: when the path matches one of [regex, table] the document
+ * with that id must be in a branch the caller may use. Missing rows pass
+ * through so the route's own 404 applies.
+ */
+export function guardDocs(rules) {
+  return async (req, res, next) => {
+    try {
+      if (!req.company) return next();
+      for (const [re, table] of rules) {
+        const m = re.exec(req.path);
+        if (!m) continue;
+        const rows = await query(`SELECT branch_id FROM ${table} WHERE id = ? AND company_id = ? LIMIT 1`, [m[1], req.company.id]);
+        if (!rows.length) return next();
+        await assertBranchAllowed(req, rows[0].branch_id);
+        noteBranch(rows[0].branch_id);
+        return next();
+      }
+      next();
+    } catch (err) {
+      if (err.status === 403) return res.status(403).json({ error: err.message });
+      next(err);
+    }
+  };
+}
+
+/** Records the branch of a document for audit entries written later in this request. */
+export function noteBranch(branchId) {
+  const store = branchContext.getStore();
+  if (store && branchId) store.branchId = Number(branchId);
 }

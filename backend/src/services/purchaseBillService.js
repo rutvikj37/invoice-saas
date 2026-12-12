@@ -1,4 +1,5 @@
 import { round2 } from './gstEngine.js';
+import { advanceSeries as bumpSeries, lockedNumbering, stampBranch } from './branchService.js';
 
 /**
  * Inserts an approved/draft purchase bill with its lines inside an open transaction,
@@ -27,8 +28,7 @@ export async function insertPurchaseBill(conn, company, {
   importSource = null,
   billRef = null,
 }) {
-  const [compRows] = await conn.execute(`SELECT purchase_prefix, next_purchase_seq, financial_year FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
-  const fresh = compRows[0] || company;
+  const fresh = await lockedNumbering(conn, company);
   const billNumber = billNumberOverride || `${fresh.purchase_prefix || 'PUR-'}${fresh.next_purchase_seq || 1}`;
   const today = new Date().toISOString().slice(0, 10);
 
@@ -65,9 +65,8 @@ export async function insertPurchaseBill(conn, company, {
   if (externalRef || importSource || billRef) {
     await conn.execute(`UPDATE purchase_bills SET external_ref = ?, import_source = ?, bill_ref = ? WHERE id = ?`, [externalRef, importSource, billRef, ins.insertId]);
   }
-  if (advanceSeries) {
-    await conn.execute(`UPDATE companies SET next_purchase_seq = next_purchase_seq + 1 WHERE id = ?`, [company.id]);
-  }
+  await stampBranch(conn, 'purchase_bills', ins.insertId, company);
+  if (advanceSeries) await bumpSeries(conn, company, 'next_purchase_seq');
   if (aiScanId) {
     await conn.execute(
       `UPDATE ai_bill_scans SET status = 'APPROVED', linked_bill_id = ?, matched_vendor_id = ? WHERE id = ? AND company_id = ?`,

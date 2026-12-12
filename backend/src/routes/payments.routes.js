@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { assertBranchAllowed, branchFilter, branchScope, guardDocs, noteBranch, resolveBranch } from '../services/branchService.js';
 import {
   RECEIVABLE_DOC_SQL,
   adjustBillPaid,
@@ -17,6 +18,7 @@ import { sendMail } from '../services/mailService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/remind\/(\d+)/, 'sales_invoices'], [/^\/(\d+)(?:\/|$)/, 'payments']]));
 router.use(requireWritePermission('payments.write'));
 router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
@@ -39,6 +41,9 @@ router.get('/', async (req, res, next) => {
       WHERE pay.company_id = ?
     `;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'pay');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (direction && direction !== 'ALL') {
       sql += ` AND pay.direction = ?`;
       params.push(direction);
@@ -144,6 +149,20 @@ router.post('/', async (req, res, next) => {
     if (!party.length) return res.status(404).json({ error: 'Party not found.' });
     const linkedInvoice = direction === 'INCOMING' ? salesInvoiceId || null : null;
     const linkedBill = direction === 'OUTGOING' ? purchaseBillId || null : null;
+    // A payment against a document belongs to that document's branch; otherwise to the picked branch.
+    let payBranchId;
+    if (linkedInvoice || linkedBill) {
+      const doc = await query(
+        linkedInvoice ? `SELECT branch_id FROM sales_invoices WHERE id = ? AND company_id = ?` : `SELECT branch_id FROM purchase_bills WHERE id = ? AND company_id = ?`,
+        [linkedInvoice || linkedBill, req.company.id]
+      );
+      if (doc.length) {
+        await assertBranchAllowed(req, doc[0].branch_id);
+        payBranchId = doc[0].branch_id || (await resolveBranch(req, null)).id;
+      }
+    }
+    if (!payBranchId) payBranchId = (await resolveBranch(req)).id;
+    noteBranch(payBranchId);
 
     const result = await withTransaction(async (conn) => {
       const payDate = paymentDate || new Date().toISOString().slice(0, 10);
@@ -153,6 +172,7 @@ router.post('/', async (req, res, next) => {
         [req.company.id, direction, partyId, linkedInvoice, linkedBill, payDate, payAmount, paymentMode, referenceNo, notes, req.user.id,
           direction === 'INCOMING' && !linkedInvoice && [5, 12, 18, 28].includes(Number(advanceGstRate)) ? Number(advanceGstRate) : null]
       );
+      await conn.execute(`UPDATE payments SET branch_id = ? WHERE id = ?`, [payBranchId, ins.insertId]);
 
       if (linkedInvoice) {
         const inv = await adjustInvoicePaid(conn, req.company.id, linkedInvoice, payAmount);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { branchFilter, branchScope, guardDocs, resolveBranch } from '../services/branchService.js';
 import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { round2 } from '../services/gstEngine.js';
@@ -6,6 +7,7 @@ import { addPeriod } from '../services/recurringService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'expenses']]));
 router.use(requireWritePermission('expenses.write'));
 router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
@@ -17,9 +19,10 @@ router.use((req, res, next) => {
 
 router.get('/', async (req, res, next) => {
   try {
+    const bf = await branchFilter(req, 'e');
     const expenses = await query(
-      `SELECT * FROM expenses WHERE company_id = ? ORDER BY expense_date DESC, id DESC`,
-      [req.company.id]
+      `SELECT e.* FROM expenses e WHERE e.company_id = ?${bf.sql} ORDER BY e.expense_date DESC, e.id DESC`,
+      [req.company.id, ...bf.params]
     );
     const summaryRows = await query(
       `SELECT
@@ -27,8 +30,8 @@ router.get('/', async (req, res, next) => {
          COALESCE(SUM(cgst_amount + sgst_amount + igst_amount), 0) AS total_gst,
          COALESCE(SUM(CASE WHEN itc_eligible = 1 THEN cgst_amount + sgst_amount + igst_amount ELSE 0 END), 0) AS eligible_itc,
          COALESCE(SUM(total_amount), 0) AS total_spend
-       FROM expenses WHERE company_id = ?`,
-      [req.company.id]
+       FROM expenses e WHERE e.company_id = ?${bf.sql}`,
+      [req.company.id, ...bf.params]
     );
     res.json({ expenses, summary: summaryRows[0] });
   } catch (err) {
@@ -115,7 +118,7 @@ router.post('/', async (req, res, next) => {
   try {
     const built = buildExpense(req.body);
     if (built.error) return res.status(400).json({ error: built.error });
-    const v = built.values;
+    const v = { ...built.values, branch_id: (await resolveBranch(req)).id };
     const cols = Object.keys(v);
     const ins = await query(
       `INSERT INTO expenses (company_id, created_by, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`,

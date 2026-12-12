@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { branchFilter } from '../services/branchService.js';
 import supportRouter from './support.routes.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
@@ -18,13 +19,15 @@ router.get('/search', requireCompany, async (req, res, next) => {
     if (!q) return res.json({ invoices: [], parties: [], items: [], bills: [] });
     const term = `%${q}%`;
     const cid = req.company.id;
+    const sf = await branchFilter(req, 'si');
+    const bf = await branchFilter(req, 'pb');
 
     const [invoices, parties, items, bills] = await Promise.all([
       query(
         `SELECT si.id, si.invoice_number, si.doc_type, si.grand_total, si.status, p.name AS party_name
          FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-         WHERE si.company_id = ? AND (si.invoice_number LIKE ? OR p.name LIKE ?) LIMIT 6`,
-        [cid, term, term]
+         WHERE si.company_id = ?${sf.sql} AND (si.invoice_number LIKE ? OR p.name LIKE ?) LIMIT 6`,
+        [cid, ...sf.params, term, term]
       ),
       query(
         `SELECT id, name, type, gstin, state_name FROM parties WHERE company_id = ? AND (name LIKE ? OR gstin LIKE ?) LIMIT 6`,
@@ -37,8 +40,8 @@ router.get('/search', requireCompany, async (req, res, next) => {
       query(
         `SELECT pb.id, pb.bill_number, pb.vendor_invoice_no, pb.grand_total, p.name AS vendor_name
          FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-         WHERE pb.company_id = ? AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?) LIMIT 6`,
-        [cid, term, term, term]
+         WHERE pb.company_id = ?${bf.sql} AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?) LIMIT 6`,
+        [cid, ...bf.params, term, term, term]
       ),
     ]);
 
@@ -75,9 +78,12 @@ router.post('/notifications/:id/read', requireCompany, async (req, res, next) =>
 
 router.get('/audit-logs', requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
+    const bf = await branchFilter(req, 'a');
     const logs = await query(
-      `SELECT * FROM audit_logs WHERE company_id = ? ORDER BY id DESC LIMIT 100`,
-      [req.company.id]
+      `SELECT a.*, b.name AS branch_name, b.code AS branch_code
+       FROM audit_logs a LEFT JOIN branches b ON b.id = a.branch_id
+       WHERE a.company_id = ?${bf.sql} ORDER BY a.id DESC LIMIT 200`,
+      [req.company.id, ...bf.params]
     );
     res.json({ logs });
   } catch (err) {

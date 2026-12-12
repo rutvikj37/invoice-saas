@@ -9,7 +9,8 @@ import { useBranches } from '../../utils/branches.js';
  * documents belong to it; "All branches" shows everything.
  */
 export function BranchSwitcher({ company }) {
-  const { activeBranches, activeBranch, multiBranch } = useBranches(Boolean(company));
+  const { activeBranches, activeBranch, multiBranch, access } = useBranches(Boolean(company));
+  const allLabel = access.all ? 'All branches' : 'All my branches';
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -37,7 +38,7 @@ export function BranchSwitcher({ company }) {
     window.location.reload();
   };
 
-  const label = activeBranch ? activeBranch.name : 'All branches';
+  const label = activeBranch ? activeBranch.name : allLabel;
 
   return (
     <div className="relative shrink-0" ref={ref}>
@@ -50,8 +51,8 @@ export function BranchSwitcher({ company }) {
         className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-light-surface border border-light-outline-variant hover:bg-light-surface-container"
       >
         {activeBranch ? <GitBranch className="w-3.5 h-3.5 text-light-primary" /> : <Layers className="w-3.5 h-3.5 text-light-outline" />}
-        <span className="hidden lg:inline font-label text-label-md text-light-on-surface truncate max-w-[140px]">{label}</span>
-        <span className={`font-mono text-mono-sm ${activeBranch ? 'text-light-on-surface lg:text-light-outline' : 'lg:hidden text-light-on-surface'}`}>
+        <span className="hidden xl:inline font-label text-label-md text-light-on-surface truncate max-w-[140px]">{label}</span>
+        <span className={`font-mono text-mono-sm ${activeBranch ? 'text-light-on-surface xl:text-light-outline' : 'xl:hidden text-light-on-surface'}`}>
           {activeBranch ? activeBranch.code : 'All'}
         </span>
         <ChevronDown className="w-3.5 h-3.5 text-light-outline" />
@@ -66,7 +67,7 @@ export function BranchSwitcher({ company }) {
             className={`w-full flex items-center gap-2 text-left px-2.5 py-2 rounded-md text-body-sm hover:bg-light-surface-container ${!activeBranch ? 'bg-light-primary-container/60' : ''}`}
           >
             <Layers className="w-4 h-4 text-light-outline shrink-0" />
-            <span className="flex-1 font-medium">All branches</span>
+            <span className="flex-1 font-medium">{allLabel}</span>
             {!activeBranch && <Check className="w-4 h-4 text-light-primary" />}
           </button>
           {activeBranches.map((b) => {
@@ -91,7 +92,7 @@ export function BranchSwitcher({ company }) {
             );
           })}
           <p className="px-2.5 pt-2 mt-1 border-t border-light-outline-variant text-label-sm text-light-outline">
-            New invoices and orders go to the branch you pick. With “All branches” they go to the head office.
+            New documents go to the branch you pick. With “{allLabel}” they go to {access.all ? 'the head office' : 'your default branch'}.
           </p>
         </div>
       )}

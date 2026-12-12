@@ -34,6 +34,7 @@ export function activeCreditsRemaining(sub, now = new Date()) {
 }
 
 import { releaseAllocations } from '../services/settlementService.js';
+import { branchFilter, branchScope, companyForBranch, guardDocs, resolveBranch } from '../services/branchService.js';
 const router = Router();
 
 // Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
@@ -68,6 +69,7 @@ router.get('/scans/:id/file', async (req, res, next) => {
 });
 
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/bills\/(\d+)(?:\/|$)/, 'purchase_bills']]));
 router.use(requireWritePermission('purchases.write'));
 router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
@@ -109,6 +111,9 @@ router.get('/bills', async (req, res, next) => {
       WHERE pb.company_id = ?
     `;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'pb');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (status && status !== 'ALL') {
       sql += ` AND pb.status = ?`;
       params.push(status);
@@ -421,8 +426,9 @@ router.post('/bills', async (req, res, next) => {
     const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_BILL', req.body.customFields, { enforceRequired: status === 'APPROVED' });
     if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
 
+    const branchCompany = await companyForBranch(req.company, await resolveBranch(req));
     const { billId } = await createPurchaseBillFromPayload({
-      company: req.company,
+      company: branchCompany,
       user: req.user,
       vendor: vendors[0],
       vendorInvoiceNo: cleanVendorInvoiceNo,
@@ -932,6 +938,7 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
     if (!scanIds.length) {
       return res.status(400).json({ error: 'Select at least one ready invoice scan to approve.' });
     }
+    const scanCompany = await companyForBranch(req.company, await resolveBranch(req));
     const autoCreateVendors = req.body?.autoCreateVendors !== false;
     const autoCreateItems = Boolean(req.body?.autoCreateItems);
     const onlyMathVerified = Boolean(req.body?.onlyMathVerified);
@@ -1024,7 +1031,7 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
       }
 
       const posted = await createPurchaseBillFromPayload({
-        company: req.company,
+        company: scanCompany,
         user: req.user,
         vendor,
         vendorInvoiceNo,

@@ -3,7 +3,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { getStateName, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
-import { BRANCH_COLUMNS, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches } from '../services/branchService.js';
+import { BRANCH_COLUMNS, branchAccess, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches } from '../services/branchService.js';
 import { BRANCH_DOC_TABLES } from '../db/migrateBranches.js';
 import { NUMBER_SERIES } from '../services/financialYearService.js';
 import { formatDocNumber } from '../services/docTypes.js';
@@ -81,8 +81,13 @@ async function withCounts(company, branches) {
 router.get('/', async (req, res, next) => {
   try {
     await createHeadOffice(req.company.id);
-    const branches = await listBranches(req.company.id);
-    res.json({ branches: await withCounts(req.company, branches) });
+    const access = await branchAccess(req);
+    let branches = await listBranches(req.company.id);
+    if (!access.all) branches = branches.filter((b) => access.ids.includes(Number(b.id)));
+    res.json({
+      branches: await withCounts(req.company, branches),
+      access: { all: access.all, defaultBranchId: access.defaultId },
+    });
   } catch (err) {
     next(err);
   }

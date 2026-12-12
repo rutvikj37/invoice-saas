@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { Router } from 'express';
+import { branchScope, guardDocs } from '../services/branchService.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
@@ -13,6 +14,7 @@ import { getMailStatus, sendMail } from '../services/mailService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'purchase_orders']]));
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 router.use(requireWritePermission('purchases.write'));
 
@@ -294,8 +296,9 @@ router.post('/:id/convert-to-bill', async (req, res, next) => {
     const dup = await query(`SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND vendor_invoice_no = ? LIMIT 1`, [req.company.id, data.po.vendor_id, vendorInvoiceNo]);
     if (dup.length) return res.status(409).json({ error: `Vendor bill ${vendorInvoiceNo} already exists.` });
 
+    const poCo = await poCompany(req.company, data.po);
     const calc = calculateInvoiceTotals({
-      companyStateCode: req.company.state_code || '27',
+      companyStateCode: poCo.state_code || '27',
       placeOfSupplyCode: data.po.place_of_supply_code,
       priceMode: 'EXCLUSIVE',
       autoRoundOff: Boolean(req.company.auto_round_off),
@@ -304,7 +307,7 @@ router.post('/:id/convert-to-bill', async (req, res, next) => {
     const billDate = ymd(req.body.billDate) || new Date().toISOString().slice(0, 10);
     const due = new Date(Date.parse(`${billDate}T00:00:00Z`) + Number(req.company.purchase_due_days ?? 30) * 86400000).toISOString().slice(0, 10);
     const bill = await withTransaction(async (conn) => {
-      const b = await insertPurchaseBill(conn, req.company, {
+      const b = await insertPurchaseBill(conn, poCo, {
         vendorId: data.po.vendor_id,
         vendorInvoiceNo,
         billDate,
