@@ -146,6 +146,12 @@ function reconcileWithPrintedTotals(input) {
   const discount = Math.abs(Number(result.discountTotal || 0));
   const matches = (its, disc) => Math.abs(formGrandTotal(its, disc) - grand) <= tolerance;
 
+  // A printed bill discount the line amounts already include: the totals match better without it (the tolerance
+  // alone is too loose to tell, e.g. ₹6.15 on a ₹3,149 bill).
+  if (discount > 0 && matches(items, 0)
+    && Math.abs(formGrandTotal(items, 0) - grand) < Math.abs(formGrandTotal(items, discount) - grand)) {
+    return { ...result, discountTotal: 0, reconciliation: 'BILL_DISCOUNT_ALREADY_IN_LINES' };
+  }
   if (matches(items, discount)) return result;
 
   if (discount > 0 && matches(items, 0)) {

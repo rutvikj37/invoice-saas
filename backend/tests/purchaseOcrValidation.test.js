@@ -312,6 +312,24 @@ test('Scanner autofill: a bill discount already inside the line amounts is not s
   assert.equal(formNet(n), 1180);
 });
 
+test('Scanner autofill: a small printed bill discount already in the lines is dropped even within tolerance', () => {
+  // Novaara bill as gpt-5.4 reads it: header "Discount @0.23% Rs 6.15" is already netted into the taxable values.
+  const n = normalizeGeminiInvoicePayload({
+    vendorName: 'NOVAARA VENTUR', invoiceNumber: 'INVH/050393', placeOfSupplyCode: '27',
+    taxableTotal: 2669, cgstTotal: 240.21, sgstTotal: 240.21, roundOff: -0.42, discountTotal: 6.15,
+    grandTotal: 3149, creditAdjustment: 305, amountPayable: 2844,
+    items: [
+      { itemName: 'RADICOOL ESSENTIAL', qty: 4, rate: 234.35, taxableAmount: 935.23, cgstAmount: 84.17, sgstAmount: 84.17, gstRate: 18 },
+      { itemName: 'CRB PLUS 4X5L', qty: 1, rate: 1355.42, taxableAmount: 1352.31, cgstAmount: 121.71, sgstAmount: 121.71, gstRate: 18 },
+      { itemName: 'ACTIV SCT+GR', qty: 1, rate: 385.46, taxableAmount: 381.46, cgstAmount: 34.33, sgstAmount: 34.33, gstRate: 18 },
+    ],
+  }, '27');
+  assert.equal(n.discountTotal, 0);
+  assert.equal(n.grandTotal, 3149);
+  assert.equal(n.creditAdjustment, 305);
+  assert.ok(Math.abs(formNet(n) - 3149) <= 1);
+});
+
 // Real distributor bill (NOVAARA VENTUR INVH/050393): MRP + Rate columns, 0.23% discount, scheme on one line,
 // Grand Total 3149 then a credit-note adjustment of 305 -> Amount Payable 2844.
 const novaaraBill = (overrides = {}) => ({
