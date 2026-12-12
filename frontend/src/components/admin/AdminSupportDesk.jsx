@@ -147,7 +147,7 @@ export function AdminSupportDesk() {
       if (STATUSES.includes(filter) && t.status !== filter) return false;
       if (tagFilter && !(t.tags || []).includes(tagFilter)) return false;
       if (!q) return true;
-      return [t.ticket_number, t.subject, t.client_name, t.client_gstin, t.requester_email, t.requester_name, ...(t.tags || [])].some((v) => String(v || '').toLowerCase().includes(q));
+      return [t.ticket_number, t.subject, t.client_name, t.client_gstin, t.branch_name, t.branch_code, t.requester_email, t.requester_name, ...(t.tags || [])].some((v) => String(v || '').toLowerCase().includes(q));
     });
     const due = (t) => (t.sla?.minutesLeft ?? Number.MAX_SAFE_INTEGER);
     const last = (t) => new Date(t.last_message_at || t.created_at).getTime();
@@ -255,7 +255,7 @@ export function AdminSupportDesk() {
                   {(t.priority === 'URGENT' || t.priority === 'HIGH') && <Badge variant="error">{t.priority}</Badge>}
                 </div>
                 <div className="flex items-center justify-between gap-2 mt-1">
-                  <span className="text-body-sm text-light-outline truncate">{t.client_name} · {t.category}</span>
+                  <span className="text-body-sm text-light-outline truncate">{t.client_name}{t.branch_name ? ` · ${t.branch_name}` : ''} · {t.category}</span>
                   <span className="text-[11px] text-light-outline shrink-0">{timeOf(t.last_message_at || t.created_at)}</span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -281,7 +281,7 @@ export function AdminSupportDesk() {
                   <SlaBadge sla={active.sla} />
                 </div>
                 <div className="text-body-sm text-light-outline">
-                  {active.client_name}{active.client_gstin ? ` (${active.client_gstin})` : ''} · {active.requester_name} &lt;{active.requester_email}&gt;
+                  {active.client_name}{active.client_gstin ? ` (${active.client_gstin})` : ''}{active.branch_name ? ` · ${active.branch_name} branch${active.branch_city ? `, ${active.branch_city}` : ''}${active.branch_gstin ? ` (${active.branch_gstin})` : ''}` : ''} · {active.requester_name} &lt;{active.requester_email}&gt;
                   {active.context?.plan ? ` · ${active.context.plan} (${active.context.planStatus})` : ''}
                   {active.context?.page ? ` · from ${active.context.page}` : ''}
                   {active.context?.relatedTicket ? ` · follow-up to ${active.context.relatedTicket}` : ''}

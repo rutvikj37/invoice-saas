@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle2, Clock, LifeBuoy, Lock, Mail, MessageCircle, Ph
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
 import { formatDate } from '../utils/format.js';
+import { useBranches } from '../utils/branches.js';
 import { AttachmentList, FilePicker, toFormData } from '../components/support/Attachments.jsx';
 import { CLIENT_STATUS_LABEL as STATUS_LABEL, DONE, ticketStatusVariant, timeOf } from '../components/support/ticketUi.jsx';
 
@@ -118,7 +119,7 @@ function Thread({ ticket, onBack, onChanged, onFollowUp }) {
           </div>
           <div className="font-title text-title-md mt-0.5">{ticket.subject}</div>
           <div className="text-body-sm text-light-outline">
-            {ticket.category} · opened {formatDate(ticket.created_at)}{ticket.requester_name ? ` by ${ticket.requester_name}` : ''}
+            {ticket.category}{ticket.branch_name ? ` · ${ticket.branch_name} branch` : ''} · opened {formatDate(ticket.created_at)}{ticket.requester_name ? ` by ${ticket.requester_name}` : ''}
             {ticket.context?.relatedTicket ? ` · follow-up to ${ticket.context.relatedTicket}` : ''}
           </div>
         </div>
@@ -195,6 +196,9 @@ export function SupportAuditPage() {
   const [active, setActive] = useState(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState(EMPTY);
+  const { activeBranches, activeBranch, multiBranch, access } = useBranches();
+  // New tickets are about the branch picked in the header, else the member's default branch.
+  const defaultTicketBranch = String(activeBranch?.id || access.defaultBranchId || activeBranches.find((b) => Number(b.is_default))?.id || '');
   const [newFiles, setNewFiles] = useState([]);
   const newFormRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -238,12 +242,12 @@ export function SupportAuditPage() {
       if (filter === 'RESOLVED' && !DONE.includes(t.status)) return false;
       if (filter === 'ACTIVE' && DONE.includes(t.status)) return false;
       if (filter === 'WAITING' && t.status !== 'WAITING_ON_CUSTOMER') return false;
-      return !q || [t.ticket_number, t.subject, t.category, t.last_message?.text].some((v) => String(v || '').toLowerCase().includes(q));
+      return !q || [t.ticket_number, t.subject, t.category, t.branch_name, t.last_message?.text].some((v) => String(v || '').toLowerCase().includes(q));
     });
   }, [tickets, filter, search]);
   const waiting = tickets.filter((t) => t.status === 'WAITING_ON_CUSTOMER').length;
   const followUp = (t) => {
-    setForm({ ...EMPTY, category: t.category || EMPTY.category, subject: `Follow-up: ${t.subject}`.slice(0, 200), message: `Following up on ${t.ticket_number}.\n\n`, relatedTicketId: t.id });
+    setForm({ ...EMPTY, category: t.category || EMPTY.category, subject: `Follow-up: ${t.subject}`.slice(0, 200), message: `Following up on ${t.ticket_number}.\n\n`, relatedTicketId: t.id, branchId: t.branch_id ? String(t.branch_id) : '' });
     setActive(null); setCreating(true); setErr(''); setParams({}, { replace: true });
   };
   const unread = tickets.filter((t) => t.unread_by_user).length;
@@ -252,7 +256,7 @@ export function SupportAuditPage() {
     e.preventDefault();
     setBusy(true); setErr('');
     try {
-      const body = { ...form, context: { page: document.referrer ? new URL(document.referrer).pathname : '' } };
+      const body = { ...form, branchId: multiBranch ? form.branchId || defaultTicketBranch || undefined : undefined, context: { page: document.referrer ? new URL(document.referrer).pathname : '' } };
       const d = newFiles.length
         ? await apiRequest('/workspace/support-tickets', { method: 'POST', body: toFormData(body, newFiles), isFormData: true })
         : await apiRequest('/workspace/support-tickets', { method: 'POST', body });
@@ -289,6 +293,13 @@ export function SupportAuditPage() {
       </div>
       {meta?.sla?.[form.priority] && (
         <div className="flex items-center gap-1.5 text-body-sm text-light-outline"><Clock className="w-4 h-4" /> First reply within {hrs(meta.sla[form.priority].firstResponse)} · target fix within {hrs(meta.sla[form.priority].resolution)}</div>
+      )}
+      {multiBranch && (
+        <label className="flex flex-col gap-1 text-body-sm">Which branch is this about?
+          <select value={form.branchId || defaultTicketBranch} onChange={(e) => setForm({ ...form, branchId: e.target.value })} className={input}>
+            {activeBranches.map((b) => <option key={b.id} value={String(b.id)}>{b.name}{b.code ? ` (${b.code})` : ''}</option>)}
+          </select>
+        </label>
       )}
       <textarea rows={5} required maxLength={5000} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="What happened, what you expected, and the invoice/bill number if any…" className="p-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm" />
       <FilePicker files={newFiles} setFiles={setNewFiles} onError={setErr} pasteTarget={newFormRef} />
@@ -375,7 +386,7 @@ export function SupportAuditPage() {
                     </div>
                     <Badge variant={ticketStatusVariant(t.status)}>{STATUS_LABEL[t.status] || t.status}</Badge>
                   </div>
-                  <div className="text-body-sm text-light-outline mt-0.5">{t.ticket_number} · {t.category} · {timeOf(t.last_message_at || t.created_at)}{t.requester_name ? ` · ${t.requester_name}` : ''}</div>
+                  <div className="text-body-sm text-light-outline mt-0.5">{t.ticket_number} · {t.category}{multiBranch && t.branch_name ? ` · ${t.branch_name}` : ''} · {timeOf(t.last_message_at || t.created_at)}{t.requester_name ? ` · ${t.requester_name}` : ''}</div>
                   {t.last_message && (
                     <div className="text-body-sm mt-1.5 line-clamp-2 text-light-on-surface-variant">
                       <span className="font-medium">{t.last_message.role === 'ADMIN' ? 'Support: ' : 'You: '}</span>{t.last_message.text}

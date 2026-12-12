@@ -6,6 +6,7 @@ import { ADJUSTMENT_REASONS } from './stockAdjustmentService.js';
 import { resolveAiProvider } from './geminiInvoiceService.js';
 import { fyLabelForDate, fyRange, todayIST } from './financialYearService.js';
 import { accountBalances, gstPosition, partyBalances, tradingProfit } from './accountsService.js';
+import { aiScopeSql, aiTargetBranch, branchPromptLines, resolveAiScope } from './aiBranchScope.js';
 
 /**
  * TechX AI assistant: a chat that can look things up and PROPOSE changes.
@@ -34,15 +35,20 @@ const S = {
 export const TOOLS = [
   { name: 'find_parties', description: 'Search customers / vendors by (part of) name, phone or GSTIN.', parameters: S.obj({ query: S.str('Name, phone or GSTIN') }, ['query']) },
   { name: 'find_items', description: 'Search products / services by (part of) name or HSN.', parameters: S.obj({ query: S.str('Item name or HSN') }, ['query']) },
-  { name: 'party_balance', description: 'How much a customer owes us or we owe a vendor, with their open invoices / bills.', parameters: S.obj({ partyName: S.str('Customer or vendor name') }, ['partyName']) },
+  { name: 'party_balance', description: 'How much a customer owes us or we owe a vendor, with their open invoices / bills.', parameters: S.obj({ partyName: S.str('Customer or vendor name'), branch: S.str('Branch name or code the user named, or "all". Omit to use the branch the user is working in.') }, ['partyName']) },
   {
     name: 'business_summary',
     description: 'Sales, purchases, gross & net profit, expenses, receivables, payables, cash/bank and GST payable for a period. Defaults to this financial year to date.',
+    parameters: S.obj({ from: S.str('Start date YYYY-MM-DD'), to: S.str('End date YYYY-MM-DD'), branch: S.str('Branch name or code the user named, or "all". Omit to use the branch the user is working in.') }),
+  },
+  {
+    name: 'branch_comparison',
+    description: 'Compare branches side by side for a period: sales, purchases, expenses, receipts and amount still to collect per branch. Defaults to this financial year to date.',
     parameters: S.obj({ from: S.str('Start date YYYY-MM-DD'), to: S.str('End date YYYY-MM-DD') }),
   },
-  { name: 'overdue_invoices', description: 'Unpaid customer invoices past their due date, oldest first.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 0)') }) },
+  { name: 'overdue_invoices', description: 'Unpaid customer invoices past their due date, oldest first.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 0)'), branch: S.str('Branch name or code the user named, or "all". Omit to use the branch the user is working in.') }) },
   { name: 'last_invoice', description: 'The most recent invoice for a customer, with its item lines and rates. Use it for "same as last time", "repeat last order" or to check usual rates, then call propose_invoice with those lines.', parameters: S.obj({ partyName: S.str('Customer name') }, ['partyName']) },
-  { name: 'payment_reminders', description: 'Prepare WhatsApp payment reminders for customers with overdue invoices. The app shows one Send button per customer; you only summarise.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 1)') }) },
+  { name: 'payment_reminders', description: 'Prepare WhatsApp payment reminders for customers with overdue invoices. The app shows one Send button per customer; you only summarise.', parameters: S.obj({ minDaysOverdue: S.num('Only invoices overdue by at least this many days (default 1)'), branch: S.str('Branch name or code the user named, or "all". Omit to use the branch the user is working in.') }) },
   {
     name: 'propose_invoice',
     description: 'Prepare a sales document for the user to confirm. It is saved as a DRAFT only after the user confirms. Use existing item names where possible. partyName may be a new customer; they are created automatically.',
@@ -65,6 +71,7 @@ export const TOOLS = [
           ),
         },
         notes: S.str('Notes printed on the document'),
+        branch: S.str('Branch to create it in, only if the user names one. Omit to use the branch the user is working in.'),
       },
       ['partyName', 'items']
     ),
@@ -96,6 +103,7 @@ export const TOOLS = [
         paymentMode: S.str('Mode', { enum: PAYMENT_MODES }),
         expenseDate: S.str('YYYY-MM-DD, default today'),
         notes: S.str('Notes'),
+        branch: S.str('Branch to create it in, only if the user names one. Omit to use the branch the user is working in.'),
       },
       ['category', 'vendorName', 'taxableAmount']
     ),
@@ -148,7 +156,7 @@ export const TOOLS = [
   },
 ];
 
-export const systemPrompt = (company) =>
+export const systemPrompt = (company, branch = null) =>
   [
     `You are TechX AI, the assistant inside TechX Invoice AI, a GST billing app for Indian businesses. You work for "${company.legal_name}" (GST state code ${company.state_code}). Today is ${todayIST()} (${fyLabelForDate(todayIST())}).`,
     'Answer in the language the user writes in (English, Hindi, Gujarati or Hinglish). Keep replies short and practical. Use ₹ and Indian number format.',
@@ -160,6 +168,7 @@ export const systemPrompt = (company) =>
     'For "same as last time" / "repeat last order" call last_invoice first, then propose_invoice with those lines. Omit rate to use the customer\u2019s usual (last charged) rate.',
     'For payment reminders call payment_reminders; the app shows a WhatsApp button per customer. You cannot delete, cancel, edit finalized invoices, change settings or file GST returns.',
     'You are not a chartered accountant; for tax or legal judgement calls suggest confirming with their CA.',
+    ...branchPromptLines(branch),
   ].join('\n');
 
 // ------------------------------------------------------------- lookups
@@ -190,13 +199,13 @@ async function findItems(companyId, q) {
 }
 
 /** Overdue customer invoices grouped per customer, for WhatsApp payment reminders. */
-export async function overdueReminders(companyId, minDays = 0) {
+export async function overdueReminders(companyId, minDays = 0, branchSql = '') {
   const rows = await query(
     `SELECT s.id, s.invoice_number, s.invoice_date, s.due_date, s.balance_due, s.public_token, p.id AS party_id, p.name AS party, p.phone,
             DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) AS days
      FROM sales_invoices s JOIN parties p ON p.id = s.party_id
      WHERE s.company_id = ? AND s.status = 'FINALIZED' AND s.doc_type IN (${SALES_DOC_SQL}) AND s.balance_due > 0
-       AND DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) >= ?
+       AND DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) >= ?${branchSql}
      ORDER BY p.name, days DESC`,
     [todayIST(), companyId, todayIST(), Math.max(1, Math.round(n(minDays)))]
   );
@@ -212,13 +221,68 @@ export async function overdueReminders(companyId, minDays = 0) {
 }
 
 // ------------------------------------------------------------- read tools
+/** The branches a read tool covers, from its `branch` argument and the user's branch context. */
+function scopeOf(ctx, a) {
+  return resolveAiScope(ctx.branch, a?.branch);
+}
+const scoped = (ctx, scope, col) => aiScopeSql(scope, col, ctx.branch?.hoId);
+const withLabel = (scope, out) => (scope.label ? { branch: scope.label, ...out } : out);
+
+/** Sales, purchases and expenses of some branches (stock is company-wide, so no cost of goods). */
+async function branchTotals(ctx, scope, from, to) {
+  const cid = ctx.company.id;
+  const [s] = await query(
+    `SELECT COALESCE(SUM(CASE WHEN doc_type = 'CREDIT_NOTE' THEN -1 ELSE 1 END * (grand_total - (cgst_total + sgst_total + igst_total))), 0) AS sales,
+            COUNT(CASE WHEN doc_type IN (${SALES_DOC_SQL}) THEN 1 END) AS cnt
+     FROM sales_invoices WHERE company_id = ? AND invoice_date BETWEEN ? AND ? AND status = 'FINALIZED'
+       AND doc_type IN (${SALES_DOC_SQL}, 'CREDIT_NOTE', 'DEBIT_NOTE')${scoped(ctx, scope, 'branch_id')}`,
+    [cid, from, to]
+  );
+  const [b] = await query(
+    `SELECT COALESCE(SUM(grand_total - (cgst_total + sgst_total + igst_total)), 0) AS amt FROM purchase_bills
+     WHERE company_id = ? AND bill_date BETWEEN ? AND ? AND status = 'APPROVED'${scoped(ctx, scope, 'branch_id')}`,
+    [cid, from, to]
+  );
+  const [e] = await query(
+    `SELECT COALESCE(SUM(taxable_amount + CASE WHEN itc_eligible = 1 THEN 0 ELSE cgst_amount + sgst_amount + igst_amount END), 0) AS amt FROM expenses
+     WHERE company_id = ? AND expense_date BETWEEN ? AND ?${scoped(ctx, scope, 'branch_id')}`,
+    [cid, from, to]
+  );
+  const [r] = await query(
+    `SELECT COALESCE(SUM(amount), 0) AS amt FROM payments
+     WHERE company_id = ? AND direction = 'INCOMING' AND payment_date BETWEEN ? AND ?${scoped(ctx, scope, 'branch_id')}`,
+    [cid, from, to]
+  );
+  const [due] = await query(
+    `SELECT COALESCE(SUM(balance_due), 0) AS amt FROM sales_invoices
+     WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0${scoped(ctx, scope, 'branch_id')}`,
+    [cid]
+  );
+  const [pay] = await query(
+    `SELECT COALESCE(SUM(balance_due), 0) AS amt FROM purchase_bills
+     WHERE company_id = ? AND status = 'APPROVED' AND balance_due > 0${scoped(ctx, scope, 'branch_id')}`,
+    [cid]
+  );
+  return {
+    netSales: round2(s.sales),
+    invoices: Number(s.cnt),
+    netPurchases: round2(b.amt),
+    expenses: round2(e.amt),
+    received: round2(r.amt),
+    toCollect: round2(due.amt),
+    toPay: round2(pay.amt),
+  };
+}
+
 const READ = {
   async last_invoice(ctx, a) {
     const pick = pickOne(await findParties(ctx.company.id, a.partyName, ['CUSTOMER', 'BOTH']), a.partyName, 'customer');
     if (pick.error) return { error: pick.error };
+    // Rates from any branch the user can see.
+    const scope = resolveAiScope(ctx.branch, 'all');
     const [inv] = await query(
       `SELECT id, invoice_number, invoice_date, doc_type, grand_total FROM sales_invoices
-       WHERE company_id = ? AND party_id = ? AND status <> 'CANCELLED' AND doc_type IN (${SALES_DOC_SQL}, 'QUOTATION', 'PROFORMA')
+       WHERE company_id = ? AND party_id = ? AND status <> 'CANCELLED' AND doc_type IN (${SALES_DOC_SQL}, 'QUOTATION', 'PROFORMA')${scoped(ctx, scope, 'branch_id')}
        ORDER BY invoice_date DESC, id DESC LIMIT 1`,
       [ctx.company.id, pick.row.id]
     );
@@ -231,9 +295,11 @@ const READ = {
     };
   },
   async payment_reminders(ctx, a) {
-    const list = await overdueReminders(ctx.company.id, a.minDaysOverdue || 1);
+    const scope = scopeOf(ctx, a);
+    if (scope.error) return { error: scope.error };
+    const list = await overdueReminders(ctx.company.id, a.minDaysOverdue || 1, scoped(ctx, scope, 's.branch_id'));
     ctx.reminders = list;
-    return { customers: list.length, total: round2(list.reduce((t, c) => t + c.total, 0)), withoutPhone: list.filter((c) => !c.phone).map((c) => c.name), note: 'The reminder buttons are shown to the user under your reply.' };
+    return withLabel(scope, { customers: list.length, total: round2(list.reduce((t, c) => t + c.total, 0)), withoutPhone: list.filter((c) => !c.phone).map((c) => c.name), note: 'The reminder buttons are shown to the user under your reply.' });
   },
   async find_parties(ctx, a) {
     const rows = await findParties(ctx.company.id, a.query);
@@ -244,38 +310,74 @@ const READ = {
     return { results: rows.map((r) => ({ name: r.name, type: r.item_type, hsn: r.hsn_sac, unit: r.unit, salePrice: n(r.sale_price), purchasePrice: n(r.purchase_price), gstRate: n(r.gst_rate), stock: r.item_type === 'GOODS' ? n(r.stock_qty) : null })) };
   },
   async party_balance(ctx, a) {
+    const scope = scopeOf(ctx, a);
+    if (scope.error) return { error: scope.error };
     const pick = pickOne(await findParties(ctx.company.id, a.partyName), a.partyName, 'customer or vendor');
     if (pick.error) return { error: pick.error };
     const p = pick.row;
-    const bal = (await partyBalances(ctx.company.id, todayIST())).find((x) => x.id === p.id);
     const invoices = await query(
       `SELECT invoice_number, invoice_date, due_date, grand_total, balance_due FROM sales_invoices
-       WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0 ORDER BY invoice_date LIMIT 15`,
+       WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0${scoped(ctx, scope, 'branch_id')} ORDER BY invoice_date LIMIT 15`,
       [ctx.company.id, p.id]
     );
     const bills = await query(
       `SELECT vendor_invoice_no, bill_date, grand_total, balance_due AS balance FROM purchase_bills
-       WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED' AND balance_due > 0 ORDER BY bill_date LIMIT 15`,
+       WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED' AND balance_due > 0${scoped(ctx, scope, 'branch_id')} ORDER BY bill_date LIMIT 15`,
       [ctx.company.id, p.id]
     );
-    const b = n(bal?.balance);
-    return {
+    let b;
+    let basis;
+    if (scope.whole) {
+      // Whole company: the ledger balance, which also counts opening balances and advances.
+      b = n((await partyBalances(ctx.company.id, todayIST())).find((x) => x.id === p.id)?.balance);
+    } else {
+      // One or some branches: open invoices minus open bills of those branches (advances are company-wide).
+      const [x] = await query(
+        `SELECT
+           (SELECT COALESCE(SUM(balance_due), 0) FROM sales_invoices WHERE company_id = ? AND party_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0${scoped(ctx, scope, 'branch_id')}) AS recv,
+           (SELECT COALESCE(SUM(balance_due), 0) FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND status = 'APPROVED' AND balance_due > 0${scoped(ctx, scope, 'branch_id')}) AS pay`,
+        [ctx.company.id, p.id, ctx.company.id, p.id]
+      );
+      b = round2(n(x.recv) - n(x.pay));
+      basis = `Open invoices and bills of ${scope.label} only; advances and opening balances are not split by branch.`;
+    }
+    return withLabel(scope, {
       party: p.name,
       netBalance: b,
-      meaning: b > 0 ? `${p.name} owes you ${inr(b)}` : b < 0 ? `You owe ${p.name} ${inr(-b)} (or they paid in advance)` : 'Fully settled',
+      meaning: b > 0 ? `${p.name} owes you ${inr(b)}` : b < 0 ? `You owe ${p.name} ${inr(-b)}${scope.whole ? ' (or they paid in advance)' : ''}` : 'Fully settled',
+      ...(basis ? { basis } : {}),
       openInvoices: invoices.map((i) => ({ number: i.invoice_number, date: String(i.invoice_date).slice(0, 10), due: i.due_date ? String(i.due_date).slice(0, 10) : null, total: n(i.grand_total), balance: n(i.balance_due) })),
       openBills: bills.map((x) => ({ number: x.vendor_invoice_no, date: String(x.bill_date).slice(0, 10), total: n(x.grand_total), balance: n(x.balance) })),
-    };
+    });
   },
   async business_summary(ctx, a) {
+    const scope = scopeOf(ctx, a);
+    if (scope.error) return { error: scope.error };
     const to = isDate(a.to) ? a.to : todayIST();
     const from = isDate(a.from) ? a.from : fyRange(fyLabelForDate(to)).from;
+    if (!scope.whole) {
+      // Stock, cash/bank and GST are kept for the whole company, so a branch gets its trading figures only.
+      const t = await branchTotals(ctx, scope, from, to);
+      return {
+        branch: scope.label,
+        period: { from, to },
+        netSales: t.netSales,
+        invoices: t.invoices,
+        netPurchases: t.netPurchases,
+        expenses: t.expenses,
+        salesLessPurchasesAndExpenses: round2(t.netSales - t.netPurchases - t.expenses),
+        receivedFromCustomers: t.received,
+        receivable: t.toCollect,
+        payable: t.toPay,
+        note: 'Branch figures: profit after stock, cash/bank and GST payable are only available for the whole company.',
+      };
+    }
     const [t, parties, accounts] = await Promise.all([tradingProfit(ctx.company.id, from, to), partyBalances(ctx.company.id, to), accountBalances(ctx.company.id, to)]);
     const taxesPaid = accounts.filter((x) => x.kind === 'DUTIES_TAXES').reduce((s, x) => s + n(x.balance), 0);
     const gst = await gstPosition(ctx.company.id, to, taxesPaid);
     const debtors = parties.filter((p) => p.balance > 0).sort((x, y) => y.balance - x.balance);
     const creditors = parties.filter((p) => p.balance < 0).sort((x, y) => x.balance - y.balance);
-    return {
+    return withLabel(scope, {
       period: { from, to },
       netSales: t.netSales,
       netPurchases: t.netPurchases,
@@ -288,23 +390,40 @@ const READ = {
       topCreditors: creditors.slice(0, 5).map((p) => ({ name: p.name, amount: -p.balance })),
       cashAndBank: accounts.filter((x) => x.kind === 'CASH' || x.kind === 'BANK').map((x) => ({ account: x.name, balance: n(x.balance) })),
       gstPayableAllPeriods: gst.net,
+    });
+  },
+  async branch_comparison(ctx, a) {
+    const bctx = ctx.branch;
+    if (!bctx || !bctx.multi) return { message: 'This business has only one branch.' };
+    const to = isDate(a.to) ? a.to : todayIST();
+    const from = isDate(a.from) ? a.from : fyRange(fyLabelForDate(to)).from;
+    const rows = [];
+    for (const b of bctx.branches) {
+      rows.push({ branch: b.name, ...(await branchTotals(ctx, { ids: [b.id], label: b.name, whole: false }, from, to)) });
+    }
+    return {
+      period: { from, to },
+      ...(bctx.all ? {} : { note: 'Only the branches this user can see.' }),
+      branches: rows.sort((x, y) => y.netSales - x.netSales),
     };
   },
   async overdue_invoices(ctx, a) {
+    const scope = scopeOf(ctx, a);
+    if (scope.error) return { error: scope.error };
     const days = Math.max(0, Math.round(n(a.minDaysOverdue)));
     const rows = await query(
       `SELECT s.invoice_number, s.invoice_date, s.due_date, s.balance_due, p.name AS party, DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) AS days
        FROM sales_invoices s JOIN parties p ON p.id = s.party_id
        WHERE s.company_id = ? AND s.status = 'FINALIZED' AND s.doc_type IN (${SALES_DOC_SQL}) AND s.balance_due > 0
-         AND DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) >= ?
+         AND DATEDIFF(?, COALESCE(s.due_date, s.invoice_date)) >= ?${scoped(ctx, scope, 's.branch_id')}
        ORDER BY days DESC LIMIT 25`,
       [todayIST(), ctx.company.id, todayIST(), Math.max(days, 1)]
     );
-    return {
+    return withLabel(scope, {
       count: rows.length,
       total: round2(rows.reduce((s, r) => s + n(r.balance_due), 0)),
       invoices: rows.map((r) => ({ number: r.invoice_number, customer: r.party, due: String(r.due_date || r.invoice_date).slice(0, 10), daysOverdue: Number(r.days), balance: n(r.balance_due) })),
-    };
+    });
   },
 };
 
@@ -368,6 +487,8 @@ const PROPOSE = {
     let docType = DOC_LABEL[a.docType] ? a.docType : 'TAX_INVOICE';
     if (nonGst && GST_ONLY_DOC_TYPES.includes(docType)) docType = 'BILL_OF_SUPPLY';
     const invoiceDate = isDate(a.invoiceDate) ? a.invoiceDate : todayIST();
+    const target = aiTargetBranch(ctx.branch, a.branch);
+    if (target.error) return { error: target.error };
     const taxable = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
     const tax = nonGst ? 0 : round2(lines.reduce((s, l) => s + (l.qty * l.rate * l.gstRate) / 100, 0));
     return saveProposal(
@@ -375,10 +496,10 @@ const PROPOSE = {
       'INVOICE',
       'POST',
       '/sales',
-      { docType, partyId: party.id, newParty: newParty || undefined, invoiceDate, status: 'DRAFT', placeOfSupplyCode: party.state_code || ctx.company.state_code, items: lines, notes: a.notes ? String(a.notes).slice(0, 1000) : undefined },
+      { docType, partyId: party.id, newParty: newParty || undefined, invoiceDate, status: 'DRAFT', placeOfSupplyCode: party.state_code || ctx.company.state_code, items: lines, notes: a.notes ? String(a.notes).slice(0, 1000) : undefined, branchId: target.id || undefined },
       {
         title: `${DOC_LABEL[docType]} (draft) for ${party.name}`,
-        rows: [...(newParty ? [['Customer', `${party.name} (new, will be added)`]] : []), ['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, nonGst ? `${l.qty} ${l.unit} × ${inr(l.rate)}` : `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
+        rows: [...(newParty ? [['Customer', `${party.name} (new, will be added)`]] : []), ...(target.name ? [['Branch', target.name]] : []), ['Date', invoiceDate], ...lines.map((l) => [`${l.itemName}${l.itemId ? '' : ' (new line)'}`, nonGst ? `${l.qty} ${l.unit} × ${inr(l.rate)}` : `${l.qty} ${l.unit} × ${inr(l.rate)} + ${l.gstRate}% GST`]), ['Taxable value', inr(taxable)], ['GST', inr(tax)]],
         total: round2(taxable + tax),
         note: 'Saved as a draft. Open it to review and finalize.',
       }
@@ -412,13 +533,15 @@ const PROPOSE = {
     const mode = PAYMENT_MODES.includes(a.paymentMode) ? a.paymentMode : 'UPI';
     const date = isDate(a.expenseDate) ? a.expenseDate : todayIST();
     const total = round2(taxable * (1 + gstRate / 100));
+    const target = aiTargetBranch(ctx.branch, a.branch);
+    if (target.error) return { error: target.error };
     return saveProposal(
       ctx,
       'EXPENSE',
       'POST',
       '/expenses',
-      { category: String(a.category || 'Office & Operations').slice(0, 80), vendorName: String(a.vendorName).slice(0, 160), taxableAmount: taxable, gstRate, itcEligible: gstRate > 0, paymentMode: mode, expenseDate: date, notes: a.notes ? String(a.notes).slice(0, 500) : '' },
-      { title: `Expense: ${a.category} — ${a.vendorName}`, rows: [['Date', date], ['Amount', inr(taxable)], ['GST', `${gstRate}%`], ['Paid by', mode.replace('_', '/')]], total }
+      { category: String(a.category || 'Office & Operations').slice(0, 80), vendorName: String(a.vendorName).slice(0, 160), taxableAmount: taxable, gstRate, itcEligible: gstRate > 0, paymentMode: mode, expenseDate: date, notes: a.notes ? String(a.notes).slice(0, 500) : '', branchId: target.id || undefined },
+      { title: `Expense: ${a.category} — ${a.vendorName}`, rows: [...(target.name ? [['Branch', target.name]] : []), ['Date', date], ['Amount', inr(taxable)], ['GST', `${gstRate}%`], ['Paid by', mode.replace('_', '/')]], total }
     );
   },
   async propose_party(ctx, a) {
@@ -476,7 +599,7 @@ const PROPOSE = {
 export const TOOL_HANDLER_NAMES = () => [...Object.keys(READ), ...Object.keys(PROPOSE)];
 
 /** Read tools that expose company financials; same gate as the Reports page. */
-export const FINANCIAL_READ_TOOLS = new Set(['party_balance', 'business_summary', 'overdue_invoices', 'payment_reminders']);
+export const FINANCIAL_READ_TOOLS = new Set(['party_balance', 'business_summary', 'branch_comparison', 'overdue_invoices', 'payment_reminders']);
 
 async function runToolDb(ctx, name, args) {
   try {
@@ -528,12 +651,12 @@ async function callOpenAIApi(messages) {
  * history: [{ role: 'user' | 'assistant', text }] (last turn is the new user message).
  * Returns { reply, actions, provider, modelId, tokens }.
  */
-export async function runAgent({ company, user, history }, deps = {}) {
+export async function runAgent({ company, user, history, branch = null }, deps = {}) {
   // deps lets tests and the eval script swap the model calls and the tools (no DB, no network).
   const { callGemini = callGeminiApi, callOpenAI = callOpenAIApi, runTool = runToolDb, provider = resolveAiProvider() } = deps;
   if (!provider) throw Object.assign(new Error('The AI assistant is not configured yet.'), { status: 503 });
-  const ctx = { company, user, actions: [], reminders: null };
-  const system = systemPrompt(company);
+  const ctx = { company, user, branch, actions: [], reminders: null };
+  const system = systemPrompt(company, branch);
   const turns = history.slice(-12).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', text: String(m.text || '').slice(0, 4000) })).filter((m) => m.text);
   let tokens = 0;
   let reply = '';

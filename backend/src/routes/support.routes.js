@@ -3,6 +3,7 @@ import multer from 'multer';
 import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { requireCompany, requireSuperAdmin } from '../middleware/auth.js';
+import { branchAccess, listBranches } from '../services/branchService.js';
 import {
   TICKET_CATEGORIES, TICKET_PRIORITIES, TICKET_STATUSES, DONE_STATUSES, STATUS_LABEL, SLA_HOURS, AUTOMATION, SLA_SELECT,
   SUPPORT_MAX_BYTES, SUPPORT_MAX_FILES, checkSupportFiles, saveSupportFiles, supportFilePath,
@@ -33,15 +34,50 @@ const prettyStatus = (s) => STATUS_LABEL[s] || s;
 
 const ADMIN_SELECT = `SELECT t.*, ${SLA_SELECT}, c.legal_name AS client_name, c.gstin AS client_gstin,
     u.full_name AS requester_name, u.email AS requester_email, u.phone AS requester_phone,
+    br.name AS branch_name, br.code AS branch_code, br.city AS branch_city, br.gstin AS branch_gstin,
     (SELECT COUNT(*) FROM support_tickets x WHERE x.company_id = t.company_id) AS client_ticket_count
-  FROM support_tickets t JOIN companies c ON c.id = t.company_id JOIN users u ON u.id = t.user_id`;
+  FROM support_tickets t JOIN companies c ON c.id = t.company_id JOIN users u ON u.id = t.user_id
+  LEFT JOIN branches br ON br.id = t.branch_id`;
+
+const CLIENT_SELECT = `SELECT t.*, ${SLA_SELECT}, u.full_name AS requester_name, br.name AS branch_name, br.code AS branch_code
+  FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN branches br ON br.id = t.branch_id`;
+
+/**
+ * Which of the company's tickets the caller sees: owners, admins and "All branches"
+ * members see every ticket; members limited to some branches see tickets of those
+ * branches (no branch = head office) plus the tickets they raised themselves.
+ */
+async function ticketVisibility(req, alias = 't') {
+  const access = await branchAccess(req);
+  if (access.all) return { sql: '', params: [] };
+  const ho = (await listBranches(req.company.id)).find((b) => Number(b.is_default) === 1);
+  const ids = access.ids.filter((x) => Number.isInteger(Number(x))).map(Number);
+  const inIds = ids.length ? `${alias}.branch_id IN (${ids.join(',')})` : '1 = 0';
+  const hoOk = ho && ids.includes(Number(ho.id)) ? ` OR ${alias}.branch_id IS NULL` : '';
+  return { sql: ` AND (${alias}.user_id = ? OR ${inIds}${hoOk})`, params: [req.user.id] };
+}
+
+/** Branch a new ticket is about: the one picked on the form, else the header's, else the member's default. */
+async function ticketBranch(req, picked) {
+  const branches = await listBranches(req.company.id);
+  if (branches.length < 2) return null;
+  const access = await branchAccess(req);
+  const usable = (id) => {
+    const b = branches.find((x) => String(x.id) === String(id));
+    return b && (access.all || access.ids.includes(Number(b.id))) ? b : null;
+  };
+  if (picked) {
+    const b = usable(picked);
+    if (!b) throw Object.assign(new Error("You can only raise tickets for your own branches."), { status: 403 });
+    return b;
+  }
+  const hdr = req.get('X-Branch-Id');
+  return (hdr && hdr !== 'all' && usable(hdr)) || usable(access.defaultId) || (access.all ? branches.find((x) => Number(x.is_default) === 1) : usable(access.ids[0])) || null;
+}
 
 async function ownTicket(req) {
-  const rows = await query(
-    `SELECT t.*, ${SLA_SELECT}, u.full_name AS requester_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
-     WHERE t.id = ? AND t.company_id = ? LIMIT 1`,
-    [req.params.id, req.company.id]
-  );
+  const vis = await ticketVisibility(req);
+  const rows = await query(`${CLIENT_SELECT} WHERE t.id = ? AND t.company_id = ?${vis.sql} LIMIT 1`, [req.params.id, req.company.id, ...vis.params]);
   return rows[0] || null;
 }
 async function adminTicket(id) {
@@ -59,10 +95,12 @@ router.get('/support/meta', requireCompany, async (_req, res, next) => {
 
 router.get('/support-tickets', requireCompany, async (req, res, next) => {
   try {
+    const vis = await ticketVisibility(req);
+    const branchPick = req.query.branchId && req.query.branchId !== 'all' ? Number(req.query.branchId) : null;
     const rows = await query(
-      `SELECT t.*, ${SLA_SELECT}, u.full_name AS requester_name FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
-       WHERE t.company_id = ? ORDER BY COALESCE(t.last_message_at, t.created_at) DESC, t.id DESC`,
-      [req.company.id]
+      `${CLIENT_SELECT}
+       WHERE t.company_id = ?${vis.sql}${branchPick ? ' AND t.branch_id = ?' : ''} ORDER BY COALESCE(t.last_message_at, t.created_at) DESC, t.id DESC`,
+      [req.company.id, ...vis.params, ...(branchPick ? [branchPick] : [])]
     );
     const tickets = rows.map((t) => {
       const v = clientView(t);
@@ -95,20 +133,22 @@ router.post('/support-tickets', requireCompany, maybeFiles, async (req, res, nex
     const priority = TICKET_PRIORITIES.includes(b.priority) ? b.priority : 'MEDIUM';
     const channel = ['IN_APP', 'PHONE', 'WHATSAPP'].includes(b.preferredChannel) ? b.preferredChannel : 'IN_APP';
     const related = Number(b.relatedTicketId) || null;
+    const branch = await ticketBranch(req, b.branchId);
     const context = {
       page: clip(ctxIn?.page, 200),
       userAgent: clip(req.headers['user-agent'], 250),
       plan: req.subscription?.plan_name || null,
       planStatus: req.subscription?.status || null,
       ...(related ? { relatedTicket: ticketNumber(related) } : {}),
+      ...(branch ? { branch: branch.name } : {}),
     };
     const sla = SLA_HOURS[priority];
     const messages = [{ sender: who(req.user), role: 'USER', text: message, at: now() }];
     const ins = await query(
-      `INSERT INTO support_tickets (company_id, user_id, subject, category, priority, status, messages_json, contact_phone, preferred_channel, context_json,
+      `INSERT INTO support_tickets (company_id, branch_id, user_id, subject, category, priority, status, messages_json, contact_phone, preferred_channel, context_json,
          unread_by_admin, unread_by_user, last_message_at, last_message_role, first_response_due_at, resolution_due_at)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, 1, 0, NOW(), 'USER', DATE_ADD(NOW(), INTERVAL ? HOUR), DATE_ADD(NOW(), INTERVAL ? HOUR))`,
-      [req.company.id, req.user.id, subject, category, priority, JSON.stringify(messages), clip(b.contactPhone || req.user.phone, 30) || null, channel, JSON.stringify(context), sla.firstResponse, sla.resolution]
+       VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, 1, 0, NOW(), 'USER', DATE_ADD(NOW(), INTERVAL ? HOUR), DATE_ADD(NOW(), INTERVAL ? HOUR))`,
+      [req.company.id, branch?.id || null, req.user.id, subject, category, priority, JSON.stringify(messages), clip(b.contactPhone || req.user.phone, 30) || null, channel, JSON.stringify(context), sla.firstResponse, sla.resolution]
     );
     const files = await saveSupportFiles({ files: req.files, ticketId: ins.insertId, companyId: req.company.id, userId: req.user.id, role: 'USER' });
     if (files.length) {
@@ -117,7 +157,7 @@ router.post('/support-tickets', requireCompany, maybeFiles, async (req, res, nex
     }
     req.params.id = ins.insertId;
     const t = await ownTicket(req);
-    notifyNewTicket(t, { requester: req.user, companyName: req.company.legal_name || 'a client', message }).catch(() => {});
+    notifyNewTicket(t, { requester: req.user, companyName: `${req.company.legal_name || 'a client'}${branch ? ` (${branch.name} branch)` : ''}`, message }).catch(() => {});
     res.status(201).json({ ticket: clientView(t), message: `Ticket ${ticketNumber(t.id)} created. Our team will reply here.` });
   } catch (err) { next(err); }
 });

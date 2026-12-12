@@ -6,6 +6,7 @@ import { answerAssistantQuery } from '../services/assistantService.js';
 import { recordAiUsage } from '../services/aiTelemetryService.js';
 import { runAgent } from '../services/aiAgentService.js';
 import { quickAnswer } from '../services/aiQuickAnswer.js';
+import { aiBranchContext, aiScopeSql, resolveAiScope } from '../services/aiBranchScope.js';
 import { env } from '../config/env.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { todayIST } from '../services/financialYearService.js';
@@ -41,6 +42,8 @@ router.get('/usage', async (req, res, next) => {
 
 router.post('/assistant', requirePermission('reports.view'), async (req, res, next) => {
   try {
+    // This older endpoint answers for the whole company only.
+    if (!(await aiBranchContext(req)).all) return res.status(403).json({ error: 'Use the AI chat: it answers for your branches.' });
     const prompt = String(req.body.prompt || '').trim();
     if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
     const { _meta, ...result } = await answerAssistantQuery({ company: req.company, prompt });
@@ -182,14 +185,19 @@ router.post('/agent/chat', async (req, res, next) => {
     }
     // Database first: questions the rules can answer exactly never reach the AI.
     const canViewReports = (req.company.permissions || []).includes('reports.view');
-    const quick = canViewReports ? await quickAnswer({ company: req.company, history }).catch(() => null) : null;
+    const branch = await aiBranchContext(req);
+    // Quick answers are company-wide: use them only when the whole company is in view and no branch is named.
+    const lastText = String(history[history.length - 1]?.text || '').toLowerCase();
+    const namesBranch = branch.multi && branch.branches.some((b) => lastText.includes(b.name.toLowerCase()) || ((c) => c.length >= 2 && new RegExp(`\\b${c}\\b`).test(lastText))(String(b.code || '').toLowerCase().replace(/[^a-z0-9]/g, '')));
+    const wholeCompany = branch.all && !branch.active && !namesBranch && !/\bbranch/.test(lastText);
+    const quick = canViewReports && wholeCompany ? await quickAnswer({ company: req.company, history }).catch(() => null) : null;
     if (quick) {
       await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', provider: 'ledger', totalTokens: 0, creditsUsed: 0 });
       return res.json({ reply: quick.reply, records: quick.records, reminders: quick.reminders || null, actions: [], source: 'database', creditsRemaining: creditsLeft(req.subscription), creditsPerAction: AGENT_ACTION_CREDITS });
     }
     let out;
     try {
-      out = await runAgent({ company: req.company, user: req.user, history });
+      out = await runAgent({ company: req.company, user: req.user, history, branch });
     } catch (err) {
       await recordAiUsage({ companyId: req.company.id, userId: req.user.id, requestType: 'AGENT_CHAT', status: 'FAILED' });
       throw err;
@@ -246,18 +254,21 @@ router.post('/agent/actions/:id/undo', async (req, res, next) => {
 router.get('/agent/summary', async (req, res, next) => {
   try {
     const cid = req.company.id;
+    const bctx = await aiBranchContext(req);
+    const scope = resolveAiScope(bctx);
+    const bs = (col) => aiScopeSql(scope, col, bctx.hoId);
     const [y] = await query(
       `SELECT COUNT(*) AS cnt, COALESCE(SUM(grand_total), 0) AS amt FROM sales_invoices
-       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND invoice_date = DATE_SUB(?, INTERVAL 1 DAY)`,
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND invoice_date = DATE_SUB(?, INTERVAL 1 DAY)${bs('branch_id')}`,
       [cid, todayIST()]
     );
     const [rec] = await query(
-      `SELECT COALESCE(SUM(amount), 0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date = DATE_SUB(?, INTERVAL 1 DAY)`,
+      `SELECT COALESCE(SUM(amount), 0) AS amt FROM payments WHERE company_id = ? AND direction = 'INCOMING' AND payment_date = DATE_SUB(?, INTERVAL 1 DAY)${bs('branch_id')}`,
       [cid, todayIST()]
     );
     const [due] = await query(
       `SELECT COUNT(*) AS cnt, COALESCE(SUM(balance_due), 0) AS amt FROM sales_invoices
-       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0 AND COALESCE(due_date, invoice_date) <= ?`,
+       WHERE company_id = ? AND status = 'FINALIZED' AND doc_type IN (${SALES_DOC_SQL}) AND balance_due > 0 AND COALESCE(due_date, invoice_date) <= ?${bs('branch_id')}`,
       [cid, todayIST()]
     );
     const low = await query(
@@ -266,6 +277,7 @@ router.get('/agent/summary', async (req, res, next) => {
     );
     const inr = (v) => `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
     const lines = [
+      ...(scope.label && scope.label !== 'All branches' ? [`${scope.label}:`] : []),
       `Yesterday: ${y.cnt} invoice(s), ${inr(y.amt)} sales · ${inr(rec.amt)} received.`,
       Number(due.cnt) ? `Due now: ${inr(due.amt)} across ${due.cnt} invoice(s). Ask "send payment reminders" to follow up.` : 'No customer dues pending today.',
       low.length ? `Low stock: ${low.map((l) => `${l.name} (${Number(l.stock_qty)} ${l.unit || ''})`.trim()).join(', ')}.` : '',
@@ -294,7 +306,7 @@ router.post('/agent/actions/:id/confirm', async (req, res, next) => {
     let status = 500;
     try {
       if (action.action_type === 'INVOICE' && payload.docType) {
-        const nx = await fetch(`http://127.0.0.1:${env.port}/api/sales/next-number?docType=${payload.docType}&date=${payload.invoiceDate}`, {
+        const nx = await fetch(`http://127.0.0.1:${env.port}/api/sales/next-number?docType=${payload.docType}&date=${payload.invoiceDate}${payload.branchId ? `&branchId=${Number(payload.branchId)}` : ''}`, {
           headers: { Authorization: req.headers.authorization, 'x-company-id': String(req.company.id) },
         }).then((r) => r.json()).catch(() => ({}));
         if (nx.invoiceNumber) payload.invoiceNumber = nx.invoiceNumber;

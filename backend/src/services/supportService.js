@@ -82,6 +82,7 @@ export const TICKET_CATEGORIES = [
 ];
 
 const TICKET_COLS = {
+  branch_id: 'ADD COLUMN branch_id INT NULL',
   contact_phone: 'ADD COLUMN contact_phone VARCHAR(30) NULL',
   preferred_channel: "ADD COLUMN preferred_channel VARCHAR(20) NOT NULL DEFAULT 'EMAIL'",
   context_json: 'ADD COLUMN context_json JSON NULL',
