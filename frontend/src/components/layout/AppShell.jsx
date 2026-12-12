@@ -17,6 +17,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  PlayCircle,
   Plus,
   ReceiptIndianRupee,
   ScanLine,
@@ -393,6 +394,11 @@ export function AppShell({ children }) {
         <NavLink to="/support" className={navLinkClass}>
           <HelpCircle className="w-4 h-4 shrink-0" />
           {!collapsed && <span>Help & Audit</span>}
+        </NavLink>
+
+        <NavLink to="/tutorials" className={navLinkClass}>
+          <PlayCircle className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Tutorials</span>}
         </NavLink>
 
         {user?.role === 'SUPER_ADMIN' && (

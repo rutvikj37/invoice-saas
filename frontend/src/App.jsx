@@ -48,6 +48,7 @@ const AiToolsPage = lazyNamed(() => import('./pages/AiToolsPage.jsx'), 'AiToolsP
 const BillingPage = lazyNamed(() => import('./pages/BillingPage.jsx'), 'BillingPage');
 const SettingsPage = lazyNamed(() => import('./pages/SettingsPage.jsx'), 'SettingsPage');
 const MigrateTallyPage = lazyNamed(() => import('./pages/MigrateTallyPage.jsx'), 'MigrateTallyPage');
+const TutorialsPage = lazyNamed(() => import('./pages/TutorialsPage.jsx'), 'TutorialsPage');
 const SupportAuditPage = lazyNamed(() => import('./pages/SupportAuditPage.jsx'), 'SupportAuditPage');
 const AdminConsolePage = lazyNamed(() => import('./pages/AdminConsolePage.jsx'), 'AdminConsolePage');
 const SuperAdminLoginPage = lazyNamed(() => import('./pages/SuperAdminLoginPage.jsx'), 'SuperAdminLoginPage');
@@ -180,6 +181,7 @@ export default function App() {
           <Route path="/billing" element={<ProtectedApp><BillingPage /></ProtectedApp>} />
           <Route path="/settings" element={<ProtectedApp><SettingsPage /></ProtectedApp>} />
           <Route path="/settings/migrate-tally" element={<ProtectedApp><MigrateTallyPage /></ProtectedApp>} />
+          <Route path="/tutorials" element={<ProtectedApp><TutorialsPage /></ProtectedApp>} />
           <Route path="/support" element={<ProtectedApp><SupportAuditPage /></ProtectedApp>} />
           <Route path="/admin" element={<ProtectedAdmin><AdminConsolePage /></ProtectedAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
