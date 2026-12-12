@@ -6,6 +6,24 @@ import { insertSalesDocument, loadRenderableInvoice, payloadFromStored, prepareS
 import { createNotification, logAudit } from './auditService.js';
 import { getMailStatus, sendInvoiceEmail } from './mailService.js';
 import { renderInvoicePdf } from './pdfService.js';
+import { companyForBranch, getBranch, getHeadOffice } from './branchService.js';
+
+/**
+ * The company as the schedule's branch issues it (address, GSTIN, numbering).
+ * Older schedules without a branch follow their source invoice, else the head office.
+ */
+async function scheduleCompany(company, schedule, payload) {
+  if (company.__branch) return company;
+  let id = schedule.branch_id;
+  if (!id && payload.sourceInvoiceId) {
+    const [src] = await query(`SELECT branch_id FROM sales_invoices WHERE id = ? AND company_id = ?`, [payload.sourceInvoiceId, company.id]);
+    id = src?.branch_id || null;
+  }
+  const branch = (id && (await getBranch(company.id, id))) || (await getHeadOffice(company.id));
+  if (!branch) return company;
+  if (!Number(branch.is_active)) throw new Error(`Branch "${branch.name}" is switched off, so this schedule can't issue invoices. Switch it on in Settings → Branches.`);
+  return companyForBranch(company, branch);
+}
 
 export const FREQUENCIES = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'];
 
@@ -65,10 +83,11 @@ async function emailGeneratedInvoice(company, invoiceId) {
  * Generates one invoice from a recurring schedule and advances the schedule.
  * Used both by the "Run now" button and by the background scheduler.
  */
-export async function generateFromSchedule({ company, schedule, userId = null, invoiceDate = null }) {
+export async function generateFromSchedule({ company: baseCompany, schedule, userId = null, invoiceDate = null }) {
   const payload = typeof schedule.template_payload_json === 'string'
     ? JSON.parse(schedule.template_payload_json || '{}')
     : schedule.template_payload_json || {};
+  const company = await scheduleCompany(baseCompany, schedule, payload);
 
   let body;
   if (payload.sourceInvoiceId) {

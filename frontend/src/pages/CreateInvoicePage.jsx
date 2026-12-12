@@ -396,7 +396,7 @@ export function CreateInvoicePage() {
         tcsRate: Number(adjust.tcsRate || 0),
         items: lines,
       }),
-    [company, placeOfSupplyCode, priceMode, docType, zeroTax, lines, adjust, fs, isReceipt]
+    [company, branchCompany, placeOfSupplyCode, priceMode, docType, zeroTax, lines, adjust, fs, isReceipt]
   );
 
   const money = (v) => formatMoney(v, currencyCode);

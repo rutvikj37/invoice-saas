@@ -5,7 +5,7 @@ import { calculateInvoiceTotals, getStateName, round2 } from '../services/gstEng
 import { formatDocNumber } from '../services/docTypes.js';
 import { logAudit } from '../services/auditService.js';
 import { applyReturnToBill } from '../services/purchaseBillService.js';
-import { resolveBranch } from '../services/branchService.js';
+import { assertBranchAllowed, branchFilter, branchScope, guardDocs, resolveBranch } from '../services/branchService.js';
 import { moveBranchStockLines } from '../services/branchStockService.js';
 
 /**
@@ -16,6 +16,8 @@ const router = Router();
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 router.use(requireWritePermission('purchases.write'));
+// Members limited to some branches only see and change returns of those branches.
+router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'purchase_returns']]));
 
 function nextReturnNumber(company) {
   return formatDocNumber(company.pr_prefix || 'PR/{FY}/', company.next_pr_seq || 1, company.financial_year, company.number_digits ?? 3);
@@ -48,6 +50,9 @@ router.get('/', async (req, res, next) => {
       LEFT JOIN purchase_bills pb ON pb.id = pr.bill_id
       WHERE pr.company_id = ?`;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'pr');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (vendorId) {
       sql += ` AND pr.vendor_id = ?`;
       params.push(vendorId);
@@ -107,6 +112,11 @@ router.post('/', async (req, res, next) => {
       const b = await query(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? LIMIT 1`, [billId, req.company.id]);
       if (!b.length) return res.status(404).json({ error: 'Purchase bill not found.' });
       bill = b[0];
+      try {
+        await assertBranchAllowed(req, bill.branch_id);
+      } catch (e) {
+        return res.status(e.status || 403).json({ error: e.message });
+      }
       if (Number(bill.vendor_id) !== Number(vendor.id)) return res.status(400).json({ error: 'That bill belongs to a different vendor.' });
       if (bill.status !== 'APPROVED') return res.status(400).json({ error: 'Returns can only be made against approved bills.' });
 

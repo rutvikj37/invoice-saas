@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { branchScope, guardDocs } from '../services/branchService.js';
+import { assertBranchAllowed, branchScope, guardDocs } from '../services/branchService.js';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
@@ -207,20 +207,22 @@ function normalizeSchedulePayload(body) {
 
 router.get('/recurring', async (req, res, next) => {
   try {
+    const rf = await branchFilter(req, 'rs');
+    const hf = await branchFilter(req, 'si');
     const schedules = await query(
       `SELECT rs.*, p.name AS party_name, p.gstin AS party_gstin, p.email AS party_email, li.invoice_number AS last_invoice_number
        FROM recurring_schedules rs
        JOIN parties p ON p.id = rs.party_id
        LEFT JOIN sales_invoices li ON li.id = rs.last_invoice_id
-       WHERE rs.company_id = ?
+       WHERE rs.company_id = ?${rf.sql}
        ORDER BY rs.is_active DESC, rs.next_run_date ASC`,
-      [req.company.id]
+      [req.company.id, ...rf.params]
     );
     const history = await query(
       `SELECT si.id, si.invoice_number, si.invoice_date, si.grand_total, si.payment_status, si.recurring_schedule_id
-       FROM sales_invoices si WHERE si.company_id = ? AND si.recurring_schedule_id IS NOT NULL
+       FROM sales_invoices si WHERE si.company_id = ? AND si.recurring_schedule_id IS NOT NULL${hf.sql}
        ORDER BY si.id DESC LIMIT 50`,
-      [req.company.id]
+      [req.company.id, ...hf.params]
     );
     res.json({ schedules, history });
   } catch (err) {
@@ -247,10 +249,20 @@ router.post('/recurring', requirePermission('recurring.manage'), async (req, res
     if (!payload.sourceInvoiceId && !payload.items?.length && !(Number(amountEstimate) > 0)) {
       return res.status(400).json({ error: 'Add line items, pick a source invoice, or enter an amount.' });
     }
+    // The schedule issues invoices from its source invoice's branch, else the branch being worked in.
+    let branch = null;
+    if (payload.sourceInvoiceId) {
+      const [src] = await query(`SELECT branch_id FROM sales_invoices WHERE id = ? AND company_id = ?`, [payload.sourceInvoiceId, req.company.id]);
+      if (src?.branch_id) {
+        await assertBranchAllowed(req, src.branch_id);
+        branch = await getBranch(req.company.id, src.branch_id);
+      }
+    }
+    if (!branch) branch = await resolveBranch(req);
     const ins = await query(
-      `INSERT INTO recurring_schedules (company_id, party_id, title, frequency, next_run_date, anchor_day, end_date, amount_estimate, template_payload_json, auto_send, is_active, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      [req.company.id, partyId, String(title).slice(0, 180), frequency, String(nextRunDate).slice(0, 10), Number(String(nextRunDate).slice(8, 10)), endDate ? String(endDate).slice(0, 10) : null, Number(amountEstimate || 0), JSON.stringify(payload), autoSend ? 1 : 0, req.user.id]
+      `INSERT INTO recurring_schedules (company_id, branch_id, party_id, title, frequency, next_run_date, anchor_day, end_date, amount_estimate, template_payload_json, auto_send, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [req.company.id, branch?.id || null, partyId, String(title).slice(0, 180), frequency, String(nextRunDate).slice(0, 10), Number(String(nextRunDate).slice(8, 10)), endDate ? String(endDate).slice(0, 10) : null, Number(amountEstimate || 0), JSON.stringify(payload), autoSend ? 1 : 0, req.user.id]
     );
     await logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'RECURRING', entityId: ins.insertId, action: 'RECURRING_SCHEDULE_CREATED', details: { title, frequency } });
     const rows = await query(`SELECT rs.*, p.name AS party_name FROM recurring_schedules rs JOIN parties p ON p.id = rs.party_id WHERE rs.id = ?`, [ins.insertId]);
@@ -325,7 +337,8 @@ router.post('/recurring/:id/run', requirePermission('recurring.manage'), async (
     const result = await generateFromSchedule({ company: req.company, schedule: rows[0], userId: req.user.id, invoiceDate: new Date().toISOString().slice(0, 10) });
     res.status(201).json(result);
   } catch (err) {
-    if (/required|not found|exist/i.test(err.message)) return res.status(400).json({ error: err.message });
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    if (/required|not found|exist|switched off/i.test(err.message)) return res.status(400).json({ error: err.message });
     next(err);
   }
 });
@@ -775,6 +788,10 @@ router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (
       { requireNumber: false }
     );
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
+    // Converting must not skip the branch's approval limits: above them the new
+    // invoice is saved as a draft waiting for an approver, like a normal finalize.
+    const hold = approvalReason(req, company, prep);
+    if (hold) prep.status = 'DRAFT';
 
     const created = await withTransaction(async (conn) => {
       const r = await insertSalesDocument(conn, company, prep, req.user.id);
@@ -782,6 +799,10 @@ router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (
       return r;
     });
     await afterSave(req, created, prep, `${src.invoice.doc_type}_CONVERTED`);
+    if (hold) {
+      await requestApproval(req, created.invoiceId, created.invoiceNumber, hold, company.__branch);
+      return res.status(202).json({ invoiceId: created.invoiceId, invoiceNumber: created.invoiceNumber, approval: { pending: true, reason: hold } });
+    }
     res.status(201).json({ invoiceId: created.invoiceId, invoiceNumber: created.invoiceNumber });
   } catch (err) {
     next(err);
