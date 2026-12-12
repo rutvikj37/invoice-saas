@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requireWritePermission } from '../middleware/auth.js';
-import { CUSTOM_FIELD_ENTITIES, CUSTOM_FIELD_TYPES, listCustomFields } from '../services/customFields.js';
+import { CUSTOM_FIELD_ENTITIES, CUSTOM_FIELD_TYPES, listCustomFields, parseJson } from '../services/customFields.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
@@ -74,7 +74,7 @@ router.put('/:id', async (req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM custom_fields WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     if (!rows.length) return res.status(404).json({ error: 'Field not found.' });
-    const existing = { ...rows[0], options: JSON.parse(rows[0].options_json || '[]') };
+    const existing = { ...rows[0], options: parseJson(rows[0].options_json, []) };
     const d = cleanDef(req.body, existing);
     if (d.error) return res.status(400).json({ error: d.error });
     // The key never changes, so values already saved on documents stay attached.
