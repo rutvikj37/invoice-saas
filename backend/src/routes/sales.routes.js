@@ -29,6 +29,7 @@ import {
 } from '../services/salesDocumentService.js';
 import { FREQUENCIES, generateFromSchedule, runDueSchedules } from '../services/recurringService.js';
 import { releaseAllocations } from '../services/settlementService.js';
+import { branchFilter, companyForBranch, getBranch, resolveBranch } from '../services/branchService.js';
 
 const router = Router();
 
@@ -175,7 +176,7 @@ router.use((req, res, next) => {
 router.get('/next-number', async (req, res, next) => {
   try {
     const docType = ALL_DOC_TYPES.includes(req.query.docType) ? req.query.docType : 'TAX_INVOICE';
-    const c = req.company;
+    const c = await companyForBranch(req.company, await resolveBranch(req));
     const isQuote = docType === 'QUOTATION' || docType === 'PROFORMA';
     const next = req.query.date ? await nextNumberForDate(c, docType, String(req.query.date)) : { invoiceNumber: nextNumberFor(c, docType), financialYear: c.financial_year };
     res.json({
@@ -346,6 +347,9 @@ router.get('/', async (req, res, next) => {
       WHERE si.company_id = ?
     `;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'si');
+    sql += bf.sql;
+    params.push(...bf.params);
 
     if (docType && docType !== 'ALL') {
       const group = LIST_GROUPS[docType] || (ALL_DOC_TYPES.includes(docType) ? [docType] : null);
@@ -530,9 +534,10 @@ async function afterSave(req, { invoiceId, invoiceNumber }, prep, action) {
 
 router.post('/', requirePermission('sales.write'), async (req, res, next) => {
   try {
-    const prep = await prepareSalesDocument(req.company, req.body);
+    const company = await companyForBranch(req.company, await resolveBranch(req));
+    const prep = await prepareSalesDocument(company, req.body);
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
-    const created = await withTransaction((conn) => insertSalesDocument(conn, req.company, prep, req.user.id));
+    const created = await withTransaction((conn) => insertSalesDocument(conn, company, prep, req.user.id));
     const invoice = await afterSave(req, created, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_SAVED');
     res.status(201).json({ invoice });
   } catch (err) {
@@ -550,9 +555,11 @@ router.put('/:id', requirePermission('sales.write'), async (req, res, next) => {
         error: `Only DRAFT documents can be edited (this document is ${existing.status}). Issue a Credit or Debit Note for finalized invoices.`,
       });
     }
-    const prep = await prepareSalesDocument(req.company, { ...req.body, docType: req.body.docType || existing.doc_type }, { excludeInvoiceId: existing.id });
+    // A document stays in the branch it was created in (its number already carries the branch code).
+    const company = await companyForBranch(req.company, (await getBranch(req.company.id, existing.branch_id)) || (await resolveBranch(req, null)));
+    const prep = await prepareSalesDocument(company, { ...req.body, docType: req.body.docType || existing.doc_type }, { excludeInvoiceId: existing.id });
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
-    const saved = await withTransaction((conn) => updateSalesDocument(conn, req.company, existing, prep, req.user.id));
+    const saved = await withTransaction((conn) => updateSalesDocument(conn, company, existing, prep, req.user.id));
     const invoice = await afterSave(req, saved, prep, prep.status === 'FINALIZED' ? 'INVOICE_FINALIZED' : 'INVOICE_DRAFT_UPDATED');
     res.json({ invoice });
   } catch (err) {
@@ -566,13 +573,14 @@ router.post('/:id/finalize', requirePermission('sales.write'), async (req, res, 
     if (!doc) return res.status(404).json({ error: 'Invoice not found.' });
     if (doc.invoice.status !== 'DRAFT') return res.json({ invoice: doc.invoice });
     // Re-run the full save path so receipts get their payment and stock moves exactly once.
+    const company = await companyForBranch(req.company, (await getBranch(req.company.id, doc.invoice.branch_id)) || (await resolveBranch(req, null)));
     const prep = await prepareSalesDocument(
-      req.company,
+      company,
       payloadFromStored(doc.invoice, doc.items, { invoiceNumber: doc.invoice.invoice_number, invoiceDate: doc.invoice.invoice_date, dueDate: doc.invoice.due_date, depositAmount: doc.invoice.deposit_amount, receiptPaymentMode: doc.invoice.receipt_payment_mode, status: 'FINALIZED' }),
       { excludeInvoiceId: doc.invoice.id }
     );
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
-    const saved = await withTransaction((conn) => updateSalesDocument(conn, req.company, doc.invoice, prep, req.user.id));
+    const saved = await withTransaction((conn) => updateSalesDocument(conn, company, doc.invoice, prep, req.user.id));
     const invoice = await afterSave(req, saved, prep, 'INVOICE_FINALIZED');
     res.json({ invoice });
   } catch (err) {
@@ -664,8 +672,10 @@ router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (
     const target = targets.includes(req.body?.targetDocType) ? req.body.targetDocType : 'TAX_INVOICE';
     const today = new Date().toISOString().slice(0, 10);
     const due = new Date(Date.now() + Number(req.company.invoice_due_days ?? 15) * 86400000).toISOString().slice(0, 10);
+    // The converted document is issued by the same branch as its source.
+    const company = await companyForBranch(req.company, (await getBranch(req.company.id, src.invoice.branch_id)) || (await resolveBranch(req, null)));
     const prep = await prepareSalesDocument(
-      req.company,
+      company,
       payloadFromStored(src.invoice, src.items, {
         docType: target,
         invoiceNumber: null,
@@ -680,7 +690,7 @@ router.post('/:id/convert-to-invoice', requirePermission('sales.write'), async (
     if (!prep.ok) return res.status(prep.statusCode).json({ error: prep.error });
 
     const created = await withTransaction(async (conn) => {
-      const r = await insertSalesDocument(conn, req.company, prep, req.user.id);
+      const r = await insertSalesDocument(conn, company, prep, req.user.id);
       await conn.execute(`UPDATE sales_invoices SET status = 'CONVERTED' WHERE id = ?`, [src.invoice.id]);
       return r;
     });

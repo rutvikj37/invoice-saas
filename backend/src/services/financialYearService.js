@@ -133,11 +133,30 @@ async function rollCompany(conn, company, toFy, { userId = null, actorName = 'Sy
     }
   }
   await conn.execute(`UPDATE companies SET ${sets.join(', ')} WHERE id = ?`, [...params, company.id]);
+  await rollBranchSeries(conn, company, toFy);
   await conn.execute(
     `INSERT INTO fy_rollovers (company_id, from_fy, to_fy, trigger_type, details_json, created_by) VALUES (?, ?, ?, ?, ?, ?)`,
     [company.id, fromFy, toFy, trigger, JSON.stringify({ reset, kept }), userId]
   );
   return { companyId: company.id, fromFy, toFy, reset, kept, trigger, userId, actorName };
+}
+
+/** Restarts each branch's own {FY} series for the new year (head office uses the company row). */
+async function rollBranchSeries(conn, company, toFy) {
+  const [branches] = await conn.execute(`SELECT id, code FROM branches WHERE company_id = ? AND is_default = 0`, [company.id]).catch(() => [[]]);
+  for (const b of branches) {
+    for (const [prefixCol, seqCol, def] of NUMBER_SERIES) {
+      if (!(prefixCol in company)) continue;
+      const base = company[prefixCol] || def;
+      if (!/\{FY\}/i.test(base)) continue;
+      const prefix = /\{BR\}/i.test(base) ? base.replace(/\{BR\}/gi, b.code) : `${b.code}/${base}`;
+      const next = (await maxSeqUsed(conn, company.id, prefixCol, prefix, toFy)) + 1;
+      await conn.execute(
+        `INSERT INTO branch_series (branch_id, seq_col, next_seq) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE next_seq = VALUES(next_seq)`,
+        [b.id, seqCol, next]
+      );
+    }
+  }
 }
 
 /** Audit entry written after the rollover commits (audit_logs references the locked company row). */

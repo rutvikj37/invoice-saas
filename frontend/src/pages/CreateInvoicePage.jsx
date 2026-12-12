@@ -4,6 +4,7 @@ import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, GripVertical, Package, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
+import { companyAsBranch, useBranches } from '../utils/branches.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { computeGstPreview } from '../utils/gstCalc.js';
 import { TaxInvoiceSheet } from '../components/invoice/TaxInvoiceSheet.jsx';
@@ -76,6 +77,11 @@ export function CreateInvoicePage() {
   const { id: editId } = useParams();
   const [searchParams] = useSearchParams();
   const { company, setCompany, can } = useAuth();
+  const { activeBranches, activeBranch, defaultBranch, multiBranch, branches } = useBranches();
+  const [branchId, setBranchId] = useState('');
+  const currentBranch = branches.find((b) => String(b.id) === String(branchId)) || activeBranch || defaultBranch || null;
+  const branchCompany = useMemo(() => companyAsBranch(company, currentBranch), [company, currentBranch]);
+  const branchParam = currentBranch ? `&branchId=${currentBranch.id}` : '';
   const isEditing = Boolean(editId);
   const defaultGst = Number(company?.default_gst_rate ?? 18);
 
@@ -144,7 +150,7 @@ export function CreateInvoicePage() {
     const auto = autoNumberRef.current;
     if (!auto.fy || auto.fy === fy || invoiceNumber !== auto.number) return undefined;
     let alive = true;
-    apiRequest(`/sales/next-number?docType=${docType}&date=${invoiceDate}`)
+    apiRequest(`/sales/next-number?docType=${docType}&date=${invoiceDate}${branchParam}`)
       .then((r) => {
         if (!alive) return;
         autoNumberRef.current = { number: r.invoiceNumber, fy: r.financialYear || fy };
@@ -163,7 +169,7 @@ export function CreateInvoicePage() {
     const reqs = [
       apiRequest('/parties?type=CUSTOMER'),
       apiRequest('/items'),
-      isEditing ? apiRequest(`/sales/${editId}`) : apiRequest(`/sales/next-number?docType=${docType}`),
+      isEditing ? apiRequest(`/sales/${editId}`) : apiRequest(`/sales/next-number?docType=${docType}${branchParam}`),
     ];
     Promise.all(reqs)
       .then(([pRes, iRes, docOrNumRes]) => {
@@ -173,6 +179,7 @@ export function CreateInvoicePage() {
         if (isEditing && docOrNumRes?.invoice) {
           const inv = docOrNumRes.invoice;
           setDocType(inv.doc_type);
+          setBranchId(inv.branch_id ? String(inv.branch_id) : '');
           setInvoiceNumber(inv.invoice_number);
           setInvoiceDate(String(inv.invoice_date || '').slice(0, 10));
           setDueDate(String(inv.due_date || inv.invoice_date || '').slice(0, 10));
@@ -372,7 +379,7 @@ export function CreateInvoicePage() {
   const calc = useMemo(
     () =>
       computeGstPreview({
-        companyStateCode: company?.state_code || '27',
+        companyStateCode: branchCompany?.state_code || '27',
         placeOfSupplyCode,
         priceMode,
         autoRoundOff: Boolean(company?.auto_round_off ?? true),
@@ -442,6 +449,7 @@ export function CreateInvoicePage() {
         body: {
           partyId: Number(partyId),
           docType,
+          ...(!isEditing && currentBranch ? { branchId: currentBranch.id } : {}),
           invoiceNumber,
           invoiceDate,
           dueDate: fs.fields.dueDate ? dueDate : invoiceDate,
@@ -601,6 +609,32 @@ export function CreateInvoicePage() {
                   <span className="text-label-sm text-warning">Dated in {numberFy} — numbered in that year's series.</span>
                 )}
               </Field>
+              {multiBranch && (
+                <Field label="Branch">
+                  <select
+                    value={currentBranch ? String(currentBranch.id) : ''}
+                    disabled={isEditing}
+                    title={isEditing ? 'A saved document stays in its branch' : 'The branch issuing this document'}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setBranchId(id);
+                      const wasAuto = invoiceNumber === autoNumberRef.current.number;
+                      if (isEditing || !wasAuto) return;
+                      apiRequest(`/sales/next-number?docType=${docType}&date=${invoiceDate}&branchId=${id}`)
+                        .then((r) => {
+                          autoNumberRef.current = { number: r.invoiceNumber, fy: r.financialYear || autoNumberRef.current.fy };
+                          setInvoiceNumber(r.invoiceNumber);
+                        })
+                        .catch(loadError);
+                    }}
+                    className={inputCls}
+                  >
+                    {(isEditing ? branches : activeBranches).map((b) => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               <Field label="Price Mode">
                 <select value={priceMode} onChange={(e) => setPriceMode(e.target.value)} className={inputCls}>
                   <option value="EXCLUSIVE">Tax Exclusive</option>
@@ -1050,7 +1084,7 @@ export function CreateInvoicePage() {
             </div>
             <TaxInvoiceSheet
               compact
-              company={company}
+              company={branchCompany}
               settingsOverride={pdfSettingsOverride}
               invoice={{
                 doc_type: docType,

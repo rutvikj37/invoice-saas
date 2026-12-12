@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { loadError } from '../components/ui/feedback.jsx';
 import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
+import { BranchesPanel } from '../components/settings/BranchesPanel.jsx';
 import {
   Building2,
   CheckCircle2,
@@ -22,7 +23,7 @@ import {
   Trash2,
   Upload,
   UserPlus,
-  Users, SlidersHorizontal } from 'lucide-react';
+  Users, SlidersHorizontal, GitBranch } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -301,6 +302,7 @@ export function SettingsPage() {
     { id: 'DESIGN', label: 'Invoice design', icon: Palette, manage: true },
     { id: 'SIGNATURE', label: 'Signature', icon: PenLine, manage: true },
     { id: 'BANK', label: 'Bank details', icon: Landmark, manage: true },
+    { id: 'BRANCHES', label: 'Branches', icon: GitBranch, manage: true },
     { id: 'EMAIL', label: 'Email', icon: Mail, manage: true },
     { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle, manage: true },
     { id: 'TEAM', label: 'Team & roles', icon: Users, manage: true },
@@ -791,6 +793,8 @@ export function SettingsPage() {
           {tab === 'SIGNATURE' && <SignatureTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
 
           {/* BANK DETAILS */}
+          {tab === 'BRANCHES' && <BranchesPanel company={company} fieldCls={fieldCls} labelCls={labelCls} />}
+
           {tab === 'BANK' && (
             <form
               onSubmit={handleSaveCompany}

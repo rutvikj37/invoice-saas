@@ -10,6 +10,7 @@ import { logAudit } from '../services/auditService.js';
 import { NUMBER_SERIES, currentFyLabel, fyStartYear, normalizeFyLabel, rolloverTo } from '../services/financialYearService.js';
 import { GST_REG_TYPES, formatDocNumber } from '../services/docTypes.js';
 import { getMailStatus, sendMail, verifySmtpConnection } from '../services/mailService.js';
+import branchesRoutes from './branches.routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGO_DIR = path.resolve(__dirname, '../../uploads/logos');
@@ -35,6 +36,7 @@ function detectImageSignature(buffer) {
 }
 
 const router = Router();
+router.use('/branches', branchesRoutes);
 
 router.get('/logo/:filename', (req, res) => {
   const name = String(req.params.filename || '');

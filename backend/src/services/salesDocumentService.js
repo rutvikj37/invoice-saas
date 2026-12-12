@@ -1,3 +1,4 @@
+import { advanceSeries as bumpSeries, lockedNumbering, overlayRenderable, stampBranch } from './branchService.js';
 import crypto from 'crypto';
 import { query } from '../db/pool.js';
 import { calculateInvoiceTotals, getStateName, round2, validateGstin } from './gstEngine.js';
@@ -346,8 +347,7 @@ export async function nextNumberForDate(company, docType, ymd) {
 export async function insertSalesDocument(conn, company, prep, userId, opts = {}) {
   const { financialYear = null, moveStock = true, advanceSeries = true, externalRef = null, importSource = null, billRef = null } = opts;
   const series = DOC_SERIES[prep.docType] || DOC_SERIES.TAX_INVOICE;
-  const [compRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
-  const fresh = compRows[0] || company;
+  const fresh = await lockedNumbering(conn, company);
   // The document's FY follows its date; only documents in the company's
   // current FY use (and advance) the running counter.
   const docFy = financialYear || financialYearForDate(prep.invoiceDate) || fresh.financial_year;
@@ -373,6 +373,7 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   );
   const invoiceId = ins.insertId;
   await insertLines(conn, invoiceId, prep.calc.items);
+  await stampBranch(conn, 'sales_invoices', invoiceId, company);
   if (externalRef || importSource || billRef) {
     await conn.execute(`UPDATE sales_invoices SET external_ref = ?, import_source = ?, bill_ref = ? WHERE id = ?`, [externalRef, importSource, billRef, invoiceId]);
   }
@@ -395,7 +396,7 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   }
 
   if (advanceSeries && inCurrentFy) {
-    await conn.execute(`UPDATE companies SET ${series.seqCol} = ${series.seqCol} + 1 WHERE id = ?`, [company.id]);
+    await bumpSeries(conn, company, series.seqCol);
   }
   return { invoiceId, invoiceNumber };
 }
@@ -514,6 +515,10 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
      WHERE sii.invoice_id = ? ORDER BY sii.sort_order ASC, sii.id ASC`,
     [rows[0].id]
   );
+  if (rows[0].branch_id) {
+    const br = await query(`SELECT * FROM branches WHERE id = ? AND company_id = ? LIMIT 1`, [rows[0].branch_id, rows[0].company_id]);
+    if (br[0]) rows[0] = overlayRenderable(rows[0], br[0]);
+  }
   rows[0].custom_fields_print = await printableCustomFields(rows[0].company_id, 'SALES', rows[0].custom_fields_json);
   return { invoice: rows[0], items };
 }

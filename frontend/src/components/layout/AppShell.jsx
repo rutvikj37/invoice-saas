@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BranchSwitcher } from './BranchSwitcher.jsx';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -521,6 +522,7 @@ export function AppShell({ children }) {
                 </div>
               )}
             </div>
+            <BranchSwitcher company={company} />
           </div>
 
           {/* Global Search */}
