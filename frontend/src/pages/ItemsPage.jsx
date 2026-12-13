@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { AlertTriangle, Package, Pencil, Plus, Search, Trash2, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -64,13 +65,13 @@ export function ItemsPage({ mode = 'GOODS' }) {
         for (const m of [...(d.masters || []), ...(d.unlisted || [])]) if (by[m.kind] && !by[m.kind].includes(m.name)) by[m.kind].push(m.name);
         setMasters(by);
       })
-      .catch(() => {});
+      .catch(loadError);
   }, []);
 
   const load = () => {
     const p = new URLSearchParams({ type: mode });
     if (search.trim()) p.set('search', search.trim());
-    apiRequest(`/items?${p}`).then((d) => setItems(d.items || [])).catch(() => {});
+    apiRequest(`/items?${p}`).then((d) => setItems(d.items || [])).catch(loadError);
   };
 
   useEffect(() => {
@@ -134,8 +135,8 @@ export function ItemsPage({ mode = 'GOODS' }) {
   };
 
   const remove = async (it) => {
-    if (!window.confirm(`Delete "${it.name}"? Past invoices keep their copy of this line.`)) return;
-    await apiRequest(`/items/${it.id}`, { method: 'DELETE' }).catch((err) => alert(err.message));
+    if (!await confirmAction(`Delete "${it.name}"? Past invoices keep their copy of this line.`)) return;
+    await apiRequest(`/items/${it.id}`, { method: 'DELETE' }).catch((err) => toast.error(err.message));
     load();
   };
 

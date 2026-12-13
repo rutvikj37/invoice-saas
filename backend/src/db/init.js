@@ -38,6 +38,8 @@ async function initAndMigrate() {
   await ensureImportSchema();
   const { ensureModulesSchema } = await import('./migrateModules.js');
   await ensureModulesSchema();
+  const { ensureBranchSchema } = await import('./migrateBranches.js');
+  await ensureBranchSchema();
   await pool.end();
   console.log('[db:init] Migrations applied');
 }

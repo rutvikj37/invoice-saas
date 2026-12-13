@@ -35,6 +35,15 @@ export async function ensureModulesSchema() {
   await addColumns('companies', [
     ['ai_voice_language', "ADD COLUMN ai_voice_language VARCHAR(8) NOT NULL DEFAULT 'auto'"],
   ]);
+  // Wrong-code counter: a code is thrown away after 5 bad guesses.
+  await addColumns('users', [
+    ['otp_attempts', 'ADD COLUMN otp_attempts INT NOT NULL DEFAULT 0'],
+  ]);
+  // Codes are stored as an HMAC (64 hex chars), never in plain text.
+  const userCols = await columns('users');
+  if (userCols.get('otp_code') && !/varchar\((6[4-9]|[7-9]\d|\d{3,})\)/.test(userCols.get('otp_code'))) {
+    await query(`ALTER TABLE users MODIFY COLUMN otp_code VARCHAR(64) NULL`);
+  }
   await addColumns('expenses', [
     ['reverse_charge', 'ADD COLUMN reverse_charge TINYINT(1) NOT NULL DEFAULT 0'],
   ]);

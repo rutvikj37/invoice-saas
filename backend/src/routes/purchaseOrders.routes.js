@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { Router } from 'express';
+import { branchScope, guardDocs } from '../services/branchService.js';
 import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
@@ -8,10 +9,12 @@ import { insertPurchaseBill } from '../services/purchaseBillService.js';
 import { printableCustomFields, sanitizeCustomFields } from '../services/customFields.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import { renderInvoicePdf } from '../services/pdfService.js';
+import { advanceSeries, branchFilter, companyForBranch, getBranch, lockedNumbering, resolveBranch, stampBranch } from '../services/branchService.js';
 import { getMailStatus, sendMail } from '../services/mailService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'purchase_orders']]));
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 router.use(requireWritePermission('purchases.write'));
 
@@ -67,6 +70,12 @@ async function writeLines(conn, poId, lines) {
       [poId, l.itemId, l.itemName, l.hsnSac, l.description || null, l.sortOrder, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
     );
   }
+}
+
+/** The company as seen from the branch that issued this PO (address, GSTIN, bank on the PDF). */
+async function poCompany(company, po) {
+  const branch = (await getBranch(company.id, po.branch_id)) || null;
+  return branch ? companyForBranch(company, branch) : company;
 }
 
 async function loadPo(companyId, id) {
@@ -137,6 +146,9 @@ router.get('/', async (req, res, next) => {
                LEFT JOIN purchase_bills pb ON pb.id = po.linked_bill_id
                WHERE po.company_id = ?`;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'po');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (status && status !== 'ALL') {
       sql += ' AND po.status = ?';
       params.push(status);
@@ -157,8 +169,13 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.get('/next-number', (req, res) => {
-  res.json({ poNumber: nextPoNumber(req.company), terms: req.company.purchase_payment_terms || '' });
+router.get('/next-number', async (req, res, next) => {
+  try {
+    const company = await companyForBranch(req.company, await resolveBranch(req));
+    res.json({ poNumber: nextPoNumber(company), terms: req.company.purchase_payment_terms || '' });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/:id', async (req, res, next) => {
@@ -175,7 +192,7 @@ router.get('/:id/pdf', async (req, res, next) => {
   try {
     const data = await loadPo(req.company.id, req.params.id);
     if (!data) return res.status(404).json({ error: 'Purchase order not found.' });
-    const pdf = await renderInvoicePdf(poToRenderable(req.company, data.po, data.items));
+    const pdf = await renderInvoicePdf(poToRenderable(await poCompany(req.company, data.po), data.po, data.items));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${String(data.po.po_number).replace(/[^\w.-]+/g, '_')}.pdf"`);
     res.send(pdf);
@@ -186,13 +203,15 @@ router.get('/:id/pdf', async (req, res, next) => {
 
 router.post('/', async (req, res, next) => {
   try {
-    const prep = await preparePo(req.company, req.body);
+    const company = await companyForBranch(req.company, await resolveBranch(req));
+    const prep = await preparePo(company, req.body);
     if (!prep.ok) return res.status(prep.status).json({ error: prep.error });
     const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_ORDER', req.body.customFields);
     if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
     const created = await withTransaction(async (conn) => {
-      const [c] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [req.company.id]);
-      const poNumber = String(req.body.poNumber || '').trim() || nextPoNumber(c[0]);
+      const fresh = await lockedNumbering(conn, company);
+      const c = [fresh];
+      const poNumber = String(req.body.poNumber || '').trim() || nextPoNumber(fresh);
       const [dup] = await conn.execute(`SELECT id FROM purchase_orders WHERE company_id = ? AND po_number = ? LIMIT 1`, [req.company.id, poNumber]);
       if (dup.length) throw Object.assign(new Error(`PO number ${poNumber} already exists.`), { status: 400 });
       const k = prep.calc;
@@ -206,7 +225,8 @@ router.post('/', async (req, res, next) => {
       );
       await writeLines(conn, ins.insertId, k.items);
       await conn.execute(`UPDATE purchase_orders SET custom_fields_json = ? WHERE id = ?`, [cf.json, ins.insertId]);
-      await conn.execute(`UPDATE companies SET next_po_seq = next_po_seq + 1 WHERE id = ?`, [req.company.id]);
+      await stampBranch(conn, 'purchase_orders', ins.insertId, company);
+      await advanceSeries(conn, company, 'next_po_seq');
       return { id: ins.insertId, poNumber };
     });
     await logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'PURCHASE_ORDER', entityId: created.id, action: 'PURCHASE_ORDER_CREATED', details: { poNumber: created.poNumber, grandTotal: prep.calc.grandTotal } });
@@ -276,8 +296,9 @@ router.post('/:id/convert-to-bill', async (req, res, next) => {
     const dup = await query(`SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND vendor_invoice_no = ? LIMIT 1`, [req.company.id, data.po.vendor_id, vendorInvoiceNo]);
     if (dup.length) return res.status(409).json({ error: `Vendor bill ${vendorInvoiceNo} already exists.` });
 
+    const poCo = await poCompany(req.company, data.po);
     const calc = calculateInvoiceTotals({
-      companyStateCode: req.company.state_code || '27',
+      companyStateCode: poCo.state_code || '27',
       placeOfSupplyCode: data.po.place_of_supply_code,
       priceMode: 'EXCLUSIVE',
       autoRoundOff: Boolean(req.company.auto_round_off),
@@ -286,7 +307,7 @@ router.post('/:id/convert-to-bill', async (req, res, next) => {
     const billDate = ymd(req.body.billDate) || new Date().toISOString().slice(0, 10);
     const due = new Date(Date.parse(`${billDate}T00:00:00Z`) + Number(req.company.purchase_due_days ?? 30) * 86400000).toISOString().slice(0, 10);
     const bill = await withTransaction(async (conn) => {
-      const b = await insertPurchaseBill(conn, req.company, {
+      const b = await insertPurchaseBill(conn, poCo, {
         vendorId: data.po.vendor_id,
         vendorInvoiceNo,
         billDate,
@@ -315,7 +336,7 @@ router.post('/:id/send-email', async (req, res, next) => {
     if (!data) return res.status(404).json({ error: 'Purchase order not found.' });
     const to = String(req.body.to || data.po.vendor_email || '').trim();
     if (!to.includes('@')) return res.status(400).json({ error: 'Vendor email address is required.' });
-    const pdf = await renderInvoicePdf(poToRenderable(req.company, data.po, data.items));
+    const pdf = await renderInvoicePdf(poToRenderable(await poCompany(req.company, data.po), data.po, data.items));
     const sent = await sendMail({
       to,
       fromName: req.company.legal_name,

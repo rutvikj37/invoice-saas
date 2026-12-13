@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { logAudit } from '../services/auditService.js';
+import { branchAccess, getBranch, getHeadOffice } from '../services/branchService.js';
 import { round2 } from '../services/gstEngine.js';
 import { fyLabelForDate, fyRange, todayIST } from '../services/financialYearService.js';
 import {
@@ -28,6 +29,35 @@ router.use((req, res, next) => (req.method === 'GET' ? next() : requireActiveSub
 
 const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+/**
+ * Cash and bank accounts can belong to a branch (NULL = head office). Lists show the
+ * money accounts of the branch picked in the header (or of the caller's branches);
+ * capital, loans, assets and the like are company-wide and always shown.
+ */
+async function moneyScope(req) {
+  const access = await branchAccess(req);
+  const ho = await getHeadOffice(req.company.id);
+  const hdr = req.get('X-Branch-Id');
+  let ids = null;
+  if (hdr && hdr !== 'all' && (access.all || access.ids.includes(Number(hdr)))) ids = [Number(hdr)];
+  else if (!access.all) ids = access.ids;
+  return { ids, hoId: ho ? Number(ho.id) : null };
+}
+function inScope(scope, account) {
+  if (!scope.ids || !ACCOUNT_KINDS[account.kind]?.money) return true;
+  return scope.ids.includes(Number(account.branch_id || scope.hoId));
+}
+/** Validates a branch picked for an account: it must be the caller's and belong to the company. */
+async function pickBranch(req, raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '' || raw === 'all') return null;
+  const b = await getBranch(req.company.id, raw);
+  if (!b) throw fail('That branch does not belong to this company.');
+  const access = await branchAccess(req);
+  if (!access.all && !access.ids.includes(Number(b.id))) throw fail(`You don't have access to the ${b.name} branch.`, 403);
+  return Number(b.id);
+}
+
 const audit = (req, action, entityId, details) =>
   logAudit({ companyId: req.company.id, userId: req.user.id, actorName: req.user.full_name, entityType: 'ACCOUNT', entityId, action, details }).catch(() => {});
 
@@ -36,7 +66,11 @@ router.get('/', async (req, res, next) => {
   try {
     await ensureDefaultAccounts(req.company.id);
     const asOf = isDate(req.query.asOf) ? req.query.asOf : todayIST();
-    const accounts = await accountBalances(req.company.id, asOf);
+    const scope = await moneyScope(req);
+    const names = new Map((await query(`SELECT id, name FROM branches WHERE company_id = ?`, [req.company.id])).map((b) => [Number(b.id), b.name]));
+    const accounts = (await accountBalances(req.company.id, asOf))
+      .filter((a) => inScope(scope, a))
+      .map((a) => ({ ...a, branch_name: ACCOUNT_KINDS[a.kind]?.money ? names.get(Number(a.branch_id || scope.hoId)) || null : null }));
     const [party] = await query(
       `SELECT COALESCE(SUM(CASE WHEN opening_balance > 0 THEN opening_balance ELSE 0 END), 0) AS receivable,
               COALESCE(SUM(CASE WHEN opening_balance < 0 THEN -opening_balance ELSE 0 END), 0) AS payable,
@@ -63,9 +97,15 @@ router.post('/', async (req, res, next) => {
     const kind = String(req.body?.kind || '').toUpperCase();
     if (!name) throw fail('Account name is required.');
     if (!ACCOUNT_KINDS[kind]) throw fail('Choose a valid account type.');
+    // Only cash and bank accounts belong to a branch; a new one defaults to the branch picked in the header.
+    let branchId = null;
+    if (ACCOUNT_KINDS[kind].money) {
+      const hdr = req.get('X-Branch-Id');
+      branchId = await pickBranch(req, req.body?.branchId !== undefined ? req.body.branchId : hdr && hdr !== 'all' ? hdr : null);
+    }
     const ins = await query(
-      `INSERT INTO ledger_accounts (company_id, name, kind, opening_balance, account_no, notes) VALUES (?, ?, ?, ?, ?, ?)`,
-      [req.company.id, name, kind, round2(req.body?.openingBalance || 0), String(req.body?.accountNo || '').slice(0, 40) || null, String(req.body?.notes || '').slice(0, 255) || null]
+      `INSERT INTO ledger_accounts (company_id, name, kind, opening_balance, account_no, notes, branch_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [req.company.id, name, kind, round2(req.body?.openingBalance || 0), String(req.body?.accountNo || '').slice(0, 40) || null, String(req.body?.notes || '').slice(0, 255) || null, branchId]
     );
     await audit(req, 'ACCOUNT_CREATED', ins.insertId, { name, kind, openingBalance: round2(req.body?.openingBalance || 0) });
     res.status(201).json({ id: ins.insertId });
@@ -80,14 +120,21 @@ router.put('/:id', async (req, res, next) => {
     if (!rows.length) throw fail('Account not found.', 404);
     const a = rows[0];
     const b = req.body || {};
+    if (!inScope(await moneyScope(req), a) && !(await branchAccess(req)).all) throw fail("This account belongs to a branch you don't have access to.", 403);
+    let branchId = a.branch_id;
+    if (b.branchId !== undefined && ACCOUNT_KINDS[a.kind]?.money) {
+      if (a.is_default && b.branchId) throw fail('The default cash and bank accounts belong to the head office. Add a new account for the branch instead.', 409);
+      branchId = await pickBranch(req, b.branchId);
+    }
     await query(
-      `UPDATE ledger_accounts SET name = ?, opening_balance = ?, account_no = ?, notes = ?, active = ? WHERE id = ?`,
+      `UPDATE ledger_accounts SET name = ?, opening_balance = ?, account_no = ?, notes = ?, active = ?, branch_id = ? WHERE id = ?`,
       [
         String(b.name ?? a.name).trim().slice(0, 120) || a.name,
         b.openingBalance !== undefined ? round2(b.openingBalance) : a.opening_balance,
         b.accountNo !== undefined ? String(b.accountNo).slice(0, 40) || null : a.account_no,
         b.notes !== undefined ? String(b.notes).slice(0, 255) || null : a.notes,
         b.active !== undefined ? (b.active ? 1 : 0) : a.active,
+        branchId,
         a.id,
       ]
     );

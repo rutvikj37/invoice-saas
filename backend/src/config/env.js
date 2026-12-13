@@ -28,6 +28,7 @@ export const env = {
   geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o',
+  openaiReasoningEffort: process.env.OPENAI_REASONING_EFFORT || 'low',
   aiProvider: String(process.env.AI_PROVIDER || '').trim().toLowerCase(),
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
@@ -65,3 +66,13 @@ export const env = {
     endpoint: process.env.S3_ENDPOINT_URL || '',
   },
 };
+
+// Refuse to boot in production on development defaults: a known JWT secret would let
+// anyone forge a login token (and private-document links, which are signed with it).
+const DEV_JWT_SECRET = 'techx_invoice_ai_dev_secret_key_change_me';
+if (env.nodeEnv === 'production' && (!process.env.JWT_SECRET || env.jwtSecret === DEV_JWT_SECRET || env.jwtSecret.length < 32)) {
+  throw new Error('JWT_SECRET must be set to a random value of at least 32 characters in production.');
+}
+if (env.nodeEnv !== 'production' && env.jwtSecret === DEV_JWT_SECRET) {
+  console.warn('[env] Using the development JWT secret. Set JWT_SECRET (and NODE_ENV=production) on any real server.');
+}

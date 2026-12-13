@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { needsOnboarding } from '../utils/onboarding.js';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Lock, Mail, ReceiptIndianRupee, ShieldAlert, User } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -60,7 +61,7 @@ export function ActivateAccountPage() {
         },
       });
       setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
+      navigate(needsOnboarding(res.company) ? '/onboarding' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {

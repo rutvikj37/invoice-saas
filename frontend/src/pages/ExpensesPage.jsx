@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Pencil, Plus, Repeat, Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -65,7 +66,7 @@ export function ExpensesPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
-  const load = () => apiRequest('/expenses').then(setData).catch(() => {});
+  const load = () => apiRequest('/expenses').then(setData).catch(loadError);
   useEffect(() => {
     load();
   }, []);
@@ -117,7 +118,7 @@ export function ExpensesPage() {
       const body = { ...form, recurringEndDate: form.recurringEndDate || null };
       if (editing === 'new') {
         const res = await apiRequest('/expenses', { method: 'POST', body });
-        if (pending.length) await uploadPendingAttachments('EXPENSE', res.expense.id, pending).catch(() => {});
+        if (pending.length) await uploadPendingAttachments('EXPENSE', res.expense.id, pending).catch((e) => toast.error(`Saved, but attachments failed: ${e.message}`));
       } else {
         await apiRequest(`/expenses/${editing.id}`, { method: 'PUT', body });
       }
@@ -129,8 +130,8 @@ export function ExpensesPage() {
   };
 
   const remove = async (ex) => {
-    if (!window.confirm(`Delete the ${formatINR(ex.total_amount)} expense from ${ex.vendor_name}? This cannot be undone.`)) return;
-    await apiRequest(`/expenses/${ex.id}`, { method: 'DELETE' }).catch((e) => alert(e.message));
+    if (!await confirmAction(`Delete the ${formatINR(ex.total_amount)} expense from ${ex.vendor_name}? This cannot be undone.`)) return;
+    await apiRequest(`/expenses/${ex.id}`, { method: 'DELETE' }).catch((e) => toast.error(e.message));
     load();
   };
 

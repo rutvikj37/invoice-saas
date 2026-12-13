@@ -263,6 +263,9 @@ export function MigrateTallyPage() {
             <StatCard label="Sales invoices" create={c.invoices.create} existing={c.invoices.alreadyImported} existingLabel="already imported" />
             <StatCard label="Credit / debit notes" create={c.notes.create} existing={c.notes.alreadyImported} existingLabel="already imported" />
             <StatCard label="Purchase bills" create={c.bills.create} existing={c.bills.alreadyImported} existingLabel="already imported" />
+            {c.purchaseReturns && (c.purchaseReturns.create > 0 || c.purchaseReturns.alreadyImported > 0) && (
+              <StatCard label="Purchase returns" create={c.purchaseReturns.create} existing={c.purchaseReturns.alreadyImported} existingLabel="already imported" />
+            )}
             <StatCard label="Receipts & payments" create={c.payments.create} existing={c.payments.alreadyImported} existingLabel="already imported" />
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-4 text-body-sm">
               <div className="text-label-md text-light-on-surface-variant">Totals in file</div>
@@ -364,6 +367,7 @@ export function MigrateTallyPage() {
                   ['Invoices', job.created.invoices, '/sales/invoices'],
                   ['Credit / debit notes', job.created.notes, '/sales/credit-notes'],
                   ['Purchase bills', job.created.bills, '/purchases/bills'],
+                  ['Purchase returns', job.created.purchaseReturns || 0, '/purchases/returns'],
                   ['Payments', job.created.payments, '/payments'],
                 ].map(([label, n, to]) => (
                   <Link key={label} to={to} className="p-3 rounded-md border border-light-outline-variant hover:bg-light-surface-container">

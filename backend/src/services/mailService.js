@@ -332,7 +332,7 @@ export async function sendInvoiceEmail({ to, company, invoice, shareUrl, customM
     : [];
   return sendMail({
     to,
-    fromName: company.legal_name,
+    fromName: company.sender_name || company.legal_name,
     replyTo: company.email || getMailStatus().user,
     subject,
     text,

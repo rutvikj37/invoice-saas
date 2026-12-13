@@ -8,6 +8,7 @@ import { query } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany } from '../middleware/auth.js';
 import { hasPermission } from '../services/permissions.js';
 import { logAudit } from '../services/auditService.js';
+import { assertBranchAllowed } from '../services/branchService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../../uploads/attachments');
@@ -40,11 +41,21 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX
 const router = Router();
 router.use(requireAuth, requireCompany);
 
-async function entityExists(companyId, entityType, entityId) {
+/**
+ * The document an attachment belongs to must exist in this company and be in a
+ * branch the caller may use. Returns null when allowed, else { status, error }.
+ */
+async function docAccess(req, entityType, entityId) {
   const def = ENTITIES[entityType];
-  if (!def) return false;
-  const rows = await query(`SELECT id FROM ${def[0]} WHERE id = ? AND company_id = ? LIMIT 1`, [entityId, companyId]);
-  return rows.length > 0;
+  if (!def) return { status: 400, error: 'Unknown document type for attachment.' };
+  const rows = await query(`SELECT id, branch_id FROM ${def[0]} WHERE id = ? AND company_id = ? LIMIT 1`, [entityId, req.company.id]);
+  if (!rows.length) return { status: 404, error: 'Document not found.' };
+  try {
+    await assertBranchAllowed(req, rows[0].branch_id);
+  } catch (e) {
+    return { status: e.status || 403, error: e.message };
+  }
+  return null;
 }
 
 function canWrite(req, entityType) {
@@ -56,6 +67,8 @@ router.get('/', async (req, res, next) => {
   try {
     const { entityType, entityId } = req.query;
     if (!ENTITIES[entityType] || !entityId) return res.status(400).json({ error: 'entityType and entityId are required.' });
+    const denied = await docAccess(req, entityType, entityId);
+    if (denied) return res.status(denied.status).json({ error: denied.error });
     const attachments = await query(
       `SELECT a.id, a.file_name, a.file_mime, a.file_size, a.created_at, u.full_name AS uploaded_by_name
        FROM document_attachments a LEFT JOIN users u ON u.id = a.uploaded_by
@@ -73,7 +86,8 @@ router.post('/', requireActiveSubscription, upload.array('files', 5), async (req
     const { entityType, entityId } = req.body;
     if (!ENTITIES[entityType]) return res.status(400).json({ error: 'Unknown document type for attachment.' });
     if (!canWrite(req, entityType)) return res.status(403).json({ error: 'Your role cannot add attachments here.' });
-    if (!(await entityExists(req.company.id, entityType, entityId))) return res.status(404).json({ error: 'Document not found.' });
+    const denied = await docAccess(req, entityType, entityId);
+    if (denied) return res.status(denied.status).json({ error: denied.error });
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'Choose at least one file (max 10 MB each).' });
 
@@ -104,6 +118,9 @@ router.get('/:id/file', async (req, res, next) => {
     const rows = await query(`SELECT * FROM document_attachments WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
     if (!rows.length) return res.status(404).json({ error: 'Attachment not found.' });
     const a = rows[0];
+    const denied = await docAccess(req, a.entity_type, a.entity_id);
+    // A file whose document was deleted stays reachable as before; only another branch's is refused.
+    if (denied && denied.status === 403) return res.status(403).json({ error: denied.error });
     const abs = path.join(ROOT, String(req.company.id), a.storage_name);
     if (!fs.existsSync(abs)) return res.status(404).json({ error: 'File is missing from storage.' });
     res.setHeader('Content-Type', a.file_mime || 'application/octet-stream');
@@ -120,6 +137,9 @@ router.delete('/:id', requireActiveSubscription, async (req, res, next) => {
     const rows = await query(`SELECT * FROM document_attachments WHERE id = ? AND company_id = ? LIMIT 1`, [req.params.id, req.company.id]);
     if (!rows.length) return res.status(404).json({ error: 'Attachment not found.' });
     const a = rows[0];
+    const denied = await docAccess(req, a.entity_type, a.entity_id);
+    // A file whose document was deleted stays reachable as before; only another branch's is refused.
+    if (denied && denied.status === 403) return res.status(403).json({ error: denied.error });
     if (!canWrite(req, a.entity_type)) return res.status(403).json({ error: 'Your role cannot remove attachments here.' });
     const abs = path.join(ROOT, String(req.company.id), a.storage_name);
     if (fs.existsSync(abs)) fs.unlinkSync(abs);

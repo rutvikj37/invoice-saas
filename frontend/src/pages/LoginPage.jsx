@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { needsOnboarding } from '../utils/onboarding.js';
 import { Link, useNavigate } from 'react-router-dom';
 import { KeyRound, Lock, Mail, ReceiptIndianRupee } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -27,7 +28,7 @@ export function LoginPage() {
         body: { email, password },
       });
       setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
+      navigate(needsOnboarding(res.company) ? '/onboarding' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -62,7 +63,7 @@ export function LoginPage() {
         body: { email, otp },
       });
       setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
+      navigate(needsOnboarding(res.company) ? '/onboarding' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -80,7 +81,7 @@ export function LoginPage() {
         body: { email, otp, newPassword },
       });
       setSession(res);
-      navigate(res.company?.onboarding_completed ? '/dashboard' : '/onboarding');
+      navigate(needsOnboarding(res.company) ? '/onboarding' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {

@@ -34,6 +34,8 @@ export function activeCreditsRemaining(sub, now = new Date()) {
 }
 
 import { releaseAllocations } from '../services/settlementService.js';
+import { branchFilter, branchScope, companyForBranch, guardDocs, resolveBranch } from '../services/branchService.js';
+import { moveBranchStock } from '../services/branchStockService.js';
 const router = Router();
 
 // Short-lived HMAC pre-signed private file streaming (never public permanent URLs)
@@ -68,6 +70,7 @@ router.get('/scans/:id/file', async (req, res, next) => {
 });
 
 router.use(requireAuth, requireCompany);
+router.use(branchScope(), guardDocs([[/^\/bills\/(\d+)(?:\/|$)/, 'purchase_bills']]));
 router.use(requireWritePermission('purchases.write'));
 router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => {
@@ -109,6 +112,9 @@ router.get('/bills', async (req, res, next) => {
       WHERE pb.company_id = ?
     `;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'pb');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (status && status !== 'ALL') {
       sql += ` AND pb.status = ?`;
       params.push(status);
@@ -200,6 +206,7 @@ router.delete('/bills/:id', async (req, res, next) => {
               `UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
               [it.qty, it.item_id, req.company.id]
             );
+            await moveBranchStock(conn, req.company.id, bill.branch_id, it.item_id, -Number(it.qty || 0));
           }
         }
       }
@@ -330,6 +337,11 @@ async function createPurchaseBillFromPayload({
     tcsRate,
     items: resolvedItems,
   });
+  if (status === 'APPROVED' && !(Number(calc.grandTotal) > 0)) {
+    const err = new Error('This bill adds up to ₹0. Enter the qty and rate of each line before posting it.');
+    err.status = 400;
+    throw err;
+  }
 
   const dueFallback = new Date(
     Date.parse(`${billDate || new Date().toISOString().slice(0, 10)}T00:00:00Z`) +
@@ -421,8 +433,9 @@ router.post('/bills', async (req, res, next) => {
     const cf = await sanitizeCustomFields(req.company.id, 'PURCHASE_BILL', req.body.customFields, { enforceRequired: status === 'APPROVED' });
     if (!cf.ok) return res.status(cf.statusCode).json({ error: cf.error });
 
+    const branchCompany = await companyForBranch(req.company, await resolveBranch(req));
     const { billId } = await createPurchaseBillFromPayload({
-      company: req.company,
+      company: branchCompany,
       user: req.user,
       vendor: vendors[0],
       vendorInvoiceNo: cleanVendorInvoiceNo,
@@ -932,6 +945,7 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
     if (!scanIds.length) {
       return res.status(400).json({ error: 'Select at least one ready invoice scan to approve.' });
     }
+    const scanCompany = await companyForBranch(req.company, await resolveBranch(req));
     const autoCreateVendors = req.body?.autoCreateVendors !== false;
     const autoCreateItems = Boolean(req.body?.autoCreateItems);
     const onlyMathVerified = Boolean(req.body?.onlyMathVerified);
@@ -1023,8 +1037,10 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
         continue;
       }
 
-      const posted = await createPurchaseBillFromPayload({
-        company: req.company,
+      let posted;
+      try {
+        posted = await createPurchaseBillFromPayload({
+        company: scanCompany,
         user: req.user,
         vendor,
         vendorInvoiceNo,
@@ -1044,9 +1060,16 @@ router.post('/scans/bulk-approve', async (req, res, next) => {
           qty: Number(it.qty || 1),
           unit: it.unit || 'Nos',
           rate: Number(it.rate || 0),
+          // The scanner expresses scheme / cash discounts as a line discount % so the bill matches its printed total.
+          discountPct: Number(it.discountPct || 0),
           gstRate: Number(it.gstRate ?? 18),
         })),
-      });
+        });
+      } catch (postErr) {
+        if (!postErr.status) throw postErr;
+        skipped.push({ scanId: scan.id, fileName: scan.file_name, reason: postErr.message });
+        continue;
+      }
 
       approved.push({
         scanId: scan.id,

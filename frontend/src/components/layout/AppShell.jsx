@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BranchSwitcher } from './BranchSwitcher.jsx';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -17,6 +18,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  PlayCircle,
   Plus,
   ReceiptIndianRupee,
   ScanLine,
@@ -55,6 +57,7 @@ export function AppShell({ children }) {
   const searchInputRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
   const notifRef = useRef(null);
   // Close the notifications popup on an outside click / tap, Escape, or when the page scrolls.
   useEffect(() => {
@@ -144,6 +147,8 @@ export function AppShell({ children }) {
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  // The popup lists what is new; read notifications stay reachable under "Show earlier".
+  const visibleNotifications = showEarlier ? notifications : notifications.filter((n) => !n.is_read);
 
   const markAllRead = async () => {
     await apiRequest('/workspace/notifications/all/read', { method: 'POST' }).catch(() => {});
@@ -295,6 +300,7 @@ export function AppShell({ children }) {
               <NavLink to="/items" end className={subLinkClass}>Products & Stock</NavLink>
               <NavLink to="/services" className={subLinkClass}>Services</NavLink>
               <NavLink to="/items/adjustments" className={subLinkClass}>Stock Adjustments</NavLink>
+              <NavLink to="/items/transfers" className={subLinkClass}>Stock Transfers</NavLink>
               <NavLink to="/items/masters" className={subLinkClass}>Groups, Categories & Units</NavLink>
             </div>
           )}
@@ -395,6 +401,11 @@ export function AppShell({ children }) {
           {!collapsed && <span>Help & Audit</span>}
         </NavLink>
 
+        <NavLink to="/tutorials" className={navLinkClass}>
+          <PlayCircle className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Tutorials</span>}
+        </NavLink>
+
         {user?.role === 'SUPER_ADMIN' && (
           <NavLink to="/admin" className={navLinkClass}>
             <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -473,7 +484,7 @@ export function AppShell({ children }) {
                   {company?.legal_name || 'Setup Workspace'}
                 </span>
                 {company?.gstin && (
-                  <span className="hidden md:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
+                  <span className="hidden xl:inline font-mono text-mono-sm text-light-outline">· {company.gstin}</span>
                 )}
                 {role && role !== 'OWNER' && (
                   <span className="hidden md:inline px-1.5 py-0.5 rounded bg-light-surface-container text-label-sm text-light-on-surface-variant">{role}</span>
@@ -515,10 +526,11 @@ export function AppShell({ children }) {
                 </div>
               )}
             </div>
+            <BranchSwitcher company={company} />
           </div>
 
           {/* Global Search */}
-          <div className="relative flex-1 max-w-md">
+          <div className="relative flex-1 min-w-0 max-w-md">
             <Search className="w-4 h-4 text-light-outline absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               ref={searchInputRef}
@@ -529,7 +541,7 @@ export function AppShell({ children }) {
               className="w-full h-9 pl-9 pr-14 rounded-md bg-light-surface border border-light-outline-variant text-body-sm text-light-on-surface placeholder:text-light-outline focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             />
             {!searchQuery && (
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+              <kbd className="hidden xl:inline-flex items-center whitespace-nowrap px-1.5 py-0.5 text-[10px] font-mono text-light-outline bg-light-surface-container border border-light-outline-variant rounded absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
                 Ctrl K
               </kbd>
             )}
@@ -604,8 +616,8 @@ export function AppShell({ children }) {
             )}
           </div>
 
-          {/* Right Quick Actions */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right Quick Actions (tighter on small phones so the bar never overflows) */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {subscription && (
               <Link
                 to={can('billing.manage') ? '/billing' : '/purchases/scanner'}
@@ -625,7 +637,7 @@ export function AppShell({ children }) {
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="tabular-nums font-semibold">{creditsLeft}</span>
                 <span className="hidden md:inline text-label-sm opacity-90">/ {creditsTotal} AI Credits</span>
-                <span className="md:hidden text-label-sm">AI cr</span>
+                <span className="hidden sm:inline md:hidden text-label-sm">AI cr</span>
               </Link>
             )}
 
@@ -650,7 +662,10 @@ export function AppShell({ children }) {
             <div className="relative" ref={notifRef}>
               <button
                 type="button"
-                onClick={() => setNotifOpen((o) => !o)}
+                onClick={() => {
+                  setShowEarlier(false);
+                  setNotifOpen((o) => !o);
+                }}
                 className="relative inline-flex items-center justify-center w-9 h-9 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant hover:bg-light-surface-container"
                 aria-label="Notifications"
               >
@@ -666,15 +681,19 @@ export function AppShell({ children }) {
                 <div className="absolute right-0 top-11 w-80 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-floating p-3 z-50">
                   <div className="flex items-center justify-between pb-2 border-b border-light-outline-variant">
                     <span className="font-title text-title-md">Notifications</span>
-                    <button type="button" onClick={markAllRead} className="font-label text-label-sm text-light-primary hover:underline">
-                      Mark all read
-                    </button>
+                    {unreadCount > 0 && (
+                      <button type="button" onClick={markAllRead} className="font-label text-label-sm text-light-primary hover:underline">
+                        Mark all read
+                      </button>
+                    )}
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-light-outline-variant">
-                    {notifications.length === 0 ? (
-                      <p className="py-4 text-body-sm text-light-on-surface-variant text-center">No notifications</p>
+                    {visibleNotifications.length === 0 ? (
+                      <p className="py-4 text-body-sm text-light-on-surface-variant text-center">
+                        {notifications.length ? "You're all caught up" : 'No notifications'}
+                      </p>
                     ) : (
-                      notifications.slice(0, 8).map((n) => (
+                      visibleNotifications.slice(0, showEarlier ? 30 : 8).map((n) => (
                         <div
                           key={n.id}
                           onClick={() => {
@@ -695,6 +714,15 @@ export function AppShell({ children }) {
                       ))
                     )}
                   </div>
+                  {notifications.length > visibleNotifications.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEarlier(true)}
+                      className="w-full pt-2 mt-1 border-t border-light-outline-variant font-label text-label-sm text-light-primary hover:underline"
+                    >
+                      Show earlier
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../ui/feedback.jsx';
 import { ChevronLeft, ChevronRight, Trash2, X } from 'lucide-react';
 
 /**
@@ -63,7 +64,7 @@ export function useListControls(rows = [], { defaultPageSize = 15, getId = (row)
     async ({ entityLabel = 'records', deleteOne, onComplete } = {}) => {
       if (!selectedIds.length || typeof deleteOne !== 'function') return null;
       const count = selectedIds.length;
-      if (!window.confirm(`Permanently delete ${count} selected ${entityLabel}? This action cannot be undone.`)) {
+      if (!await confirmAction(`Permanently delete ${count} selected ${entityLabel}? This action cannot be undone.`)) {
         return null;
       }
       setBulkDeleting(true);

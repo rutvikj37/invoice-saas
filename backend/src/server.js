@@ -4,6 +4,8 @@ import { ensureOcrSchema } from './db/migrate.js';
 import { ensureV2Schema } from './db/migrateV2.js';
 import { ensureImportSchema } from './db/migrateImports.js';
 import { ensureModulesSchema } from './db/migrateModules.js';
+import { ensureBranchSchema } from './db/migrateBranches.js';
+import { ensureSupportSchema, startSupportAutomation } from './services/supportService.js';
 import { startRecurringScheduler } from './services/recurringService.js';
 import { initOcrQueue } from './services/ocrQueueService.js';
 import { ensureTechxInvoiceSyncSchema, startTechxInvoiceSync } from './services/techxInvoiceSync.js';
@@ -20,6 +22,8 @@ async function bootstrap() {
     await ensureV2Schema();
     await ensureImportSchema();
     await ensureModulesSchema();
+    await ensureBranchSchema();
+    await ensureSupportSchema();
     console.log('[DB] Documents, settings & recurring schema verified');
   } catch (err) {
     console.error('[DB] V2 schema migration warning:', err.message);
@@ -41,6 +45,7 @@ async function bootstrap() {
     console.log(`TechX Invoice AI backend running at http://${env.host}:${env.port}`);
     startRecurringScheduler();
     startTechxInvoiceSync();
+    startSupportAutomation();
   });
 }
 

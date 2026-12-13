@@ -3,6 +3,8 @@ import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
 import { ADJUSTMENT_REASONS, postStockAdjustment } from '../services/stockAdjustmentService.js';
 import { logAudit } from '../services/auditService.js';
+import { assertBranchAllowed, branchAccess, branchFilter, branchScope, resolveBranch } from '../services/branchService.js';
+import { moveBranchStock, stockByBranch } from '../services/branchStockService.js';
 
 /**
  * Inventory masters and stock adjustments.
@@ -12,6 +14,7 @@ import { logAudit } from '../services/auditService.js';
 const router = Router();
 router.use(requireAuth, requireCompany);
 router.use(requireWritePermission('items.write'));
+router.use(branchScope());
 router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 
@@ -130,6 +133,18 @@ router.delete('/masters/:id', async (req, res, next) => {
   }
 });
 
+// -------------------------------------------------------------- Stock per branch
+/** Every goods item with its quantity at each branch the caller may see. */
+router.get('/stock-by-branch', async (req, res, next) => {
+  try {
+    const access = await branchAccess(req);
+    const out = await stockByBranch(req.company.id, { branchIds: access.all ? null : access.ids, search: String(req.query.search || '').slice(0, 80) });
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // -------------------------------------------------------------- Adjustments
 router.get('/adjustments/reasons', (_req, res) => res.json({ reasons: ADJUSTMENT_REASONS }));
 
@@ -144,6 +159,9 @@ router.get('/adjustments', async (req, res, next) => {
       FROM stock_adjustments sa LEFT JOIN users u ON u.id = sa.created_by
       WHERE sa.company_id = ?`;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'sa');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (itemId) {
       sql += ` AND EXISTS (SELECT 1 FROM stock_adjustment_items x WHERE x.adjustment_id = sa.id AND x.item_id = ?)`;
       params.push(itemId);
@@ -190,7 +208,8 @@ router.post('/adjustments', async (req, res, next) => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || '')) ? req.body.date : new Date().toISOString().slice(0, 10);
     const notes = req.body.notes ? String(req.body.notes).slice(0, 2000) : null;
 
-    const result = await withTransaction((conn) => postStockAdjustment(conn, req.company.id, { date, reason, notes, lines, userId: req.user.id }));
+    const branch = await resolveBranch(req);
+    const result = await withTransaction((conn) => postStockAdjustment(conn, req.company.id, { date, reason, notes, lines, userId: req.user.id, branchId: branch?.id || null }));
     await logAudit({
       companyId: req.company.id,
       userId: req.user.id,
@@ -214,9 +233,11 @@ router.post('/adjustments/:id/cancel', async (req, res, next) => {
       if (!rows.length) return null;
       const adj = rows[0];
       if (adj.status === 'CANCELLED') return adj;
+      await assertBranchAllowed(req, adj.branch_id);
       const [lines] = await conn.execute(`SELECT item_id, qty_change FROM stock_adjustment_items WHERE adjustment_id = ?`, [adj.id]);
       for (const l of lines) {
         await conn.execute(`UPDATE items SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND company_id = ?`, [l.qty_change, l.item_id, req.company.id]);
+        if (adj.branch_id) await moveBranchStock(conn, req.company.id, adj.branch_id, l.item_id, -Number(l.qty_change));
       }
       await conn.execute(`UPDATE stock_adjustments SET status = 'CANCELLED' WHERE id = ?`, [adj.id]);
       return adj;

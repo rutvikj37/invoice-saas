@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../ui/feedback.jsx';
 import { CalendarClock } from 'lucide-react';
 import { apiRequest } from '../../api/client.js';
 import { Toggle } from '../common/Modal.jsx';
@@ -21,7 +22,7 @@ export function FinancialYearPanel({ canManage, autoValue, onAutoChange, onRolle
 
   const rollover = async () => {
     if (!info) return;
-    if (!window.confirm(`Start ${info.nextFinancialYear} now?\n\nNew documents will be numbered in ${info.nextFinancialYear}, and every series with {FY} in its prefix restarts at 1. Documents already issued are not changed.`)) return;
+    if (!await confirmAction(`Start ${info.nextFinancialYear} now?\n\nNew documents will be numbered in ${info.nextFinancialYear}, and every series with {FY} in its prefix restarts at 1. Documents already issued are not changed.`)) return;
     setBusy(true);
     setMsg('');
     try {

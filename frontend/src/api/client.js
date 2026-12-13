@@ -20,12 +20,31 @@ export function setActiveCompanyId(id) {
   else localStorage.removeItem(COMPANY_KEY);
 }
 
+/**
+ * The active branch inside the active company (sent as X-Branch-Id).
+ * 'all' (or nothing) means every branch: lists show all, new documents go to the head office.
+ */
+function branchKey() {
+  return `techx_branch_${getActiveCompanyId() || 'default'}`;
+}
+
+export function getActiveBranchId() {
+  return localStorage.getItem(branchKey()) || 'all';
+}
+
+export function setActiveBranchId(id) {
+  if (id && id !== 'all') localStorage.setItem(branchKey(), String(id));
+  else localStorage.removeItem(branchKey());
+}
+
 function authHeaders(extra = {}) {
   const headers = { ...extra };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const companyId = getActiveCompanyId();
   if (companyId) headers['X-Company-Id'] = companyId;
+  const branchId = getActiveBranchId();
+  if (branchId && branchId !== 'all') headers['X-Branch-Id'] = branchId;
   return headers;
 }
 

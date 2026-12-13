@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -146,9 +147,10 @@ export function PurchaseScannerPage() {
             qty: Number(it.qty || 1),
             unit: it.unit || 'Nos',
             rate: Number(it.rate || 0),
+            discountPct: Number(it.discountPct || 0),
             gstRate: Number(it.gstRate ?? 18),
           }))
-          : [{ itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 }],
+          : [{ itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, discountPct: 0, gstRate: 18 }],
     };
   }, [vendors, matchCatalogItemId]);
 
@@ -284,7 +286,14 @@ export function PurchaseScannerPage() {
         }));
       }
     } catch (err) {
-      setError(err.message);
+      const existing = err.status === 409 && err.data?.party;
+      if (existing) {
+        // Vendor with this GSTIN already exists: select it rather than creating a duplicate.
+        setVendors((prev) => (prev.some((v) => String(v.id) === String(existing.id)) ? prev : [...prev, existing]));
+        setEditForm((prev) => ({ ...prev, vendorId: String(existing.id), stateCode: existing.state_code || prev.stateCode }));
+      } else {
+        setError(err.message);
+      }
     } finally {
       setCreatingVendor(false);
     }
@@ -509,8 +518,9 @@ export function PurchaseScannerPage() {
     let taxable = 0;
     let tax = 0;
     editForm.items.forEach((it) => {
-      const lineTaxable = Number(it.qty || 0) * Number(it.rate || 0);
-      const lineTax = (lineTaxable * Number(it.gstRate || 0)) / 100;
+      const gross = Math.round(Number(it.qty || 0) * Number(it.rate || 0) * 100) / 100;
+      const lineTaxable = Math.round((gross - Math.round(gross * Number(it.discountPct || 0)) / 100) * 100) / 100;
+      const lineTax = Math.round(lineTaxable * Number(it.gstRate || 0)) / 100;
       taxable += lineTaxable;
       tax += lineTax;
     });
@@ -735,8 +745,8 @@ export function PurchaseScannerPage() {
             {scans.length > 0 && scans.some((s) => s.status !== 'PROCESSING') && (
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm('Clear all uploaded scans from the queue? (Unstarted queued credits are refunded automatically.)')) {
+                onClick={async () => {
+                  if (await confirmAction('Clear all uploaded scans from the queue? (Unstarted queued credits are refunded automatically.)')) {
                     handleClearQueue('all');
                   }
                 }}
@@ -1360,7 +1370,7 @@ export function PurchaseScannerPage() {
                         ...editForm,
                         items: [
                           ...editForm.items,
-                          { itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 },
+                          { itemId: null, itemName: '', hsnSac: '', qty: 1, unit: 'Nos', rate: 0, discountPct: 0, gstRate: 18 },
                         ],
                       })
                     }
@@ -1434,7 +1444,7 @@ export function PurchaseScannerPage() {
                           items: editForm.items.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x)),
                         })
                       }
-                      className="sm:col-span-2 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
+                      className="sm:col-span-1 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
                     />
                     <input
                       type="number"
@@ -1449,6 +1459,22 @@ export function PurchaseScannerPage() {
                       }
                       className="sm:col-span-2 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
                     />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      placeholder="Disc %"
+                      title="Line discount % (scheme / trade / cash discount on this line)"
+                      value={it.discountPct ?? 0}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          items: editForm.items.map((x, i) => (i === idx ? { ...x, discountPct: Math.min(100, Math.max(0, Number(e.target.value))) } : x)),
+                        })
+                      }
+                      className="sm:col-span-1 h-8 px-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
+                    />
                     <select
                       value={it.gstRate}
                       onChange={(e) =>
@@ -1459,7 +1485,7 @@ export function PurchaseScannerPage() {
                       }
                       className="sm:col-span-1 h-8 px-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm"
                     >
-                      {[0, 5, 12, 18, 28].map((r) => (
+                      {[...new Set([0, 3, 5, 12, 18, 28, 40, Number(it.gstRate || 0)])].sort((a, b) => a - b).map((r) => (
                         <option key={r} value={r}>
                           {r}%
                         </option>
@@ -1501,6 +1527,36 @@ export function PurchaseScannerPage() {
                     {formSummary.discount > 0 ? ` · Discount: -${formatINR(formSummary.discount)}` : ''} · Net: {formatINR(formSummary.grand)}
                   </div>
                 </div>
+                {Number(extracted.grandTotal || 0) > 0 && Math.abs(formSummary.grand - Number(extracted.grandTotal)) > 2 && (
+                  <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-body-sm text-amber-900">
+                    Net {formatINR(formSummary.grand)} does not match the bill's total {formatINR(extracted.grandTotal)}
+                    {' '}(difference {formatINR(Math.abs(formSummary.grand - Number(extracted.grandTotal)))}). Check each line's qty, rate, discount and GST % against the bill before posting.
+                  </div>
+                )}
+                {(() => {
+                  const d = Date.parse(`${editForm?.billDate || ''}T00:00:00`);
+                  if (!Number.isFinite(d)) return null;
+                  const days = (Date.now() - d) / 86400000;
+                  if (days >= -1 && days <= 180) return null;
+                  return (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-body-sm text-amber-900">
+                      Bill date {editForm.billDate} is {days < 0 ? 'in the future' : 'more than 6 months old'}. Check the date on the bill before posting; a wrong year moves this bill out of this year's books and GST returns.
+                    </div>
+                  );
+                })()}
+                {Number(extracted.creditAdjustment || 0) > 0 && (
+                  <div className="mt-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-body-sm text-sky-900">
+                    This bill has a credit note adjustment of {formatINR(extracted.creditAdjustment)}
+                    {extracted.creditNoteRef ? ` (${extracted.creditNoteRef})` : ''}
+                    {Number(extracted.amountPayable || 0) > 0 ? `, so the amount payable is ${formatINR(extracted.amountPayable)}` : ''}.
+                    {' '}The bill is posted at its full value {formatINR(extracted.grandTotal || 0)}; settle the credit note against this vendor in payments.
+                  </div>
+                )}
+                {extracted.reconciliation === 'LINE_DISCOUNT_ADDED' && (
+                  <div className="mt-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-body-sm text-sky-900">
+                    The line amounts read from the bill were {formatINR(extracted.reconciledDiscountAmount || 0)} more than its printed taxable total, so that difference was added as a line discount. Please check the Disc % values.
+                  </div>
+                )}
               </div>
 
               {activeScan.status === 'READY_FOR_REVIEW' ? (

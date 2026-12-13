@@ -1,10 +1,12 @@
 import { query } from '../db/pool.js';
+import { branchContext } from './requestContext.js';
 
-export async function logAudit({ companyId, userId, actorName, entityType, entityId, action, details }) {
+export async function logAudit({ companyId, userId, actorName, entityType, entityId, action, details, branchId = undefined }) {
   try {
+    const branch = branchId !== undefined ? branchId : branchContext.getStore()?.branchId ?? null;
     await query(
-      `INSERT INTO audit_logs (company_id, user_id, actor_name, entity_type, entity_id, action, details_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO audit_logs (company_id, user_id, actor_name, entity_type, entity_id, action, details_json, branch_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         companyId,
         userId || null,
@@ -13,6 +15,7 @@ export async function logAudit({ companyId, userId, actorName, entityType, entit
         entityId ? String(entityId) : null,
         action,
         JSON.stringify(details || {}),
+        branch || null,
       ]
     );
   } catch (err) {

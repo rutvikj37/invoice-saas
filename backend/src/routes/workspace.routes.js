@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { branchFilter } from '../services/branchService.js';
+import supportRouter from './support.routes.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
 import { requireAuth, requireCompany, requireSuperAdmin, requirePermission } from '../middleware/auth.js';
@@ -9,6 +11,7 @@ import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normaliz
 
 const router = Router();
 router.use(requireAuth);
+router.use(supportRouter);
 
 router.get('/search', requireCompany, async (req, res, next) => {
   try {
@@ -16,13 +19,15 @@ router.get('/search', requireCompany, async (req, res, next) => {
     if (!q) return res.json({ invoices: [], parties: [], items: [], bills: [] });
     const term = `%${q}%`;
     const cid = req.company.id;
+    const sf = await branchFilter(req, 'si');
+    const bf = await branchFilter(req, 'pb');
 
     const [invoices, parties, items, bills] = await Promise.all([
       query(
         `SELECT si.id, si.invoice_number, si.doc_type, si.grand_total, si.status, p.name AS party_name
          FROM sales_invoices si JOIN parties p ON p.id = si.party_id
-         WHERE si.company_id = ? AND (si.invoice_number LIKE ? OR p.name LIKE ?) LIMIT 6`,
-        [cid, term, term]
+         WHERE si.company_id = ?${sf.sql} AND (si.invoice_number LIKE ? OR p.name LIKE ?) LIMIT 6`,
+        [cid, ...sf.params, term, term]
       ),
       query(
         `SELECT id, name, type, gstin, state_name FROM parties WHERE company_id = ? AND (name LIKE ? OR gstin LIKE ?) LIMIT 6`,
@@ -35,8 +40,8 @@ router.get('/search', requireCompany, async (req, res, next) => {
       query(
         `SELECT pb.id, pb.bill_number, pb.vendor_invoice_no, pb.grand_total, p.name AS vendor_name
          FROM purchase_bills pb JOIN parties p ON p.id = pb.vendor_id
-         WHERE pb.company_id = ? AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?) LIMIT 6`,
-        [cid, term, term, term]
+         WHERE pb.company_id = ?${bf.sql} AND (pb.bill_number LIKE ? OR pb.vendor_invoice_no LIKE ? OR p.name LIKE ?) LIMIT 6`,
+        [cid, ...bf.params, term, term, term]
       ),
     ]);
 
@@ -73,42 +78,14 @@ router.post('/notifications/:id/read', requireCompany, async (req, res, next) =>
 
 router.get('/audit-logs', requireCompany, requirePermission('settings.manage'), async (req, res, next) => {
   try {
+    const bf = await branchFilter(req, 'a');
     const logs = await query(
-      `SELECT * FROM audit_logs WHERE company_id = ? ORDER BY id DESC LIMIT 100`,
-      [req.company.id]
+      `SELECT a.*, b.name AS branch_name, b.code AS branch_code
+       FROM audit_logs a LEFT JOIN branches b ON b.id = a.branch_id
+       WHERE a.company_id = ?${bf.sql} ORDER BY a.id DESC LIMIT 200`,
+      [req.company.id, ...bf.params]
     );
     res.json({ logs });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/support-tickets', requireCompany, async (req, res, next) => {
-  try {
-    const tickets = await query(
-      `SELECT * FROM support_tickets WHERE company_id = ? ORDER BY id DESC`,
-      [req.company.id]
-    );
-    res.json({ tickets });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/support-tickets', requireCompany, async (req, res, next) => {
-  try {
-    const { subject, category = 'GST & Billing', priority = 'MEDIUM', message } = req.body;
-    if (!subject || !message) {
-      return res.status(400).json({ error: 'Subject and message are required.' });
-    }
-    const messages = [{ sender: req.user.full_name, role: 'USER', text: message, at: new Date().toISOString() }];
-    const ins = await query(
-      `INSERT INTO support_tickets (company_id, user_id, subject, category, priority, status, messages_json)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?)`,
-      [req.company.id, req.user.id, subject, category, priority, JSON.stringify(messages)]
-    );
-    const rows = await query(`SELECT * FROM support_tickets WHERE id = ?`, [ins.insertId]);
-    res.status(201).json({ ticket: rows[0] });
   } catch (err) {
     next(err);
   }
@@ -445,25 +422,6 @@ router.get('/admin/support-audit', requireSuperAdmin, async (_req, res, next) =>
        ORDER BY a.id DESC LIMIT 80`
     );
     res.json({ tickets, auditLogs });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.patch('/admin/tickets/:id', requireSuperAdmin, async (req, res, next) => {
-  try {
-    const { status, reply } = req.body;
-    const rows = await query(`SELECT * FROM support_tickets WHERE id = ? LIMIT 1`, [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Ticket not found.' });
-    const t = rows[0];
-    const msgs = typeof t.messages_json === 'string' ? JSON.parse(t.messages_json) : t.messages_json || [];
-    if (reply && String(reply).trim()) {
-      msgs.push({ sender: req.user.full_name || 'Platform Admin', role: 'ADMIN', text: String(reply).trim(), at: new Date().toISOString() });
-    }
-    const nextStatus = ['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status) ? status : t.status;
-    await query(`UPDATE support_tickets SET status = ?, messages_json = ? WHERE id = ?`, [nextStatus, JSON.stringify(msgs), t.id]);
-    const [updated] = await query(`SELECT * FROM support_tickets WHERE id = ?`, [t.id]);
-    res.json({ ticket: updated });
   } catch (err) {
     next(err);
   }

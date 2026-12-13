@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Download, Mail, MessageCircle, Plus, Printer, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { Badge } from '../components/ui/Badge.jsx';
@@ -101,7 +102,7 @@ export function PaymentsPage() {
   };
 
   const handleDeletePayment = async (pay) => {
-    if (!window.confirm(`Reverse and delete ${formatINR(pay.amount)} payment (${pay.party_name})? This restores the open balance on every invoice/bill it settled.`)) {
+    if (!await confirmAction(`Reverse and delete ${formatINR(pay.amount)} payment (${pay.party_name})? This restores the open balance on every invoice/bill it settled.`)) {
       return;
     }
     setError('');

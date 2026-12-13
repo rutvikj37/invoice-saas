@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Ban, ClipboardList, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { useBranches } from '../utils/branches.js';
 
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant text-label-md hover:bg-light-surface-container';
@@ -29,13 +31,26 @@ export function StockAdjustmentsPage() {
   const [lines, setLines] = useState([blank()]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // With several branches an adjustment counts the stock of the branch picked in the header (else the head office).
+  const { multiBranch, activeBranch, defaultBranch } = useBranches();
+  const [branchStock, setBranchStock] = useState(null);
+  const adjBranch = activeBranch || defaultBranch;
 
   const load = () => {
     const p = new URLSearchParams();
     if (reasonFilter) p.set('reason', reasonFilter);
     apiRequest(`/inventory/adjustments?${p}`).then((d) => setRows(d.adjustments || [])).catch((e) => setError(e.message));
   };
-  const loadItems = () => apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(() => {});
+  const loadItems = () => {
+    apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(loadError);
+    apiRequest('/inventory/stock-by-branch').then(setBranchStock).catch(() => setBranchStock(null));
+  };
+  const stockHere = (it) => {
+    if (!it) return 0;
+    if (!multiBranch || !branchStock || !adjBranch) return Number(it.stock_qty || 0);
+    const row = branchStock.items.find((x) => String(x.id) === String(it.id));
+    return Number(row?.byBranch?.[adjBranch.id] ?? it.stock_qty ?? 0);
+  };
 
   useEffect(() => {
     apiRequest('/inventory/adjustments/reasons').then((d) => setReasons(d.reasons || [])).catch(() => {});
@@ -48,7 +63,7 @@ export function StockAdjustmentsPage() {
   const after = (l) => {
     const it = itemOf(l.itemId);
     if (!it || l.qty === '') return null;
-    const before = Number(it.stock_qty || 0);
+    const before = stockHere(it);
     const q = Number(l.qty);
     return l.mode === 'SET' ? q : l.mode === 'ADD' ? before + q : before - q;
   };
@@ -78,14 +93,14 @@ export function StockAdjustmentsPage() {
   };
 
   const cancelAdj = async (a) => {
-    if (!window.confirm(`Reverse ${a.adj_number}? Each item's quantity is changed back by the same amount.`)) return;
+    if (!await confirmAction(`Reverse ${a.adj_number}? Each item's quantity is changed back by the same amount.`)) return;
     try {
       await apiRequest(`/inventory/adjustments/${a.id}/cancel`, { method: 'POST' });
       setView(null);
       load();
       loadItems();
     } catch (e) {
-      alert(e.message);
+      toast.error(e.message);
     }
   };
 
@@ -162,6 +177,11 @@ export function StockAdjustmentsPage() {
       >
         <div className="flex flex-col gap-4">
           {error && <div className="p-2.5 rounded-md bg-light-error-container text-light-on-error-container text-body-sm">{error}</div>}
+          {multiBranch && adjBranch && (
+            <div className="text-body-sm p-2.5 rounded-md bg-light-surface-container">
+              Adjusting stock at <b>{adjBranch.name}</b>. Switch branch in the header to adjust another branch.
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">Date</span>
@@ -202,7 +222,7 @@ export function StockAdjustmentsPage() {
                         {items.map((x) => <option key={x.id} value={x.id}>{x.name}{x.sku ? ` (${x.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td className="py-1.5 pr-2 text-right tabular-nums">{it ? `${Number(it.stock_qty)} ${it.unit}` : '—'}</td>
+                    <td className="py-1.5 pr-2 text-right tabular-nums">{it ? `${stockHere(it)} ${it.unit}` : '—'}</td>
                     <td className="py-1.5 pr-2">
                       <select value={l.mode} onChange={(e) => setLine(i, { mode: e.target.value })} className={inputCls}>
                         {MODES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}

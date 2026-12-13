@@ -3,7 +3,7 @@ import { query, withTransaction } from '../../db/pool.js';
 import { calculateInvoiceTotals, getStateName, round2 } from '../gstEngine.js';
 import { SALES_DOC_TYPES } from '../docTypes.js';
 import { financialYearForDate, insertSalesDocument, prepareSalesDocument } from '../salesDocumentService.js';
-import { insertPurchaseBill } from '../purchaseBillService.js';
+import { applyReturnToBill, insertPurchaseBill } from '../purchaseBillService.js';
 import { createNotification, logAudit } from '../auditService.js';
 import { parseTallyFiles } from './tallyXmlParser.js';
 import { buildMigrationPlan } from './tallyMapper.js';
@@ -97,11 +97,12 @@ export async function previewTallyImport(company, files, rawOptions) {
   const salesDup = await existingRefs('sales_invoices', company.id, plan.sales.map((d) => d.ref));
   const billDup = await existingRefs('purchase_bills', company.id, plan.purchases.map((d) => d.ref));
   const payDup = await existingRefs('payments', company.id, plan.payments.map((p) => p.ref));
+  const retDup = await existingRefs('purchase_returns', company.id, plan.purchaseReturns.map((d) => d.ref));
 
   const salesDocs = plan.sales.filter((d) => d.docType !== 'CREDIT_NOTE' && d.docType !== 'DEBIT_NOTE');
   const notes = plan.sales.filter((d) => d.docType === 'CREDIT_NOTE' || d.docType === 'DEBIT_NOTE');
   const partyName = (key) => plan.parties.find((p) => p.name.toLowerCase() === key)?.name || key;
-  const sample = [...plan.sales, ...plan.purchases]
+  const sample = [...plan.sales, ...plan.purchases, ...plan.purchaseReturns]
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(0, 25)
     .map((d) => ({
@@ -113,7 +114,7 @@ export async function previewTallyImport(company, files, rawOptions) {
       tallyTotal: d.tallyTotal,
       reconciled: d.reconciled,
       lines: d.lines.length,
-      duplicate: salesDup.has(d.ref) || billDup.has(d.ref),
+      duplicate: salesDup.has(d.ref) || billDup.has(d.ref) || retDup.has(d.ref),
     }));
 
   return {
@@ -128,6 +129,7 @@ export async function previewTallyImport(company, files, rawOptions) {
       invoices: { create: salesDocs.filter((d) => !salesDup.has(d.ref)).length, alreadyImported: salesDocs.filter((d) => salesDup.has(d.ref)).length },
       notes: { create: notes.filter((d) => !salesDup.has(d.ref)).length, alreadyImported: notes.filter((d) => salesDup.has(d.ref)).length },
       bills: { create: plan.purchases.filter((d) => !billDup.has(d.ref)).length, alreadyImported: plan.purchases.filter((d) => billDup.has(d.ref)).length },
+      purchaseReturns: { create: plan.purchaseReturns.filter((d) => !retDup.has(d.ref)).length, alreadyImported: plan.purchaseReturns.filter((d) => retDup.has(d.ref)).length },
       payments: {
         create: plan.payments.filter((p) => !payDup.has(p.ref)).length,
         alreadyImported: plan.payments.filter((p) => payDup.has(p.ref)).length,
@@ -135,7 +137,7 @@ export async function previewTallyImport(company, files, rawOptions) {
       },
     },
     totals: plan.totals,
-    mismatches: [...plan.sales, ...plan.purchases].filter((d) => !d.reconciled).length,
+    mismatches: [...plan.sales, ...plan.purchases, ...plan.purchaseReturns].filter((d) => !d.reconciled).length,
     skipped: plan.skipped,
     warnings: plan.warnings.slice(0, 200),
     warningCount: plan.warnings.length,
@@ -175,8 +177,8 @@ export function startTallyImport({ company, user, files, options: rawOptions }) 
     status: 'RUNNING',
     phase: 'Starting',
     done: 0,
-    total: plan.parties.length + plan.items.length + plan.sales.length + plan.purchases.length + plan.payments.length,
-    created: { customers: 0, suppliers: 0, items: 0, invoices: 0, notes: 0, bills: 0, payments: 0 },
+    total: plan.parties.length + plan.items.length + plan.sales.length + plan.purchases.length + plan.purchaseReturns.length + plan.payments.length,
+    created: { customers: 0, suppliers: 0, items: 0, invoices: 0, notes: 0, bills: 0, purchaseReturns: 0, payments: 0 },
     skipped: { duplicates: 0, failed: 0 },
     errors: [],
     createdAt: Date.now(),
@@ -259,6 +261,13 @@ async function runImport(job, company, user, plan, options) {
   }));
 
   const reconcile = (calc, d) => {
+    const cess = round2(d.cess || 0);
+    if (cess) {
+      // Cess sits outside GST but inside what the party owes.
+      calc.grandTotal = round2(calc.grandTotal + cess);
+      if (calc.netPayable !== undefined) calc.netPayable = round2(calc.netPayable + cess);
+      if (calc.amountDue !== undefined) calc.amountDue = round2(calc.amountDue + cess);
+    }
     const diff = round2(d.tallyTotal - calc.grandTotal);
     if (Math.abs(diff) > 1) return;
     calc.roundOff = round2(calc.roundOff + diff);
@@ -305,14 +314,18 @@ async function runImport(job, company, user, plan, options) {
         throw new Error(prep.error);
       }
       reconcile(prep.calc, d);
-      await withTransaction((conn) => insertSalesDocument(conn, fresh, prep, user.id, {
+      await withTransaction(async (conn) => {
+        const saved = await insertSalesDocument(conn, fresh, prep, user.id, {
         financialYear: fy,
         moveStock: false,
         advanceSeries: false,
         externalRef: d.ref,
         importSource: SOURCE,
         billRef: d.billRef || d.number,
-      }));
+        });
+        if (d.cess) await conn.execute(`UPDATE sales_invoices SET cess_total = ? WHERE company_id = ? AND external_ref = ?`, [d.cess, fresh.id, d.ref]);
+        return saved;
+      });
       job.created[d.docType === 'CREDIT_NOTE' || d.docType === 'DEBIT_NOTE' ? 'notes' : 'invoices'] += 1;
     } catch (err) {
       fail(d.label, err.message);
@@ -341,7 +354,8 @@ async function runImport(job, company, user, plan, options) {
         items: lineItems(d),
       });
       reconcile(calc, d);
-      await withTransaction((conn) => insertPurchaseBill(conn, fresh, {
+      await withTransaction(async (conn) => {
+        const saved = await insertPurchaseBill(conn, fresh, {
         vendorId,
         vendorInvoiceNo: d.vendorInvoiceNo || d.number,
         billDate: d.date,
@@ -360,8 +374,60 @@ async function runImport(job, company, user, plan, options) {
         externalRef: d.ref,
         importSource: SOURCE,
         billRef: d.billRef || d.vendorInvoiceNo,
-      }));
+        });
+        if (d.cess) await conn.execute(`UPDATE purchase_bills SET cess_total = ? WHERE id = ?`, [d.cess, saved.billId]);
+        return saved;
+      });
       job.created.bills += 1;
+    } catch (err) {
+      fail(d.label, err.message);
+    }
+  }
+
+  // 4b. Purchase returns (credit / debit notes against suppliers)
+  job.phase = 'Purchase returns';
+  const retDup = await existingRefs('purchase_returns', fresh.id, plan.purchaseReturns.map((d) => d.ref));
+  for (const d of [...plan.purchaseReturns].sort((a, b) => a.date.localeCompare(b.date))) {
+    job.done += 1;
+    if (retDup.has(d.ref)) { job.skipped.duplicates += 1; continue; }
+    const vendorId = partyIds.get(d.partyKey);
+    if (!vendorId) { fail(d.label, 'Supplier could not be created.'); continue; }
+    try {
+      const calc = calculateInvoiceTotals({
+        companyStateCode: fresh.state_code || '27',
+        placeOfSupplyCode: d.posCode,
+        priceMode: 'EXCLUSIVE',
+        autoRoundOff: false,
+        invoiceDiscountType: 'AMOUNT',
+        invoiceDiscountValue: d.discount || 0,
+        discountBeforeTax: true,
+        items: lineItems(d),
+      });
+      reconcile(calc, d);
+      await withTransaction(async (conn) => {
+        const bill = d.againstBill
+          ? (await conn.execute(`SELECT id FROM purchase_bills WHERE company_id = ? AND vendor_id = ? AND (bill_ref = ? OR vendor_invoice_no = ?) AND status = 'APPROVED' LIMIT 1`, [fresh.id, vendorId, d.againstBill, d.againstBill]))[0][0]
+          : null;
+        const [ins] = await conn.execute(
+          `INSERT INTO purchase_returns (company_id, vendor_id, bill_id, return_number, financial_year, return_date,
+             place_of_supply_code, place_of_supply_name, supply_type, taxable_total, cgst_total, sgst_total, igst_total,
+             round_off, grand_total, cess_total, reason, notes, status, created_by, external_ref, import_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?)`,
+          [fresh.id, vendorId, bill?.id || null, (d.number || `TALLY-PR-${d.date.replace(/-/g, '')}`).slice(0, 60), financialYearForDate(d.date), d.date,
+            d.posCode, getStateName(d.posCode), calc.supplyType, calc.taxableTotal, calc.cgstTotal, calc.sgstTotal, calc.igstTotal,
+            calc.roundOff, calc.grandTotal, d.cess || 0, 'Imported from Tally', [d.notes, `Imported from Tally (${d.label})`].filter(Boolean).join(' · ').slice(0, 1000),
+            user.id, d.ref, SOURCE]
+        );
+        for (const l of calc.items) {
+          await conn.execute(
+            `INSERT INTO purchase_return_items (return_id, item_id, item_name, hsn_sac, qty, unit, rate, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [ins.insertId, l.itemId || null, l.itemName, l.hsnSac || null, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
+          );
+        }
+        if (bill) await applyReturnToBill(conn, fresh.id, bill.id, calc.grandTotal, 1);
+      });
+      job.created.purchaseReturns += 1;
     } catch (err) {
       fail(d.label, err.message);
     }

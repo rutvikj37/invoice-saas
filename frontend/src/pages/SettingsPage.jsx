@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { FinancialYearPanel } from '../components/settings/FinancialYearPanel.jsx';
+import { BranchesPanel } from '../components/settings/BranchesPanel.jsx';
+import { MemberBranchAccess } from '../components/settings/MemberBranchAccess.jsx';
+import { useBranches } from '../utils/branches.js';
 import {
   Building2,
   CheckCircle2,
@@ -21,8 +25,8 @@ import {
   Trash2,
   Upload,
   UserPlus,
-  Users, SlidersHorizontal } from 'lucide-react';
-import { Link } from 'react-router-dom';
+  Users, SlidersHorizontal, GitBranch } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { GST_REG_OPTIONS, companyGstStatus } from '../utils/docTypes.js';
@@ -55,8 +59,11 @@ function previewDocNumber(prefix, seq, financialYear, digits) {
 export function SettingsPage() {
   const { company, setCompany, can, user } = useAuth();
   const canManage = can('settings.manage');
+  const { branches: allBranches } = useBranches(Boolean(company));
+  const multiBranch = allBranches.length > 1;
   const { theme, setTheme } = useTheme();
-  const [tab, setTab] = useState(can('settings.manage') ? 'NUMBERING' : 'SECURITY');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(can('settings.manage') ? (searchParams.get('tab') || 'NUMBERING') : 'SECURITY');
   const [form, setForm] = useState(company || {});
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -109,7 +116,7 @@ export function SettingsPage() {
   }, [company]);
 
   useEffect(() => {
-    apiRequest('/company/team').then((d) => setMembers(d.members || [])).catch(() => {});
+    apiRequest('/company/team').then((d) => setMembers(d.members || [])).catch(loadError);
     apiRequest('/auth/sessions').then((d) => setSessions(d.sessions || [])).catch(() => {});
     apiRequest('/company/email-status')
       .then((d) => {
@@ -300,6 +307,7 @@ export function SettingsPage() {
     { id: 'DESIGN', label: 'Invoice design', icon: Palette, manage: true },
     { id: 'SIGNATURE', label: 'Signature', icon: PenLine, manage: true },
     { id: 'BANK', label: 'Bank details', icon: Landmark, manage: true },
+    { id: 'BRANCHES', label: 'Branches', icon: GitBranch, manage: true },
     { id: 'EMAIL', label: 'Email', icon: Mail, manage: true },
     { id: 'WHATSAPP', label: 'WhatsApp', icon: MessageCircle, manage: true },
     { id: 'TEAM', label: 'Team & roles', icon: Users, manage: true },
@@ -790,6 +798,8 @@ export function SettingsPage() {
           {tab === 'SIGNATURE' && <SignatureTab form={form} setForm={setForm} saving={saving} onSave={saveNow} fieldCls={fieldCls} labelCls={labelCls} />}
 
           {/* BANK DETAILS */}
+          {tab === 'BRANCHES' && <BranchesPanel company={company} fieldCls={fieldCls} labelCls={labelCls} />}
+
           {tab === 'BANK' && (
             <form
               onSubmit={handleSaveCompany}
@@ -1138,6 +1148,7 @@ export function SettingsPage() {
                     className={fieldCls}
                   >
                     {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
+                    <option value="BRANCH_MANAGER">Branch manager</option>
                     <option value="ACCOUNTANT">Accountant / CA</option>
                     <option value="STAFF">Staff</option>
                   </select>
@@ -1156,6 +1167,7 @@ export function SettingsPage() {
                     <tr className="bg-light-surface border-b border-light-outline-variant">
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Member</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Role</th>
+                      {multiBranch && <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Branches</th>}
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant">Status</th>
                       <th className="px-4 py-3 text-[12px] font-semibold text-light-on-surface-variant text-right">Access</th>
                     </tr>
@@ -1179,11 +1191,17 @@ export function SettingsPage() {
                             >
                               {company?.effective_role === 'OWNER' && <option value="ADMIN">Admin</option>}
                               {m.role === 'ADMIN' && company?.effective_role !== 'OWNER' && <option value="ADMIN">Admin</option>}
+                              <option value="BRANCH_MANAGER">Branch manager</option>
                               <option value="ACCOUNTANT">Accountant</option>
                               <option value="STAFF">Staff</option>
                             </select>
                           )}
                         </td>
+                        {multiBranch && (
+                          <td className="px-4 py-3">
+                            <MemberBranchAccess member={m} isOwner={m.user_id === company?.owner_user_id} canEdit={can('team.manage')} onSaved={(list) => list && setMembers(list)} />
+                          </td>
+                        )}
                         <td className="px-4 py-3"><Badge variant={m.status === 'ACTIVE' ? 'success' : 'neutral'}>{m.status}</Badge></td>
                         <td className="px-4 py-3 text-right">
                           {m.user_id !== company?.owner_user_id && m.user_id !== user?.id && (

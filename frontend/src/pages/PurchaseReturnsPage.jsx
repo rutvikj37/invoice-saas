@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { useSearchParams } from 'react-router-dom';
 import { Ban, Plus, Search, Trash2, Undo2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
@@ -36,8 +37,8 @@ export function PurchaseReturnsPage() {
 
   useEffect(() => {
     load();
-    apiRequest('/parties?type=VENDOR').then((d) => setVendors(d.parties || [])).catch(() => {});
-    apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(() => {});
+    apiRequest('/parties?type=VENDOR').then((d) => setVendors(d.parties || [])).catch(loadError);
+    apiRequest('/items?type=GOODS').then((d) => setItems(d.items || [])).catch(loadError);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -148,13 +149,13 @@ export function PurchaseReturnsPage() {
   };
 
   const cancelReturn = async (r) => {
-    if (!window.confirm(`Cancel ${r.return_number}? The goods are added back to stock and the bill balance is restored.`)) return;
+    if (!await confirmAction(`Cancel ${r.return_number}? The goods are added back to stock and the bill balance is restored.`)) return;
     try {
       await apiRequest(`/purchase-returns/${r.id}/cancel`, { method: 'POST' });
       setView(null);
       load();
     } catch (e) {
-      alert(e.message);
+      toast.error(e.message);
     }
   };
 

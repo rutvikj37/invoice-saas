@@ -4,6 +4,9 @@ import { requireActiveSubscription, requireAuth, requireCompany, requireWritePer
 import { calculateInvoiceTotals, getStateName, round2 } from '../services/gstEngine.js';
 import { formatDocNumber } from '../services/docTypes.js';
 import { logAudit } from '../services/auditService.js';
+import { applyReturnToBill } from '../services/purchaseBillService.js';
+import { assertBranchAllowed, branchFilter, branchScope, guardDocs, resolveBranch } from '../services/branchService.js';
+import { moveBranchStockLines } from '../services/branchStockService.js';
 
 /**
  * Purchase returns (debit note to vendor): goods sent back to a supplier.
@@ -13,6 +16,8 @@ const router = Router();
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 router.use(requireWritePermission('purchases.write'));
+// Members limited to some branches only see and change returns of those branches.
+router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'purchase_returns']]));
 
 function nextReturnNumber(company) {
   return formatDocNumber(company.pr_prefix || 'PR/{FY}/', company.next_pr_seq || 1, company.financial_year, company.number_digits ?? 3);
@@ -23,21 +28,8 @@ function ymd(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
-/** Applies (+1) or reverses (-1) a return's value on its bill's balance. */
-async function applyReturnToBill(conn, companyId, billId, amount, sign) {
-  if (!billId) return;
-  const [rows] = await conn.execute(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? FOR UPDATE`, [billId, companyId]);
-  if (!rows.length) return;
-  const bill = rows[0];
-  const returned = Math.max(0, round2(Number(bill.returned_amount || 0) + sign * Number(amount || 0)));
-  const net = Math.max(0, round2(Number(bill.grand_total || 0) + Number(bill.tcs_amount || 0) - Number(bill.tds_amount || 0)));
-  const paid = Number(bill.paid_amount || 0);
-  const balance = Math.max(0, round2(net - paid - returned));
-  const status = balance <= 0.01 ? 'PAID' : paid + returned > 0.01 ? 'PARTIAL' : 'UNPAID';
-  await conn.execute(`UPDATE purchase_bills SET returned_amount = ?, balance_due = ?, payment_status = ? WHERE id = ?`, [returned, balance, status, bill.id]);
-}
-
-async function moveStock(conn, companyId, lines, direction) {
+async function moveStock(conn, companyId, lines, direction, branchId = null) {
+  await moveBranchStockLines(conn, companyId, branchId, lines, direction);
   for (const l of lines) {
     const itemId = l.itemId ?? l.item_id;
     if (!itemId) continue;
@@ -58,6 +50,9 @@ router.get('/', async (req, res, next) => {
       LEFT JOIN purchase_bills pb ON pb.id = pr.bill_id
       WHERE pr.company_id = ?`;
     const params = [req.company.id];
+    const bf = await branchFilter(req, 'pr');
+    sql += bf.sql;
+    params.push(...bf.params);
     if (vendorId) {
       sql += ` AND pr.vendor_id = ?`;
       params.push(vendorId);
@@ -117,6 +112,11 @@ router.post('/', async (req, res, next) => {
       const b = await query(`SELECT * FROM purchase_bills WHERE id = ? AND company_id = ? LIMIT 1`, [billId, req.company.id]);
       if (!b.length) return res.status(404).json({ error: 'Purchase bill not found.' });
       bill = b[0];
+      try {
+        await assertBranchAllowed(req, bill.branch_id);
+      } catch (e) {
+        return res.status(e.status || 403).json({ error: e.message });
+      }
       if (Number(bill.vendor_id) !== Number(vendor.id)) return res.status(400).json({ error: 'That bill belongs to a different vendor.' });
       if (bill.status !== 'APPROVED') return res.status(400).json({ error: 'Returns can only be made against approved bills.' });
 
@@ -160,6 +160,8 @@ router.post('/', async (req, res, next) => {
     });
     const returnDate = ymd(req.body.returnDate) || new Date().toISOString().slice(0, 10);
 
+    // Goods go back from the branch that bought them (the bill's), else the branch being worked in.
+    const branchId = bill?.branch_id || (await resolveBranch(req))?.id || null;
     const created = await withTransaction(async (conn) => {
       const [cRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [req.company.id]);
       const fresh = cRows[0];
@@ -182,7 +184,8 @@ router.post('/', async (req, res, next) => {
           [ins.insertId, l.itemId || null, l.itemName, l.hsnSac || null, l.qty, l.unit, l.rate, l.gstRate, l.taxableAmount, l.cgstAmount, l.sgstAmount, l.igstAmount, l.lineTotal]
         );
       }
-      await moveStock(conn, req.company.id, calc.items, -1);
+      await conn.execute(`UPDATE purchase_returns SET branch_id = ? WHERE id = ?`, [branchId, ins.insertId]);
+      await moveStock(conn, req.company.id, calc.items, -1, branchId);
       await applyReturnToBill(conn, req.company.id, bill?.id, calc.grandTotal, 1);
       await conn.execute(`UPDATE companies SET next_pr_seq = next_pr_seq + 1 WHERE id = ?`, [req.company.id]);
       return { id: ins.insertId, returnNumber };
@@ -212,7 +215,7 @@ router.post('/:id/cancel', async (req, res, next) => {
       const pr = rows[0];
       if (pr.status === 'CANCELLED') return pr;
       const [lines] = await conn.execute(`SELECT item_id, qty FROM purchase_return_items WHERE return_id = ?`, [pr.id]);
-      await moveStock(conn, req.company.id, lines, +1);
+      await moveStock(conn, req.company.id, lines, +1, pr.branch_id);
       await applyReturnToBill(conn, req.company.id, pr.bill_id, pr.grand_total, -1);
       await conn.execute(`UPDATE purchase_returns SET status = 'CANCELLED' WHERE id = ?`, [pr.id]);
       return pr;

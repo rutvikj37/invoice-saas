@@ -1,8 +1,10 @@
 import React, { Suspense, lazy, useEffect } from 'react';
+import { needsOnboarding } from './utils/onboarding.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppShell } from './components/layout/AppShell.jsx';
+import { FeedbackHost } from "./components/ui/feedback.jsx";
 
 // After a deploy, tabs that were already open still point at the old page files,
 // which no longer exist. Reload once to pick up the new version instead of failing.
@@ -47,6 +49,7 @@ const AiToolsPage = lazyNamed(() => import('./pages/AiToolsPage.jsx'), 'AiToolsP
 const BillingPage = lazyNamed(() => import('./pages/BillingPage.jsx'), 'BillingPage');
 const SettingsPage = lazyNamed(() => import('./pages/SettingsPage.jsx'), 'SettingsPage');
 const MigrateTallyPage = lazyNamed(() => import('./pages/MigrateTallyPage.jsx'), 'MigrateTallyPage');
+const TutorialsPage = lazyNamed(() => import('./pages/TutorialsPage.jsx'), 'TutorialsPage');
 const SupportAuditPage = lazyNamed(() => import('./pages/SupportAuditPage.jsx'), 'SupportAuditPage');
 const AdminConsolePage = lazyNamed(() => import('./pages/AdminConsolePage.jsx'), 'AdminConsolePage');
 const SuperAdminLoginPage = lazyNamed(() => import('./pages/SuperAdminLoginPage.jsx'), 'SuperAdminLoginPage');
@@ -56,6 +59,7 @@ const PurchaseOrdersPage = lazyNamed(() => import('./pages/PurchaseOrdersPage.js
 const PurchaseReturnsPage = lazyNamed(() => import('./pages/PurchaseReturnsPage.jsx'), 'PurchaseReturnsPage');
 const ItemMastersPage = lazyNamed(() => import('./pages/ItemMastersPage.jsx'), 'ItemMastersPage');
 const StockAdjustmentsPage = lazyNamed(() => import('./pages/StockAdjustmentsPage.jsx'), 'StockAdjustmentsPage');
+const StockTransfersPage = lazyNamed(() => import('./pages/StockTransfersPage.jsx'), 'StockTransfersPage');
 const CustomFieldsPage = lazyNamed(() => import('./pages/CustomFieldsPage.jsx'), 'CustomFieldsPage');
 const AccountsPage = lazyNamed(() => import('./pages/AccountsPage.jsx'), 'AccountsPage');
 const BalanceSheetPage = lazyNamed(() => import('./pages/BalanceSheetPage.jsx'), 'BalanceSheetPage');
@@ -80,6 +84,8 @@ function ProtectedApp({ children }) {
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'SUPER_ADMIN' && !company) return <Navigate to="/admin" replace />;
   if (!company) return <Navigate to="/onboarding" replace />;
+  // First open after payment: business basics must be filled before the app opens.
+  if (needsOnboarding(company) && user.role !== 'SUPER_ADMIN') return <Navigate to="/onboarding" replace />;
   return <AppShell>{children}</AppShell>;
 }
 
@@ -157,6 +163,7 @@ export default function App() {
           <Route path="/purchases/returns" element={<ProtectedApp><PurchaseReturnsPage /></ProtectedApp>} />
           <Route path="/items/masters" element={<ProtectedApp><ItemMastersPage /></ProtectedApp>} />
           <Route path="/items/adjustments" element={<ProtectedApp><StockAdjustmentsPage /></ProtectedApp>} />
+          <Route path="/items/transfers" element={<ProtectedApp><StockTransfersPage /></ProtectedApp>} />
           <Route path="/settings/custom-fields" element={<ProtectedApp><CustomFieldsPage /></ProtectedApp>} />
           <Route path="/accounts" element={<ProtectedApp><AccountsPage /></ProtectedApp>} />
           <Route path="/accounts/balance-sheet" element={<ProtectedApp><BalanceSheetPage /></ProtectedApp>} />
@@ -179,11 +186,13 @@ export default function App() {
           <Route path="/billing" element={<ProtectedApp><BillingPage /></ProtectedApp>} />
           <Route path="/settings" element={<ProtectedApp><SettingsPage /></ProtectedApp>} />
           <Route path="/settings/migrate-tally" element={<ProtectedApp><MigrateTallyPage /></ProtectedApp>} />
+          <Route path="/tutorials" element={<ProtectedApp><TutorialsPage /></ProtectedApp>} />
           <Route path="/support" element={<ProtectedApp><SupportAuditPage /></ProtectedApp>} />
           <Route path="/admin" element={<ProtectedAdmin><AdminConsolePage /></ProtectedAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
+        <FeedbackHost />
       </BrowserRouter>
     </AuthProvider>
   </ThemeProvider>

@@ -426,7 +426,8 @@ export function EmailTemplateSection({ form, setForm, saving, onSave, fieldCls, 
 // ---------------------------------------------------------------- Team roles
 export const ROLE_INFO = {
   OWNER: 'Full access including subscription & billing',
-  ADMIN: 'Everything except subscription & billing',
+  ADMIN: 'Everything except subscription & billing, in every branch',
+  BRANCH_MANAGER: 'Runs their branches: sales, purchases, payments, expenses & reports — no company settings or team',
   ACCOUNTANT: 'Sales, purchases, payments, expenses & reports — no settings or team',
   STAFF: 'Create sales documents, customers and expenses only',
 };
@@ -436,10 +437,13 @@ export function RoleGuide() {
     <div className="bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
       {Object.entries(ROLE_INFO).map(([role, text]) => (
         <div key={role}>
-          <div className="font-semibold text-light-on-surface">{role.charAt(0) + role.slice(1).toLowerCase()}</div>
+          <div className="font-semibold text-light-on-surface">{role.charAt(0) + role.slice(1).toLowerCase().replace('_', ' ')}</div>
           <div className="text-light-on-surface-variant">{text}</div>
         </div>
       ))}
+      <div className="sm:col-span-2 text-light-outline">
+        Members other than admins can be limited to some branches with the Branches column below. They only see and create documents in those branches.
+      </div>
     </div>
   );
 }

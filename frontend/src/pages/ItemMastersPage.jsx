@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Layers, Pencil, Plus, Ruler, Tags, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -52,17 +53,17 @@ export function ItemMastersPage() {
   };
 
   const addUnlisted = async (u) => {
-    await apiRequest('/inventory/masters', { method: 'POST', body: { kind: u.kind, name: u.name } }).catch((e) => alert(e.message));
+    await apiRequest('/inventory/masters', { method: 'POST', body: { kind: u.kind, name: u.name } }).catch((e) => toast.error(e.message));
     load();
   };
 
   const remove = async (row) => {
-    if (!window.confirm(`Delete ${row.name}?`)) return;
+    if (!await confirmAction(`Delete ${row.name}?`)) return;
     try {
       await apiRequest(`/inventory/masters/${row.id}`, { method: 'DELETE' });
       load();
     } catch (e) {
-      alert(e.message);
+      toast.error(e.message);
     }
   };
 

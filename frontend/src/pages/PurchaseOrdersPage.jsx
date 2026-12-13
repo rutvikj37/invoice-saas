@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useUnsavedGuard } from '../utils/useUnsavedGuard.js';
+import { confirmAction, toast, loadError } from '../components/ui/feedback.jsx';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRightLeft, Ban, Download, FilePlus2, Mail, Package, Pencil, Printer, Search, Send, Trash2, Wrench } from 'lucide-react';
 import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
@@ -15,6 +17,7 @@ import { computeGstPreview } from '../utils/gstCalc.js';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 import { resolveFieldSettings } from '../utils/docTypes.js';
 import { printDocument } from '../utils/print.js';
+import { companyAsBranch, useBranches } from '../utils/branches.js';
 
 const inputCls = 'h-9 px-3 rounded-md bg-light-surface border border-light-outline-variant text-body-sm w-full';
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-label-md';
@@ -58,7 +61,7 @@ export function PurchaseOrdersPage() {
   const listCtrl = useListControls(filteredOrders, { defaultPageSize: 15 });
 
   const handleDeleteOrder = async (o) => {
-    if (!window.confirm(`Permanently delete purchase order ${o.po_number}?`)) return;
+    if (!await confirmAction(`Permanently delete purchase order ${o.po_number}?`)) return;
     setError('');
     try {
       await apiRequest(`/purchase-orders/${o.id}`, { method: 'DELETE' });
@@ -193,8 +196,15 @@ const line = (lineType = 'PRODUCT') => ({ key: `po${(k += 1)}`, lineType, itemId
 export function PurchaseOrderEditorPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { formRef: unsavedRef, markClean } = useUnsavedGuard();
   const { company } = useAuth();
   const isEdit = Boolean(id);
+  // GST is worked out from the state of the branch the order is for (as the server does).
+  const { branches, activeBranch, defaultBranch, access } = useBranches();
+  const [poBranchId, setPoBranchId] = useState(null);
+  const myDefault = branches.find((b) => Number(b.id) === Number(access.defaultBranchId) && Number(b.is_active));
+  const poBranch = branches.find((b) => String(b.id) === String(poBranchId)) || activeBranch || myDefault || defaultBranch || null;
+  const branchCompany = useMemo(() => companyAsBranch(company, poBranch), [company, poBranch]);
   const [vendors, setVendors] = useState([]);
   const [catalog, setCatalog] = useState([]);
   const [form, setForm] = useState({ vendorId: '', poNumber: '', poDate: new Date().toISOString().slice(0, 10), expectedDate: '', placeOfSupplyCode: company?.state_code || '27', notes: '', terms: company?.purchase_payment_terms || '', shippingAddress: '' });
@@ -211,6 +221,7 @@ export function PurchaseOrderEditorPage() {
         setCatalog(i.items || []);
         if (isEdit) {
           const po = third.po;
+          setPoBranchId(po.branch_id || null);
           setForm({
             vendorId: String(po.vendor_id), poNumber: po.po_number, poDate: String(po.po_date).slice(0, 10), expectedDate: po.expected_date ? String(po.expected_date).slice(0, 10) : '',
             placeOfSupplyCode: po.place_of_supply_code, notes: po.notes || '', terms: po.terms || '', shippingAddress: po.shipping_address || '',
@@ -228,7 +239,7 @@ export function PurchaseOrderEditorPage() {
   }, [id]);
 
   const customFieldDefs = useCustomFields('PURCHASE_ORDER');
-  const calc = useMemo(() => computeGstPreview({ companyStateCode: company?.state_code || '27', placeOfSupplyCode: form.placeOfSupplyCode, autoRoundOff: Boolean(company?.auto_round_off ?? true), items: lines }), [company, form.placeOfSupplyCode, lines]);
+  const calc = useMemo(() => computeGstPreview({ companyStateCode: branchCompany?.state_code || '27', placeOfSupplyCode: form.placeOfSupplyCode, autoRoundOff: Boolean(company?.auto_round_off ?? true), items: lines }), [company, branchCompany, form.placeOfSupplyCode, lines]);
   const update = (idx, patch) => setLines((p) => p.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   const vendor = vendors.find((v) => String(v.id) === String(form.vendorId));
 
@@ -238,7 +249,8 @@ export function PurchaseOrderEditorPage() {
     try {
       const body = { ...form, vendorId: Number(form.vendorId), status, items: lines.map(({ key, ...l }) => ({ ...l, itemId: l.itemId || null })) };
       const res = await apiRequest(isEdit ? `/purchase-orders/${id}` : '/purchase-orders', { method: isEdit ? 'PUT' : 'POST', body });
-      if (pending.length) await uploadPendingAttachments('PURCHASE_ORDER', res.order.id, pending).catch(() => {});
+      if (pending.length) await uploadPendingAttachments('PURCHASE_ORDER', res.order.id, pending).catch((e) => toast.error(`Saved, but attachments failed: ${e.message}`));
+      markClean();
       navigate(`/purchases/orders/${res.order.id}`);
     } catch (e) {
       setError(e.message);
@@ -248,7 +260,7 @@ export function PurchaseOrderEditorPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={unsavedRef} className="flex flex-col gap-5">
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <Link to="/purchases/orders" className="inline-flex items-center gap-1.5 text-label-md text-light-on-surface-variant"><ArrowLeft className="w-4 h-4" /> Purchase Orders</Link>
         <div className="flex gap-2">
@@ -333,7 +345,7 @@ export function PurchaseOrderEditorPage() {
 
         <div className="xl:col-span-5">
           <div className="bg-white border border-light-outline-variant rounded-xl p-3 sm:p-4 shadow-sm sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
-            <TaxInvoiceSheet compact company={company} partyRole="vendor" invoice={{
+            <TaxInvoiceSheet compact company={branchCompany} partyRole="vendor" invoice={{
               doc_type: 'PURCHASE_ORDER', invoice_number: form.poNumber, invoice_date: form.poDate, due_date: form.expectedDate, place_of_supply_code: form.placeOfSupplyCode,
               supply_type: calc.supplyType, taxable_total: calc.taxableTotal, cgst_total: calc.cgstTotal, sgst_total: calc.sgstTotal, igst_total: calc.igstTotal, round_off: calc.roundOff,
               grand_total: calc.grandTotal, notes: form.notes, terms: form.terms, shipping_address: form.shippingAddress, party_name: vendor?.name || 'Select a vendor', party_gstin: vendor?.gstin,
@@ -401,8 +413,8 @@ export function PurchaseOrderDetailPage() {
           {canWrite && <button type="button" onClick={() => setEmailOpen(true)} className={btn}><Mail className="w-4 h-4" /> Email vendor</button>}
           {canWrite && editable && <Link to={`/purchases/orders/${id}/edit`} className={btn}><Pencil className="w-3.5 h-3.5" /> Edit</Link>}
           {canWrite && editable && <button type="button" onClick={() => setConvertOpen(true)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-light-primary text-light-on-primary text-label-md"><ArrowRightLeft className="w-4 h-4" /> Convert to Bill</button>}
-          {canWrite && editable && <button type="button" disabled={busy} onClick={() => window.confirm('Cancel this purchase order?') && act(() => apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' }), 'Purchase order cancelled.')} className={`${btn} text-light-error`}><Ban className="w-4 h-4" /> Cancel</button>}
-          {can('records.delete') && po.status !== 'CONVERTED' && <button type="button" aria-label="Delete purchase order" onClick={async () => { if (window.confirm('Permanently delete this purchase order?')) { await apiRequest(`/purchase-orders/${id}`, { method: 'DELETE' }).catch((e) => setMsg(e.message)); navigate('/purchases/orders'); } }} className={`${btn} text-light-error`}><Trash2 className="w-4 h-4" /></button>}
+          {canWrite && editable && <button type="button" disabled={busy} onClick={async () => (await confirmAction('Cancel this purchase order?')) && act(() => apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' }), 'Purchase order cancelled.')} className={`${btn} text-light-error`}><Ban className="w-4 h-4" /> Cancel</button>}
+          {can('records.delete') && po.status !== 'CONVERTED' && <button type="button" aria-label="Delete purchase order" onClick={async () => { if (await confirmAction('Permanently delete this purchase order?')) { await apiRequest(`/purchase-orders/${id}`, { method: 'DELETE' }).catch((e) => setMsg(e.message)); navigate('/purchases/orders'); } }} className={`${btn} text-light-error`}><Trash2 className="w-4 h-4" /></button>}
         </div>
       </div>
       {msg && <div className="p-3 rounded-lg bg-light-primary-container text-light-on-primary-container text-body-sm no-print" role="status">{msg}</div>}

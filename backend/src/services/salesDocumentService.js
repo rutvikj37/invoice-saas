@@ -1,3 +1,5 @@
+import { advanceSeries as bumpSeries, lockedNumbering, overlayRenderable, stampBranch } from './branchService.js';
+import { moveBranchStock } from './branchStockService.js';
 import crypto from 'crypto';
 import { query } from '../db/pool.js';
 import { calculateInvoiceTotals, getStateName, round2, validateGstin } from './gstEngine.js';
@@ -239,7 +241,7 @@ async function insertLines(conn, invoiceId, lines) {
  * Revenue documents move stock out; a credit note marked "goods returned" (sales return)
  * moves it back in, so its effect is the mirror image.
  */
-export async function applyStock(conn, companyId, docType, lines, direction = -1, { returnsStock = false } = {}) {
+export async function applyStock(conn, companyId, docType, lines, direction = -1, { returnsStock = false, branchId = null } = {}) {
   if (docType === 'CREDIT_NOTE' && returnsStock) direction = -direction;
   else if (!SALES_DOC_TYPES.includes(docType)) return;
   for (const l of lines) {
@@ -250,6 +252,7 @@ export async function applyStock(conn, companyId, docType, lines, direction = -1
       `UPDATE items SET stock_qty = GREATEST(0, stock_qty + ?) WHERE id = ? AND company_id = ? AND item_type = 'GOODS'`,
       [direction * qty, itemId, companyId]
     );
+    await moveBranchStock(conn, companyId, branchId, itemId, direction * qty);
   }
 }
 
@@ -346,8 +349,7 @@ export async function nextNumberForDate(company, docType, ymd) {
 export async function insertSalesDocument(conn, company, prep, userId, opts = {}) {
   const { financialYear = null, moveStock = true, advanceSeries = true, externalRef = null, importSource = null, billRef = null } = opts;
   const series = DOC_SERIES[prep.docType] || DOC_SERIES.TAX_INVOICE;
-  const [compRows] = await conn.execute(`SELECT * FROM companies WHERE id = ? FOR UPDATE`, [company.id]);
-  const fresh = compRows[0] || company;
+  const fresh = await lockedNumbering(conn, company);
   // The document's FY follows its date; only documents in the company's
   // current FY use (and advance) the running counter.
   const docFy = financialYear || financialYearForDate(prep.invoiceDate) || fresh.financial_year;
@@ -373,12 +375,13 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   );
   const invoiceId = ins.insertId;
   await insertLines(conn, invoiceId, prep.calc.items);
+  await stampBranch(conn, 'sales_invoices', invoiceId, company);
   if (externalRef || importSource || billRef) {
     await conn.execute(`UPDATE sales_invoices SET external_ref = ?, import_source = ?, bill_ref = ? WHERE id = ?`, [externalRef, importSource, billRef, invoiceId]);
   }
 
   if (finalized) {
-    if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
+    if (moveStock) await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock, branchId: company.__branch?.id || null });
     if (prep.docType === 'CREDIT_NOTE') {
       if (prep.againstInvoiceId) await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
       else await applyUnlinkedCreditNote(conn, company.id, invoiceId, prep.partyId, prep.calc.grandTotal);
@@ -395,7 +398,7 @@ export async function insertSalesDocument(conn, company, prep, userId, opts = {}
   }
 
   if (advanceSeries && inCurrentFy) {
-    await conn.execute(`UPDATE companies SET ${series.seqCol} = ${series.seqCol} + 1 WHERE id = ?`, [company.id]);
+    await bumpSeries(conn, company, series.seqCol);
   }
   return { invoiceId, invoiceNumber };
 }
@@ -414,7 +417,7 @@ export async function updateSalesDocument(conn, company, existing, prep, userId)
   const [payRows] = await conn.execute(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE sales_invoice_id = ?`, [existing.id]);
   let paid = round2(Number(payRows[0].total || 0) + prep.calc.depositAmount);
   if (prep.status === 'FINALIZED') {
-    await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock });
+    await applyStock(conn, company.id, prep.docType, prep.calc.items, -1, { returnsStock: prep.returnsStock, branchId: company.__branch?.id || null });
     if (prep.docType === 'CREDIT_NOTE') {
       if (prep.againstInvoiceId) await applyCreditToInvoice(conn, company.id, prep.againstInvoiceId, prep.calc.grandTotal, 1);
       else await applyUnlinkedCreditNote(conn, company.id, existing.id, prep.partyId, prep.calc.grandTotal);
@@ -514,6 +517,10 @@ export async function loadRenderableInvoice({ id = null, token = null, companyId
      WHERE sii.invoice_id = ? ORDER BY sii.sort_order ASC, sii.id ASC`,
     [rows[0].id]
   );
+  if (rows[0].branch_id) {
+    const br = await query(`SELECT * FROM branches WHERE id = ? AND company_id = ? LIMIT 1`, [rows[0].branch_id, rows[0].company_id]);
+    if (br[0]) rows[0] = overlayRenderable(rows[0], br[0]);
+  }
   rows[0].custom_fields_print = await printableCustomFields(rows[0].company_id, 'SALES', rows[0].custom_fields_json);
   return { invoice: rows[0], items };
 }
