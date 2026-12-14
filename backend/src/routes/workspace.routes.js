@@ -9,6 +9,11 @@ import { getSalesAnalytics } from '../services/salesAnalyticsService.js';
 import { listTechxInvoiceSync, retryTechxInvoiceSync } from '../services/techxInvoiceSync.js';
 import { normalizeTopupPacks, normalizePromoCodes, getPromoUsageCounts, normalizePlans } from './billing.routes.js';
 
+
+/** A scan row without where its file sits on the server. */
+function withoutServerPaths({ file_path, storage_key, ...rest }) { // eslint-disable-line no-unused-vars
+  return rest;
+}
 const router = Router();
 router.use(requireAuth);
 router.use(supportRouter);
@@ -239,7 +244,7 @@ router.get('/admin/tenants/:companyId', requireSuperAdmin, async (req, res, next
       [cid]
     );
 
-    res.json({ company, subscription: subscription || null, purchases, invoices, scans, expenses });
+    res.json({ company, subscription: subscription || null, purchases, invoices, scans: scans.map(withoutServerPaths), expenses });
   } catch (err) {
     next(err);
   }
@@ -400,7 +405,7 @@ router.get('/admin/ai-telemetry', requireSuperAdmin, async (req, res, next) => {
       ),
       getAdminAiAnalytics(req.query.days),
     ]);
-    res.json({ scans, ...analytics });
+    res.json({ scans: scans.map(withoutServerPaths), ...analytics });
   } catch (err) {
     next(err);
   }

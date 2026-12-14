@@ -136,6 +136,23 @@ export async function processScanJob(scanId) {
     const warnings = [...(result.warnings || [])];
     if (postDuplicateNote) warnings.push(postDuplicateNote);
 
+    // ITC is only available on a bill made out to one of our own GSTINs
+    // (the company's or a branch's). Flag a bill addressed to someone else.
+    const buyerGstin = String(extracted.buyerGstin || '').trim().toUpperCase();
+    if (buyerGstin) {
+      const branchRows = await query(`SELECT gstin FROM branches WHERE company_id = ? AND gstin IS NOT NULL AND gstin <> ''`, [scan.company_id]);
+      const own = new Set([scan.company_gstin, ...branchRows.map((b) => b.gstin)].filter(Boolean).map((g) => String(g).trim().toUpperCase()));
+      if (own.size && !own.has(buyerGstin)) {
+        const gv = result.gst_validation || (result.gst_validation = {});
+        gv.issues = [...(gv.issues || []), {
+          severity: 'WARNING',
+          field: 'buyer_gstin',
+          message: `This bill is addressed to GSTIN ${buyerGstin}, which is not one of your GSTINs (${[...own].join(', ')}). Input tax credit can only be claimed on bills made out to you.`,
+        }];
+        gv.buyer_gstin_mismatch = true;
+      }
+    }
+
     const telemetry = result.model_telemetry || {};
     // Strictly enforce 1 credit per single image; multi-page credit scaling applies only to PDFs.
     const isImage = String(scan.file_mime || '').startsWith('image/');

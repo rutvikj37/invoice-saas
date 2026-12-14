@@ -13,7 +13,9 @@ export default async function globalSetup(config) {
   const email = `e2e.${stamp}@test.local`;
   const u = await query("INSERT INTO users (email, full_name, role, is_active) VALUES (?, 'E2E Owner', 'OWNER', 1)", [email]);
   await query("INSERT INTO subscriptions (user_id, plan_name, status, expires_at) VALUES (?, 'E2E', 'ACTIVE', DATE_ADD(NOW(), INTERVAL 1 YEAR))", [u.insertId]);
-  const token = signToken((await query('SELECT * FROM users WHERE id = ?', [u.insertId]))[0]);
+  // Tokens are tied to a user_sessions row (revoking it ends the login).
+  const sess = await query("INSERT INTO user_sessions (user_id, device_label, ip_address) VALUES (?, 'e2e', '127.0.0.1')", [u.insertId]);
+  const token = signToken((await query('SELECT * FROM users WHERE id = ?', [u.insertId]))[0], sess.insertId);
   await pool.end();
 
   const call = async (path, body) => {

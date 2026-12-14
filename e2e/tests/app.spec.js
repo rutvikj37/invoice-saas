@@ -11,9 +11,11 @@ test('product needs a sale price (GST_007)', async ({ page }) => {
 test('notifications close on an outside click (GST_009)', async ({ page }) => {
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Notifications' }).click();
-  await expect(page.getByText('Mark all read')).toBeVisible();
+  // The panel's title ("Mark all read" shows only when something is unread).
+  const panel = page.locator('span.font-title', { hasText: 'Notifications' });
+  await expect(panel).toBeVisible();
   await page.mouse.click(700, 500);
-  await expect(page.getByText('Mark all read')).toBeHidden();
+  await expect(panel).toBeHidden();
 });
 
 test('sidebar keeps its scroll position across pages (GST_008)', async ({ page }) => {

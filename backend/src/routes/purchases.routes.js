@@ -240,6 +240,13 @@ router.delete('/bills/:id', async (req, res, next) => {
   }
 });
 
+/** A scan as sent to the browser: without where the file sits on the server. */
+function publicScan(scan) {
+  if (!scan) return scan;
+  const { file_path, storage_key, ...rest } = scan; // eslint-disable-line no-unused-vars
+  return rest;
+}
+
 function safeJsonParse(val, fallback) {
   if (!val) return fallback;
   if (typeof val === 'object') return val;
@@ -477,7 +484,7 @@ router.get('/scans', async (req, res, next) => {
     );
     const enriched = await Promise.all(
       scans.map(async (s) => ({
-        ...s,
+        ...publicScan(s),
         signed_file_url: await createShortLivedDocumentUrl(s),
       }))
     );
@@ -507,7 +514,7 @@ router.get('/scans/:id', async (req, res, next) => {
       [rows[0].id]
     );
     const signed_file_url = await createShortLivedDocumentUrl(rows[0]);
-    res.json({ scan: { ...rows[0], signed_file_url }, pages });
+    res.json({ scan: { ...publicScan(rows[0]), signed_file_url }, pages });
   } catch (err) {
     next(err);
   }
@@ -679,8 +686,8 @@ router.post(
 
       res.status(202).json({
         batchId,
-        scan: uploadedScans[0] || null,
-        scans: uploadedScans,
+        scan: publicScan(uploadedScans[0]) || null,
+        scans: uploadedScans.map(publicScan),
         duplicates,
         rejected,
       });
