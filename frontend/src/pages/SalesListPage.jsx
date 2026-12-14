@@ -9,7 +9,11 @@ import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { ExcelImportButton } from '../components/common/ExcelImportButton.jsx';
 import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
+
+/** Row id for bulk selection: drafts only, since finalized documents are cancelled, not deleted. */
+const draftId = (row) => (row?.status === 'DRAFT' ? row.id : null);
 
 const MODES = {
   SALES: { title: 'Sales Invoices', description: 'Tax invoices, retail, export and bills of supply — payments, drafts and CA exports.', createLabel: 'Create Invoice' },
@@ -43,7 +47,8 @@ export function SalesListPage({ mode = 'SALES' }) {
     apiRequest('/sales/approvals/pending').then((d) => setPending(d.pending || [])).catch(() => setPending([]));
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const listCtrl = useListControls(invoices, { defaultPageSize: 15 });
+  // Only drafts can be deleted (finalized ones are cancelled), so only drafts are selectable.
+  const listCtrl = useListControls(invoices, { defaultPageSize: 15, getId: draftId });
   const canDelete = can('records.delete');
 
   const cfg = MODES[mode] || MODES.SALES;
@@ -76,7 +81,7 @@ export function SalesListPage({ mode = 'SALES' }) {
   }, [docTypeQuery, statusFilter, paymentFilter]);
 
   const handleDeleteOne = async (inv) => {
-    if (!await confirmAction(`Permanently delete ${inv.invoice_number} (${inv.party_name})? This restores stock and removes linked payments.`)) return;
+    if (!await confirmAction(`Permanently delete draft ${inv.invoice_number} (${inv.party_name})? This cannot be undone.`)) return;
     setError('');
     try {
       await apiRequest(`/sales/${inv.id}`, { method: 'DELETE' });
@@ -394,13 +399,13 @@ export function SalesListPage({ mode = 'SALES' }) {
                   <tr key={inv.id} className="hover:bg-light-surface-container-low">
                     {canDelete && (
                       <td className="pl-4 pr-2 py-3.5" onClick={(e) => e.stopPropagation()}>
-                        <input
+                        {inv.status === 'DRAFT' && <input
                           type="checkbox"
                           aria-label={`Select ${inv.invoice_number}`}
                           checked={listCtrl.isSelected(inv.id)}
                           onChange={() => listCtrl.toggleOne(inv.id)}
                           className="rounded border-light-outline-variant"
-                        />
+                        />}
                       </td>
                     )}
                     <td className="px-4 py-3.5 font-mono text-mono-sm">
@@ -481,7 +486,7 @@ export function SalesListPage({ mode = 'SALES' }) {
                             <ArrowRightLeft className="w-3 h-3" /> Convert
                           </button>
                         )}
-                        {canDelete && (
+                        {canDelete && inv.status === 'DRAFT' && (
                           <button
                             type="button"
                             onClick={() => handleDeleteOne(inv)}

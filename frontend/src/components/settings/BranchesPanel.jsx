@@ -18,6 +18,8 @@ function BranchForm({ company, initial, onCancel, onSaved, fieldCls, labelCls })
   const [error, setError] = useState('');
   const isEdit = Boolean(initial?.id);
   const isHo = Number(initial?.is_default) === 1;
+  // Its own GSTIN means its own address on tax invoices.
+  const needsAddress = !isHo && !!String(form.gstin || '').trim() && String(form.gstin).trim().toUpperCase() !== String(company?.gstin || '').toUpperCase();
   const otherState = form.state_code && company?.state_code && String(form.state_code).padStart(2, '0') !== String(company.state_code).padStart(2, '0');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -81,10 +83,10 @@ function BranchForm({ company, initial, onCancel, onSaved, fieldCls, labelCls })
 
       <div className="text-[11px] font-semibold uppercase tracking-wide text-light-outline pt-1">Address & GST</div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {field('address', 'Address line 1')}
+        {field('address', `Address line 1${needsAddress ? ' *' : ''}`, { required: needsAddress })}
         {field('address_line2', 'Address line 2')}
-        {field('city', 'City')}
-        {field('pincode', 'Pincode', { inputMode: 'numeric', maxLength: 6 })}
+        {field('city', `City${needsAddress ? ' *' : ''}`, { required: needsAddress })}
+        {field('pincode', `Pincode${needsAddress ? ' *' : ''}`, { inputMode: 'numeric', maxLength: 6, required: needsAddress, pattern: '\\d{6}' })}
         <label className="flex flex-col gap-1.5">
           <span className={labelCls}>State</span>
           <select value={form.state_code || ''} onChange={set('state_code')} className={fieldCls}>

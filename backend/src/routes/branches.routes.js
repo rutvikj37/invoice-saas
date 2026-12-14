@@ -3,7 +3,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { requireActiveSubscription, requireAuth, requireCompany, requirePermission } from '../middleware/auth.js';
 import { getStateName, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
-import { BRANCH_COLUMNS, BRANCH_LIMIT_COLUMNS, branchAccess, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches } from '../services/branchService.js';
+import { BRANCH_COLUMNS, BRANCH_LIMIT_COLUMNS, branchAccess, branchPrefix, companyForBranch, createHeadOffice, getBranch, listBranches, ADDRESS_FIELDS, isHeadOffice } from '../services/branchService.js';
 import { BRANCH_DOC_TABLES } from '../db/migrateBranches.js';
 import { NUMBER_SERIES } from '../services/financialYearService.js';
 import { formatDocNumber } from '../services/docTypes.js';
@@ -74,6 +74,16 @@ async function cleanBranch(company, body, existing = null) {
     out[col] = Math.round(num * 100) / 100;
   }
   if (out.pincode && !/^\d{6}$/.test(out.pincode)) throw fail(400, 'Pincode must be 6 digits.');
+
+  // A branch with its own GSTIN prints its own address on tax invoices, so it
+  // needs one: otherwise the head office's address would sit under its GSTIN.
+  const touched = !existing || ['gstin', 'state_code', ...ADDRESS_FIELDS].some((c) => out[c] !== undefined);
+  const merged = { ...existing, ...out };
+  const ownGstin = merged.gstin && String(merged.gstin).toUpperCase() !== String(company.gstin || '').toUpperCase();
+  if (touched && !(existing && isHeadOffice(existing)) && ownGstin) {
+    const missing = [['address', 'address line 1'], ['city', 'city'], ['pincode', 'pincode']].filter(([c]) => !merged[c]).map(([, label]) => label);
+    if (missing.length) throw fail(400, `This branch has its own GSTIN (${merged.gstin}), so its invoices must show its own address. Enter the ${missing.join(', ')}.`);
+  }
   return out;
 }
 

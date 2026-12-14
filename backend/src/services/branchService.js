@@ -47,6 +47,30 @@ function filled(v) {
   return v !== null && v !== undefined && String(v).trim() !== '';
 }
 
+/**
+ * Address parts printed under the seller's name. They are one block: a branch
+ * that has any of them gives all of them, so its GSTIN never sits under the
+ * head office's street or city. Blank parts stay blank.
+ */
+export const ADDRESS_FIELDS = ['address', 'address_line2', 'city', 'pincode'];
+
+export function hasAddress(branch) {
+  return ADDRESS_FIELDS.some((f) => filled(branch?.[f]));
+}
+
+/** Copies a branch's fields onto `target` through [from, to] pairs. */
+function applyOverlay(target, branch, pairs) {
+  const ownAddress = hasAddress(branch);
+  for (const [from, to] of pairs) {
+    if (ADDRESS_FIELDS.includes(from)) {
+      if (ownAddress) target[to] = filled(branch[from]) ? branch[from] : null;
+    } else if (filled(branch[from])) {
+      target[to] = branch[from];
+    }
+  }
+  return target;
+}
+
 export function isHeadOffice(branch) {
   return !branch || Number(branch.is_default) === 1;
 }
@@ -129,7 +153,7 @@ export async function companyForBranch(company, branch, exec = null) {
   if (!branch) return company;
   const view = { ...company, __branch: branch };
   if (!isHeadOffice(branch)) {
-    for (const [from, to] of OVERLAY) if (filled(branch[from])) view[to] = branch[from];
+    applyOverlay(view, branch, OVERLAY);
     if (filled(branch.state_code)) {
       view.state_code = String(branch.state_code).padStart(2, '0');
       view.state_name = branch.state_name || view.state_name;
@@ -225,8 +249,7 @@ export function overlayRenderable(row, branch) {
     bank_name: 'bank_name', bank_branch: 'bank_branch', bank_account_no: 'bank_account_no', bank_ifsc: 'bank_ifsc', upi_id: 'upi_id', logo_url: 'logo_url',
   };
   const out = { ...row, branch_name: branch.name, branch_code: branch.code };
-  for (const [from, to] of Object.entries(map)) if (filled(branch[from])) out[to] = branch[from];
-  return out;
+  return applyOverlay(out, branch, Object.entries(map));
 }
 
 // ---------------------------------------------------------------------------
