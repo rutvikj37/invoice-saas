@@ -22,7 +22,10 @@ const router = Router();
 router.use(requireAuth, requireCompany);
 router.use((req, res, next) => {
   if (req.method === 'GET') return requirePermission('reports.view')(req, res, next);
-  if (req.method === 'DELETE') return requirePermission('records.delete')(req, res, next);
+  // Accounts are only shown to roles with reports.view, so deleting needs it too.
+  if (req.method === 'DELETE') {
+    return requirePermission('reports.view')(req, res, (err) => (err ? next(err) : requirePermission('records.delete')(req, res, next)));
+  }
   return requirePermission('payments.write')(req, res, next);
 });
 router.use((req, res, next) => (req.method === 'GET' ? next() : requireActiveSubscription(req, res, next)));
@@ -46,6 +49,14 @@ async function moneyScope(req) {
 function inScope(scope, account) {
   if (!scope.ids || !ACCOUNT_KINDS[account.kind]?.money) return true;
   return scope.ids.includes(Number(account.branch_id || scope.hoId));
+}
+/** Whether the caller's own branches cover these accounts (whatever branch the header shows). */
+async function ownAccounts(req) {
+  const access = await branchAccess(req);
+  if (access.all) return () => true;
+  const ho = await getHeadOffice(req.company.id);
+  const scope = { ids: access.ids, hoId: ho ? Number(ho.id) : null };
+  return (...accounts) => accounts.every((a) => inScope(scope, a));
 }
 /** Validates a branch picked for an account: it must be the caller's and belong to the company. */
 async function pickBranch(req, raw) {
@@ -149,6 +160,7 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM ledger_accounts WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     if (!rows.length) throw fail('Account not found.', 404);
+    if (!(await ownAccounts(req))(rows[0])) throw fail("This account belongs to a branch you don't have access to.", 403);
     if (rows[0].is_default) throw fail('Default accounts cannot be deleted. You can rename them.', 409);
     const [used] = await query(
       `SELECT (SELECT COUNT(*) FROM account_entries WHERE from_account_id = ? OR to_account_id = ?) +
@@ -170,12 +182,22 @@ router.get('/entries/list', async (req, res, next) => {
     const from = isDate(req.query.from) ? req.query.from : fyRange(fyLabelForDate(todayIST())).from;
     const to = isDate(req.query.to) ? req.query.to : todayIST();
     const entries = await query(
-      `SELECT ae.*, fa.name AS from_name, fa.kind AS from_kind, ta.name AS to_name, ta.kind AS to_kind
+      `SELECT ae.*, fa.name AS from_name, fa.kind AS from_kind, fa.branch_id AS from_branch_id,
+              ta.name AS to_name, ta.kind AS to_kind, ta.branch_id AS to_branch_id
        FROM account_entries ae JOIN ledger_accounts fa ON fa.id = ae.from_account_id JOIN ledger_accounts ta ON ta.id = ae.to_account_id
        WHERE ae.company_id = ? AND ae.entry_date BETWEEN ? AND ? ORDER BY ae.entry_date DESC, ae.id DESC`,
       [req.company.id, from, to]
     );
-    res.json({ from, to, entries: entries.map((e) => ({ ...e, type_label: ENTRY_TYPES[e.entry_type]?.label || e.entry_type })) });
+    const own = await ownAccounts(req);
+    res.json({
+      from,
+      to,
+      entries: entries.map((e) => ({
+        ...e,
+        type_label: ENTRY_TYPES[e.entry_type]?.label || e.entry_type,
+        can_delete: own({ kind: e.from_kind, branch_id: e.from_branch_id }, { kind: e.to_kind, branch_id: e.to_branch_id }),
+      })),
+    });
   } catch (err) {
     next(err);
   }
@@ -213,6 +235,8 @@ router.delete('/entries/:id', async (req, res, next) => {
   try {
     const rows = await query(`SELECT * FROM account_entries WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     if (!rows.length) throw fail('Entry not found.', 404);
+    const accs = await query(`SELECT kind, branch_id FROM ledger_accounts WHERE company_id = ? AND id IN (?, ?)`, [req.company.id, rows[0].from_account_id, rows[0].to_account_id]);
+    if (!(await ownAccounts(req))(...accs)) throw fail("This entry moves money in a branch you don't have access to.", 403);
     await query(`DELETE FROM account_entries WHERE id = ?`, [rows[0].id]);
     await audit(req, 'ACCOUNT_ENTRY_DELETED', rows[0].id, { amount: rows[0].amount, type: rows[0].entry_type });
     res.json({ success: true });

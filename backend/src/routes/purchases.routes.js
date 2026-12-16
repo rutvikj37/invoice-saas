@@ -5,7 +5,7 @@ import { insertPurchaseBill } from '../services/purchaseBillService.js';
 import { sanitizeCustomFields } from '../services/customFields.js';
 import { env } from '../config/env.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireRecordPermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import {
@@ -71,8 +71,7 @@ router.get('/scans/:id/file', async (req, res, next) => {
 
 router.use(requireAuth, requireCompany);
 router.use(branchScope(), guardDocs([[/^\/bills\/(\d+)(?:\/|$)/, 'purchase_bills']]));
-router.use(requireWritePermission('purchases.write'));
-router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
+router.use(requireRecordPermission('purchases.write'));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -842,7 +841,8 @@ router.post('/scans/:id/reject', async (req, res, next) => {
   }
 });
 
-router.delete('/scans/:id', async (req, res, next) => {
+// The scanner spends AI credits and is only shown to roles that enter purchases.
+router.delete('/scans/:id', requirePermission('purchases.write'), async (req, res, next) => {
   try {
     const result = await withTransaction(async (conn) => {
       const [rows] = await conn.execute(

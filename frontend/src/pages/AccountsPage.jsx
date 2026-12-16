@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { useBranches } from '../utils/branches.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
 const today = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
@@ -251,7 +252,7 @@ function AccountModal({ account, kinds, onClose, onSaved }) {
         </label>
         <label className="flex flex-col gap-1">
           <span className="font-label text-label-md">Opening balance (₹)</span>
-          <input type="number" step="0.01" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} className={`${inputCls} tabular-nums`} />
+          <NumberInput step="0.01" value={form.openingBalance} onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} className={`${inputCls} tabular-nums`} />
           <span className="text-label-sm text-light-on-surface-variant">Balance on the day your books start. Use a minus sign for an overdrawn bank account.</span>
         </label>
         {multiBranch && moneyKind && !(account?.id && account.is_default) && (
@@ -349,7 +350,7 @@ function EntryModal({ open, accounts, entryTypes, onClose, onSaved }) {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Amount (₹) *</span>
-            <input type="number" step="0.01" min="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className={`${inputCls} tabular-nums`} />
+            <NumberInput step="0.01" min="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className={`${inputCls} tabular-nums`} />
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Date</span>
@@ -405,7 +406,7 @@ function EntriesTab({ canWrite, canDelete, onAdd, reloadKey, onChanged, setError
                 <td className="px-4 py-2.5 text-light-on-surface-variant">{[e.reference_no, e.narration].filter(Boolean).join(' · ') || '—'}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums font-medium">{formatINR(e.amount)}</td>
                 <td className="px-4 py-2.5 text-right">
-                  {canDelete && (
+                  {canDelete && e.can_delete !== false && (
                     <button
                       type="button"
                       onClick={async () => {
@@ -521,8 +522,7 @@ function OpeningTab({ data, canWrite, onSaved, setError, onEditAccount }) {
                   <div className="text-label-sm text-light-outline">{p.type}{p.gstin ? ` · ${p.gstin}` : ''}</div>
                 </td>
                 <td className="px-4 py-2 text-right">
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     disabled={!canWrite}
                     aria-label={`Opening balance for ${p.name}`}

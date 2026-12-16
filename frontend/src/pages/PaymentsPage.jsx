@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 import { OnAccountPaymentModal } from '../components/payments/OnAccountPaymentModal.jsx';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 
@@ -316,8 +317,7 @@ export function PaymentsPage() {
           </div>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Amount (₹)</span>
-            <input
-              type="number"
+            <NumberInput
               step="0.01"
               min="0.01"
               max={modalDoc.balance > 0 ? modalDoc.balance : undefined}

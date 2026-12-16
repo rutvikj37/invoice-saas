@@ -8,6 +8,7 @@ import { Badge } from '../components/ui/Badge.jsx';
 import { Modal, Toggle } from '../components/common/Modal.jsx';
 import { BulkActionBar, PaginationBar, useListControls } from '../components/common/ListControls.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const FREQUENCIES = [
   ['WEEKLY', 'Weekly'],
@@ -27,6 +28,7 @@ export function RecurringInvoicesPage() {
   const navigate = useNavigate();
   const { can } = useAuth();
   const canManage = can('recurring.manage');
+  const canDelete = can('records.delete');
   const [schedules, setSchedules] = useState([]);
   const [history, setHistory] = useState([]);
   const [parties, setParties] = useState([]);
@@ -184,7 +186,7 @@ export function RecurringInvoicesPage() {
       <BulkActionBar
         control={listCtrl}
         entityLabel="recurring schedules"
-        canDelete={canManage}
+        canDelete={canDelete}
         deleteOne={(id) => apiRequest(`/sales/recurring/${id}`, { method: 'DELETE' })}
         onResult={({ deleted, failed }) => {
           if (failed.length) setNotice(`Deleted ${deleted.length}; ${failed.length} failed: ${failed[0].error}`);
@@ -197,7 +199,7 @@ export function RecurringInvoicesPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-light-surface-container border-b border-light-outline-variant">
-                {canManage && (
+                {canDelete && (
                   <th className="pl-4 pr-2 py-3 w-8">
                     <input
                       type="checkbox"
@@ -216,7 +218,7 @@ export function RecurringInvoicesPage() {
             <tbody className="divide-y divide-light-outline-variant">
               {filteredSchedules.length === 0 ? (
                 <tr>
-                  <td colSpan={canManage ? 9 : 8} className="px-4 py-10 text-center text-body-sm text-light-on-surface-variant">
+                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-10 text-center text-body-sm text-light-on-surface-variant">
                     <CalendarClock className="w-6 h-6 mx-auto mb-2 text-light-outline" />
                     No recurring schedules match your filter.
                   </td>
@@ -224,7 +226,7 @@ export function RecurringInvoicesPage() {
               ) : (
                 listCtrl.paginatedRows.map((s) => (
                   <tr key={s.id} className="hover:bg-light-surface-container-low align-top">
-                    {canManage && (
+                    {canDelete && (
                       <td className="pl-4 pr-2 py-3">
                         <input
                           type="checkbox"
@@ -261,8 +263,9 @@ export function RecurringInvoicesPage() {
                     <Badge dot variant={s.is_active ? 'success' : 'neutral'}>{s.is_active ? 'Active' : s.end_date && s.runs_count ? 'Ended' : 'Paused'}</Badge>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {canManage && (
-                      <div className="inline-flex gap-1.5">
+                    <div className="inline-flex gap-1.5">
+                      {canManage && (
+                        <>
                         <button type="button" disabled={busyId === s.id} onClick={() => runNow(s)} title="Create the next invoice now" className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-primary-container text-light-primary text-label-sm">
                           <Play className="w-3 h-3" /> Run now
                         </button>
@@ -272,6 +275,9 @@ export function RecurringInvoicesPage() {
                         <button type="button" onClick={() => openEdit(s)} aria-label="Edit schedule" className="p-1.5 rounded border border-light-outline-variant">
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
+                        </>
+                      )}
+                      {canDelete && (
                         <button
                           type="button"
                           onClick={async () => (await confirmAction(`Delete schedule "${s.title}"? Invoices already created are kept.`)) && act(s.id, () => apiRequest(`/sales/recurring/${s.id}`, { method: 'DELETE' }))}
@@ -280,8 +286,8 @@ export function RecurringInvoicesPage() {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))
@@ -382,8 +388,8 @@ export function RecurringInvoicesPage() {
                   <div key={idx} className="grid grid-cols-12 gap-2 items-end">
                     <input aria-label="Item" placeholder="Item / service" value={it.itemName} onChange={(e) => updateItem(idx, { itemName: e.target.value })} className={`${inputCls} col-span-12 sm:col-span-3`} />
                     <input aria-label="HSN/SAC" placeholder="SAC" value={it.hsnSac} onChange={(e) => updateItem(idx, { hsnSac: e.target.value })} className={`${inputCls} col-span-3 sm:col-span-2`} />
-                    <input aria-label="Qty" type="number" min="0" value={it.qty} onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
-                    <input aria-label="Rate" type="number" min="0" value={it.rate} onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })} className={`${inputCls} col-span-3 sm:col-span-2`} />
+                    <NumberInput aria-label="Qty" min="0" value={it.qty} onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })} className={`${inputCls} col-span-2`} />
+                    <NumberInput aria-label="Rate" min="0" value={it.rate} onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })} className={`${inputCls} col-span-3 sm:col-span-2`} />
                     <select aria-label="GST %" value={String(Number(it.gstRate ?? 0))} onChange={(e) => updateItem(idx, { gstRate: Number(e.target.value) })} className={`${inputCls} col-span-3 sm:col-span-2 px-2`}>
                       {[...new Set([0, 0.25, 3, 5, 12, 18, 28, Number(it.gstRate ?? 0)])].sort((a, b) => a - b).map((r) => <option key={r} value={String(r)}>{r}%</option>)}
                     </select>

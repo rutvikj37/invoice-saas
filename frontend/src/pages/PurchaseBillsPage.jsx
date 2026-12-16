@@ -21,6 +21,7 @@ import { BulkActionBar, PaginationBar, useListControls } from '../components/com
 import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const PAYMENT_MODES = [
   { id: 'UPI', label: 'UPI' },
@@ -153,6 +154,7 @@ export function PurchaseBillsPage() {
       load();
     } catch (err) {
       setError(err.message);
+      if (detailData) toast.error(err.message); // the open bill covers the page's own message
     }
   };
 
@@ -453,13 +455,26 @@ export function PurchaseBillsPage() {
                   <div className="font-mono text-mono-sm text-light-outline">GSTIN: {detailData.bill.vendor_gstin}</div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setDetailData(null)}
-                className="p-1.5 rounded-lg border border-light-outline-variant hover:bg-light-surface-container"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {canDelete && detailData?.bill && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBill(detailData.bill)}
+                    title="Delete purchase bill"
+                    aria-label={`Delete ${detailData.bill.bill_number}`}
+                    className="p-1.5 rounded-lg border border-light-outline-variant text-light-error hover:bg-light-error-container"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailData(null)}
+                  className="p-1.5 rounded-lg border border-light-outline-variant hover:bg-light-surface-container"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {detailLoading && !detailData ? (
@@ -657,8 +672,7 @@ export function PurchaseBillsPage() {
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Amount (₹) *</span>
-                <input
-                  type="number"
+                <NumberInput
                   step="0.01"
                   min="0.01"
                   max={Number(payModalBill.balance_due || payModalBill.grand_total)}
@@ -923,11 +937,11 @@ export function ManualPurchasePage() {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">TDS %</span>
-              <input type="number" min="0" max="30" step="0.01" value={tdsRate} onChange={(e) => setTdsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+              <NumberInput min="0" max="30" step="0.01" value={tdsRate} onChange={(e) => setTdsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">TCS %</span>
-              <input type="number" min="0" max="10" step="0.01" value={tcsRate} onChange={(e) => setTcsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+              <NumberInput min="0" max="10" step="0.01" value={tcsRate} onChange={(e) => setTcsRate(Number(e.target.value))} className="h-10 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
             </label>
           </div>
         </div>
@@ -973,11 +987,11 @@ export function ManualPurchasePage() {
               </label>
               <label className="col-span-4 sm:col-span-1 flex flex-col gap-1">
                 <span className="font-label text-label-sm">Qty</span>
-                <input type="number" min="0.01" step="0.01" required value={it.qty} onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })} className="h-9 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
+                <NumberInput min="0.01" step="0.01" required value={it.qty} onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })} className="h-9 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
               </label>
               <label className="col-span-4 sm:col-span-2 flex flex-col gap-1">
                 <span className="font-label text-label-sm">Rate (₹)</span>
-                <input type="number" min="0.01" step="0.01" required value={it.rate} onChange={(e) => updateLine(idx, { rate: e.target.value === '' ? '' : Number(e.target.value) })} className="h-9 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
+                <NumberInput min="0.01" step="0.01" required value={it.rate} onChange={(e) => updateLine(idx, { rate: e.target.value === '' ? '' : Number(e.target.value) })} className="h-9 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest tabular-nums" />
               </label>
               <label className="col-span-6 sm:col-span-2 flex flex-col gap-1">
                 <span className="font-label text-label-sm">GST %</span>

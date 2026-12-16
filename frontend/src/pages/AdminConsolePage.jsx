@@ -29,6 +29,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const TABS = [
   { id: 'SALES', label: 'Sales Analytics', icon: TrendingUp, subtitle: 'What TechX has sold — revenue, renewals, churn and conversion. Client business data is on the other tabs.' },
@@ -690,19 +691,19 @@ export function AdminConsolePage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">GST Rate (%)</span>
-                <input type="number" value={config.gst_rate || 18} onChange={(e) => setConfig({ ...config, gst_rate: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <NumberInput value={config.gst_rate || 18} onChange={(e) => setConfig({ ...config, gst_rate: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Default AI Credits (manual grants)</span>
-                <input type="number" value={config.default_ai_pages || 100} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <NumberInput value={config.default_ai_pages || 100} onChange={(e) => setConfig({ ...config, default_ai_pages: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Annual Invoice Limit</span>
-                <input type="number" value={config.annual_invoice_limit || 10000} onChange={(e) => setConfig({ ...config, annual_invoice_limit: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <NumberInput value={config.annual_invoice_limit || 10000} onChange={(e) => setConfig({ ...config, annual_invoice_limit: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Expired Grace Period (Days)</span>
-                <input type="number" value={config.grace_period_days || 15} onChange={(e) => setConfig({ ...config, grace_period_days: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
+                <NumberInput value={config.grace_period_days || 15} onChange={(e) => setConfig({ ...config, grace_period_days: e.target.value })} className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface tabular-nums" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Primary Application Domain</span>
@@ -794,8 +795,7 @@ export function AdminConsolePage() {
                         </label>
                         <label className="flex flex-col gap-1">
                           <span className="font-label text-label-sm text-light-on-surface-variant">AI Credits</span>
-                          <input
-                            type="number"
+                          <NumberInput
                             min={1}
                             max={100000}
                             value={pack.credits ?? ''}
@@ -805,8 +805,7 @@ export function AdminConsolePage() {
                         </label>
                         <label className="flex flex-col gap-1">
                           <span className="font-label text-label-sm text-light-on-surface-variant">Base Price (₹)</span>
-                          <input
-                            type="number"
+                          <NumberInput
                             min={1}
                             step="0.01"
                             value={pack.priceInr ?? ''}
@@ -926,8 +925,7 @@ export function AdminConsolePage() {
                           </label>
                           <label className="flex flex-col gap-1">
                             <span className="font-label text-label-sm text-light-on-surface-variant">Flat Off (₹)</span>
-                            <input
-                              type="number"
+                            <NumberInput
                               min={1}
                               max={100000}
                               step="1"
@@ -958,8 +956,7 @@ export function AdminConsolePage() {
                             </label>
                             <label className="flex flex-col gap-1 min-w-0">
                               <span className="font-label text-label-sm text-light-on-surface-variant">Max Uses</span>
-                              <input
-                                type="number"
+                              <NumberInput
                                 min={1}
                                 placeholder="Unlimited"
                                 value={promo.maxUses ?? ''}

@@ -118,6 +118,7 @@ export function PartiesPage() {
       load();
     } catch (err) {
       setError(err.message);
+      if (ledgerData) toast.error(err.message); // the open statement covers the page's own message
     }
   };
 
@@ -426,6 +427,17 @@ export function PartiesPage() {
                     className="h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface hover:bg-light-surface-container text-label-sm font-label inline-flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" /> Export Statement CSV
+                  </button>
+                )}
+                {canDelete && ledgerData?.party && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(ledgerData.party)}
+                    title="Delete party"
+                    aria-label={`Delete ${ledgerData.party.name}`}
+                    className="p-1.5 rounded-lg border border-light-outline-variant text-light-error hover:bg-light-error-container"
+                  >
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 )}
                 <button

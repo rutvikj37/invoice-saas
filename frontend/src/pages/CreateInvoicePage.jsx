@@ -27,6 +27,7 @@ import {
   docTypeOptionsFor,
   resolveFieldSettings,
 } from '../utils/docTypes.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 /** Empty, or a stray "undefined" / "null" left in old data, means no address. */
 const cleanAddr = (v) => (v === undefined || v === null || /^(undefined|null)$/i.test(String(v).trim()) ? '' : String(v));
@@ -707,7 +708,7 @@ export function CreateInvoicePage() {
                   </Field>
                   {currencyCode !== (company?.currency_code || 'INR') && (
                     <Field label={`Exchange rate (1 ${currencyCode} = ? ${company?.currency_code || 'INR'})`}>
-                      <input type="number" min="0" step="0.0001" value={exchangeRate} onChange={(e) => setExchangeRate(Number(e.target.value))} className={inputCls} />
+                      <NumberInput min="0" step="0.0001" value={exchangeRate} onChange={(e) => setExchangeRate(Number(e.target.value))} className={inputCls} />
                     </Field>
                   )}
                 </>
@@ -871,22 +872,22 @@ export function CreateInvoicePage() {
                     <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
                       <label className="sm:col-span-2 flex flex-col gap-1">
                         <span className="font-label text-label-sm text-light-outline">Qty</span>
-                        <input type="number" min="0" step="0.01" value={line.qty} onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })} className={smallInput} />
+                        <NumberInput min="0" step="0.01" value={line.qty} onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })} className={smallInput} />
                       </label>
                       {c.mrp && (
                         <label className="sm:col-span-2 flex flex-col gap-1">
                           <span className="font-label text-label-sm text-light-outline">MRP</span>
-                          <input type="number" min="0" step="0.01" value={line.mrp} onChange={(e) => updateLine(idx, { mrp: e.target.value })} className={smallInput} />
+                          <NumberInput min="0" step="0.01" value={line.mrp} onChange={(e) => updateLine(idx, { mrp: e.target.value })} className={smallInput} />
                         </label>
                       )}
                       <label className={`${c.mrp ? 'sm:col-span-2' : 'sm:col-span-3'} flex flex-col gap-1`}>
                         <span className="font-label text-label-sm text-light-outline">Rate</span>
-                        <input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })} className={smallInput} />
+                        <NumberInput min="0" step="0.01" value={line.rate} onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })} className={smallInput} />
                       </label>
                       {c.discount && (
                         <label className="sm:col-span-2 flex flex-col gap-1">
                           <span className="font-label text-label-sm text-light-outline">Disc %</span>
-                          <input type="number" min="0" max="100" value={line.discountPct} onChange={(e) => updateLine(idx, { discountPct: Number(e.target.value) })} className={smallInput} />
+                          <NumberInput min="0" max="100" value={line.discountPct} onChange={(e) => updateLine(idx, { discountPct: Number(e.target.value) })} className={smallInput} />
                         </label>
                       )}
                       {c.tax && !zeroTax && (
@@ -925,7 +926,7 @@ export function CreateInvoicePage() {
                 <div className="flex flex-col gap-1.5">
                   <span className="font-label text-label-md">Invoice Discount</span>
                   <div className="flex gap-2">
-                    <input type="number" min="0" step="0.01" value={adjust.invoiceDiscountValue} onChange={(e) => setAdjust({ ...adjust, invoiceDiscountValue: Number(e.target.value) })} className={inputCls} />
+                    <NumberInput min="0" step="0.01" value={adjust.invoiceDiscountValue} onChange={(e) => setAdjust({ ...adjust, invoiceDiscountValue: Number(e.target.value) })} className={inputCls} />
                     <select value={adjust.invoiceDiscountType} onChange={(e) => setAdjust({ ...adjust, invoiceDiscountType: e.target.value })} className={`${inputCls} w-28`}>
                       <option value="PERCENT">%</option>
                       <option value="AMOUNT">Amount</option>
@@ -942,7 +943,7 @@ export function CreateInvoicePage() {
               {f.shippingCost && (
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Shipping Cost">
-                    <input type="number" min="0" step="0.01" value={adjust.shippingCost} onChange={(e) => setAdjust({ ...adjust, shippingCost: Number(e.target.value) })} className={inputCls} />
+                    <NumberInput min="0" step="0.01" value={adjust.shippingCost} onChange={(e) => setAdjust({ ...adjust, shippingCost: Number(e.target.value) })} className={inputCls} />
                   </Field>
                   {f.shippingTax && !zeroTax && (
                     <Field label="Shipping GST %">
@@ -957,7 +958,7 @@ export function CreateInvoicePage() {
               )}
               {f.deposit && !isReceipt && (
                 <Field label="Deposit / advance received">
-                  <input type="number" min="0" step="0.01" value={adjust.depositAmount} onChange={(e) => setAdjust({ ...adjust, depositAmount: Number(e.target.value) })} className={inputCls} />
+                  <NumberInput min="0" step="0.01" value={adjust.depositAmount} onChange={(e) => setAdjust({ ...adjust, depositAmount: Number(e.target.value) })} className={inputCls} />
                 </Field>
               )}
               <div className="pt-2 border-t border-light-outline-variant grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -977,10 +978,10 @@ export function CreateInvoicePage() {
                   </select>
                 </Field>
                 <Field label="TDS %">
-                  <input type="number" min="0" max="30" step="0.01" value={adjust.tdsRate} onChange={(e) => setAdjust({ ...adjust, tdsRate: Number(e.target.value) })} className={inputCls} />
+                  <NumberInput min="0" max="30" step="0.01" value={adjust.tdsRate} onChange={(e) => setAdjust({ ...adjust, tdsRate: Number(e.target.value) })} className={inputCls} />
                 </Field>
                 <Field label="TCS %">
-                  <input type="number" min="0" max="10" step="0.01" value={adjust.tcsRate} onChange={(e) => setAdjust({ ...adjust, tcsRate: Number(e.target.value) })} className={inputCls} />
+                  <NumberInput min="0" max="10" step="0.01" value={adjust.tcsRate} onChange={(e) => setAdjust({ ...adjust, tcsRate: Number(e.target.value) })} className={inputCls} />
                 </Field>
               </div>
             </div>

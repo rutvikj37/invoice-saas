@@ -138,6 +138,20 @@ export function requireWritePermission(perm) {
   };
 }
 
+/**
+ * Record routers: creating and changing needs `perm`, deleting needs only
+ * records.delete, so a role can delete records it may not create.
+ */
+export function requireRecordPermission(perm) {
+  const write = requirePermission(perm);
+  const remove = requirePermission('records.delete');
+  return (req, res, next) => {
+    if (req.method === 'DELETE') return remove(req, res, next);
+    if (['POST', 'PUT', 'PATCH'].includes(req.method)) return write(req, res, next);
+    next();
+  };
+}
+
 export function requireSuperAdmin(req, res, next) {
   if (req.user?.role !== 'SUPER_ADMIN') {
     return res.status(403).json({ error: 'Platform administrator access required' });

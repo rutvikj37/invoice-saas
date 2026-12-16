@@ -14,7 +14,7 @@ function sizeLabel(bytes) {
  * Attachments for a saved document (entityId set) or a queue of files to upload
  * after the document is first saved (entityId empty → `pending` / `onPendingChange`).
  */
-export function AttachmentsPanel({ entityType, entityId = null, pending = [], onPendingChange = null, canEdit = true, compact = false }) {
+export function AttachmentsPanel({ entityType, entityId = null, pending = [], onPendingChange = null, canEdit = true, canDelete = canEdit, compact = false }) {
   const [items, setItems] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -97,7 +97,7 @@ export function AttachmentsPanel({ entityType, entityId = null, pending = [], on
                 <span className="truncate">{a.file_name}</span>
                 <span className="text-light-outline shrink-0">{sizeLabel(a.file_size)}</span>
               </button>
-              {canEdit && (
+              {canDelete && (
                 <button
                   type="button"
                   onClick={() => (entityId ? remove(a.id) : onPendingChange?.(pending.filter((_, i) => i !== a.pendingIndex)))}

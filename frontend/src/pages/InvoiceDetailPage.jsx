@@ -14,6 +14,7 @@ import { buildWhatsAppMessage, buildWhatsAppUrl } from '../utils/whatsapp.js';
 import { DOC_TYPES, PAYMENT_MODES, allowedDocType, docListPath, docTitle, isNonGstCompany } from '../utils/docTypes.js';
 import { TEMPLATE_META, TEMPLATE_PRESETS, resolvePdfSettings } from '../utils/pdfSettings.js';
 import { printDocument } from '../utils/print.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-label-md';
 
@@ -403,8 +404,7 @@ export function InvoiceDetailPage() {
         <form onSubmit={handleRecordPayment} className="bg-light-surface-container-lowest border border-light-primary rounded-lg p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end no-print">
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">Amount</span>
-            <input
-              type="number"
+            <NumberInput
               step="0.01"
               min="0.01"
               max={Number(invoice.balance_due) > 0 ? Number(invoice.balance_due) : undefined}
@@ -517,7 +517,7 @@ export function InvoiceDetailPage() {
             </div>
           )}
 
-          <AttachmentsPanel entityType="SALES_INVOICE" entityId={invoice.id} canEdit={can('sales.write')} />
+          <AttachmentsPanel entityType="SALES_INVOICE" entityId={invoice.id} canEdit={can('sales.write')} canDelete={can('records.delete')} />
 
           {payable && (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-5 flex flex-col gap-3">

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { branchScope, guardDocs } from '../services/branchService.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requireRecordPermission } from '../middleware/auth.js';
 import { calculateInvoiceTotals, getStateName } from '../services/gstEngine.js';
 import { formatDocNumber } from '../services/docTypes.js';
 import { insertPurchaseBill } from '../services/purchaseBillService.js';
@@ -16,7 +16,7 @@ const router = Router();
 router.use(requireAuth, requireCompany);
 router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'purchase_orders']]));
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
-router.use(requireWritePermission('purchases.write'));
+router.use(requireRecordPermission('purchases.write'));
 
 function ymd(v) {
   if (!v) return null;
@@ -275,7 +275,7 @@ router.post('/:id/cancel', async (req, res, next) => {
   }
 });
 
-router.delete('/:id', requirePermission('records.delete'), async (req, res, next) => {
+router.delete('/:id', async (req, res, next) => {
   try {
     const result = await query(`DELETE FROM purchase_orders WHERE id = ? AND company_id = ? AND status <> 'CONVERTED'`, [req.params.id, req.company.id]);
     if (!result.affectedRows) return res.status(409).json({ error: 'Converted purchase orders cannot be deleted.' });

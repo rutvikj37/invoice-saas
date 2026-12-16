@@ -11,7 +11,7 @@ import {
   releaseAllocations,
 } from '../services/settlementService.js';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requireRecordPermission } from '../middleware/auth.js';
 import { round2 } from '../services/gstEngine.js';
 import { createNotification, logAudit } from '../services/auditService.js';
 import { sendMail } from '../services/mailService.js';
@@ -19,8 +19,7 @@ import { sendMail } from '../services/mailService.js';
 const router = Router();
 router.use(requireAuth, requireCompany);
 router.use(branchScope(), guardDocs([[/^\/remind\/(\d+)/, 'sales_invoices'], [/^\/(\d+)(?:\/|$)/, 'payments']]));
-router.use(requireWritePermission('payments.write'));
-router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
+router.use(requireRecordPermission('payments.write'));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);
@@ -288,6 +287,14 @@ router.post('/apply-advance', async (req, res, next) => {
 /** Undo one allocation: the document becomes due again and the money returns to the advance. */
 router.delete('/allocations/:allocationId', async (req, res, next) => {
   try {
+    const docs = await query(
+      `SELECT COALESCE(si.branch_id, pb.branch_id) AS branch_id
+       FROM payment_allocations a LEFT JOIN sales_invoices si ON si.id = a.sales_invoice_id LEFT JOIN purchase_bills pb ON pb.id = a.purchase_bill_id
+       WHERE a.id = ? AND a.company_id = ?`,
+      [req.params.allocationId, req.company.id]
+    );
+    if (!docs.length) return res.status(404).json({ error: 'Allocation not found.' });
+    await assertBranchAllowed(req, docs[0].branch_id);
     const released = await withTransaction((conn) => releaseAllocations(conn, req.company.id, { allocationId: Number(req.params.allocationId) }));
     if (!released.length) return res.status(404).json({ error: 'Allocation not found.' });
     await logAudit({

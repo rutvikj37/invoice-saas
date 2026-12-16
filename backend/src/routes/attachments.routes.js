@@ -63,6 +63,10 @@ function canWrite(req, entityType) {
   return hasPermission(req.companyRole, ENTITIES[entityType]?.[1]);
 }
 
+function canDelete(req) {
+  return req.user.role === 'SUPER_ADMIN' || hasPermission(req.companyRole, 'records.delete');
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const { entityType, entityId } = req.query;
@@ -140,7 +144,7 @@ router.delete('/:id', requireActiveSubscription, async (req, res, next) => {
     const denied = await docAccess(req, a.entity_type, a.entity_id);
     // A file whose document was deleted stays reachable as before; only another branch's is refused.
     if (denied && denied.status === 403) return res.status(403).json({ error: denied.error });
-    if (!canWrite(req, a.entity_type)) return res.status(403).json({ error: 'Your role cannot remove attachments here.' });
+    if (!canDelete(req)) return res.status(403).json({ error: 'Your role cannot remove attachments here.' });
     const abs = path.join(ROOT, String(req.company.id), a.storage_name);
     if (fs.existsSync(abs)) fs.unlinkSync(abs);
     await query(`DELETE FROM document_attachments WHERE id = ?`, [a.id]);

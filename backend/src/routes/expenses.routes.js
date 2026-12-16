@@ -1,15 +1,14 @@
 import { Router } from 'express';
 import { branchFilter, branchScope, guardDocs, resolveBranch } from '../services/branchService.js';
 import { query } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requireRecordPermission } from '../middleware/auth.js';
 import { round2 } from '../services/gstEngine.js';
 import { addPeriod } from '../services/recurringService.js';
 
 const router = Router();
 router.use(requireAuth, requireCompany);
 router.use(branchScope(), guardDocs([[/^\/(\d+)(?:\/|$)/, 'expenses']]));
-router.use(requireWritePermission('expenses.write'));
-router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
+router.use(requireRecordPermission('expenses.write'));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);

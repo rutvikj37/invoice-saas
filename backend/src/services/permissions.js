@@ -19,6 +19,7 @@ export const PERMISSIONS = [
   'records.delete',
 ];
 
+// Every role may delete records (records.delete); issued sales documents are cancelled instead.
 export const ROLE_PERMISSIONS = {
   OWNER: [...PERMISSIONS],
   ADMIN: PERMISSIONS.filter((p) => p !== 'billing.manage'),
@@ -34,16 +35,17 @@ export const ROLE_PERMISSIONS = {
     'items.write',
     'parties.write',
     'recurring.manage',
+    'records.delete',
   ],
-  STAFF: ['sales.write', 'parties.write', 'expenses.write'],
+  STAFF: ['sales.write', 'sales.cancel', 'parties.write', 'expenses.write', 'records.delete'],
 };
 
 export const ROLE_LABELS = {
   OWNER: 'Owner — full access including subscription',
   ADMIN: 'Admin — everything except subscription & billing',
   BRANCH_MANAGER: 'Branch manager — full control inside their branches; no company settings, team or subscription',
-  ACCOUNTANT: 'Accountant — sales, purchases, payments, expenses & reports; no settings or team',
-  STAFF: 'Staff — create sales documents, parties and expenses only',
+  ACCOUNTANT: 'Accountant — sales, purchases, payments, expenses & reports, and deleting records; no settings or team',
+  STAFF: 'Staff — create and cancel sales documents, add parties and expenses, and delete records',
 };
 
 export function effectiveRole(user, company) {

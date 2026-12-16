@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { Badge } from '../components/ui/Badge.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant text-label-md hover:bg-light-surface-container';
@@ -306,9 +307,9 @@ export function PurchaseReturnsPage() {
                       )}
                       {l.maxQty !== null && <span className="block text-[11px] text-light-outline">Up to {l.maxQty} {l.unit}</span>}
                     </td>
-                    <td className="py-1.5 pr-2"><input type="number" min="0" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className={inputCls} /></td>
-                    <td className="py-1.5 pr-2"><input type="number" min="0" step="any" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} className={inputCls} /></td>
-                    <td className="py-1.5 pr-2"><input type="number" min="0" step="any" value={l.gstRate} onChange={(e) => setLine(i, { gstRate: e.target.value })} className={inputCls} /></td>
+                    <td className="py-1.5 pr-2"><NumberInput min="0" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className={inputCls} /></td>
+                    <td className="py-1.5 pr-2"><NumberInput min="0" step="any" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} className={inputCls} /></td>
+                    <td className="py-1.5 pr-2"><NumberInput min="0" step="any" value={l.gstRate} onChange={(e) => setLine(i, { gstRate: e.target.value })} className={inputCls} /></td>
                     <td className="py-1.5 pr-2 text-right tabular-nums">{formatINR(Number(l.qty || 0) * Number(l.rate || 0) * (1 + Number(l.gstRate || 0) / 100))}</td>
                     <td>
                       <button type="button" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : ls))} className="p-1.5 rounded hover:bg-light-surface-container" aria-label="Remove line">

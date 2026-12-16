@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Star, Trash2 } from 'lucide-react';
 import { formatINR } from '../../utils/format.js';
+import { NumberInput } from '../common/NumberInput.jsx';
 
 export const DEFAULT_PLANS = [
   { code: 'PLAN_6M', name: '6 Months', months: 6, days: 182, priceInr: 2499, aiCredits: 100, enabled: true, popular: true },
@@ -47,13 +48,13 @@ export function PlansEditor({ plans, gstRate = 18, onChange }) {
                   </td>
                   <td className="px-2.5 py-2 min-w-[130px]"><input aria-label="Plan name" value={p.name} onChange={(e) => update(idx, { name: e.target.value })} className={cell} /></td>
                   <td className="px-2.5 py-2 w-20">
-                    <input aria-label="Months" type="number" min="1" max="60" value={p.months}
+                    <NumberInput aria-label="Months" min="1" max="60" value={p.months}
                       onChange={(e) => { const m = Number(e.target.value); update(idx, { months: m, days: m === 12 ? 365 : Math.round(m * 30.4) }); }} className={cell} />
                   </td>
-                  <td className="px-2.5 py-2 w-24"><input aria-label="Days" type="number" min="1" value={p.days} onChange={(e) => update(idx, { days: Number(e.target.value) })} className={cell} /></td>
-                  <td className="px-2.5 py-2 w-28"><input aria-label="Price before GST" type="number" min="1" value={p.priceInr} onChange={(e) => update(idx, { priceInr: Number(e.target.value) })} className={cell} /></td>
-                  <td className="px-2.5 py-2 w-24"><input aria-label="AI credits" type="number" min="0" value={p.aiCredits} onChange={(e) => update(idx, { aiCredits: Number(e.target.value) })} className={cell} /></td>
-                  <td className="px-2.5 py-2 w-24"><input aria-label="Branches allowed (0 = unlimited)" title="Branches allowed, head office included. 0 = unlimited." type="number" min="0" value={p.maxBranches ?? 0} onChange={(e) => update(idx, { maxBranches: Number(e.target.value) })} className={cell} /></td>
+                  <td className="px-2.5 py-2 w-24"><NumberInput aria-label="Days" min="1" value={p.days} onChange={(e) => update(idx, { days: Number(e.target.value) })} className={cell} /></td>
+                  <td className="px-2.5 py-2 w-28"><NumberInput aria-label="Price before GST" min="1" value={p.priceInr} onChange={(e) => update(idx, { priceInr: Number(e.target.value) })} className={cell} /></td>
+                  <td className="px-2.5 py-2 w-24"><NumberInput aria-label="AI credits" min="0" value={p.aiCredits} onChange={(e) => update(idx, { aiCredits: Number(e.target.value) })} className={cell} /></td>
+                  <td className="px-2.5 py-2 w-24"><NumberInput aria-label="Branches allowed (0 = unlimited)" title="Branches allowed, head office included. 0 = unlimited." min="0" value={p.maxBranches ?? 0} onChange={(e) => update(idx, { maxBranches: Number(e.target.value) })} className={cell} /></td>
                   <td className="px-2.5 py-2 whitespace-nowrap tabular-nums">
                     {formatINR(total)}
                     <div className="text-label-sm text-light-on-surface-variant">{formatINR(price / Math.max(1, p.months))}/mo{save > 0 ? ` · save ${save}%` : ''}</div>

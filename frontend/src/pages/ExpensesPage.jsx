@@ -10,6 +10,7 @@ import { BulkActionBar, PaginationBar, useListControls } from '../components/com
 import { AttachmentsPanel, uploadPendingAttachments } from '../components/common/AttachmentsPanel.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { PAYMENT_MODES } from '../utils/docTypes.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const CATEGORIES = [
   'Freight & Logistics',
@@ -344,7 +345,7 @@ export function ExpensesPage() {
           </label>
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">Taxable amount *</span>
-              <input type="number" required min="0.01" step="0.01" value={form.taxableAmount} onChange={(e) => setForm({ ...form, taxableAmount: e.target.value })} className={inputCls} />
+              <NumberInput required min="0.01" step="0.01" value={form.taxableAmount} onChange={(e) => setForm({ ...form, taxableAmount: e.target.value })} className={inputCls} />
             </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">GST rate</span>
@@ -386,7 +387,7 @@ export function ExpensesPage() {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md">TDS % (on taxable)</span>
-            <input type="number" min="0" max="30" step="0.01" value={form.tdsRate} onChange={(e) => setForm({ ...form, tdsRate: Number(e.target.value) })} className={inputCls} />
+            <NumberInput min="0" max="30" step="0.01" value={form.tdsRate} onChange={(e) => setForm({ ...form, tdsRate: Number(e.target.value) })} className={inputCls} />
           </label>
           <div className="flex flex-col justify-end text-body-sm">
             <span className="text-light-on-surface-variant">
@@ -432,7 +433,7 @@ export function ExpensesPage() {
             {editing === 'new' ? (
               <AttachmentsPanel entityType="EXPENSE" pending={pending} onPendingChange={setPending} compact />
             ) : (
-              editing && <AttachmentsPanel entityType="EXPENSE" entityId={editing.id} compact canEdit={canWrite} />
+              editing && <AttachmentsPanel entityType="EXPENSE" entityId={editing.id} compact canEdit={canWrite} canDelete={canDelete} />
             )}
           </div>
         </div>

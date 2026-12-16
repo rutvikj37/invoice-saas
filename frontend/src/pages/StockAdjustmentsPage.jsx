@@ -7,6 +7,7 @@ import { Badge } from '../components/ui/Badge.jsx';
 import { Modal } from '../components/common/Modal.jsx';
 import { formatDate, formatINR } from '../utils/format.js';
 import { useBranches } from '../utils/branches.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant text-label-md hover:bg-light-surface-container';
@@ -228,7 +229,7 @@ export function StockAdjustmentsPage() {
                         {MODES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                       </select>
                     </td>
-                    <td className="py-1.5 pr-2"><input type="number" min="0" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className={inputCls} /></td>
+                    <td className="py-1.5 pr-2"><NumberInput min="0" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className={inputCls} /></td>
                     <td className={`py-1.5 pr-2 text-right tabular-nums ${a !== null && a < 0 ? 'text-light-error font-semibold' : ''}`}>{a === null ? '—' : a}</td>
                     <td>
                       <button type="button" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : ls))} className="p-1.5 rounded hover:bg-light-surface-container" aria-label="Remove line">

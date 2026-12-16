@@ -10,6 +10,7 @@ import { BulkActionBar, PaginationBar, useListControls } from '../components/com
 import { formatINR } from '../utils/format.js';
 import { Link } from 'react-router-dom';
 import { CustomFieldsInputs, parseCustomValues, useCustomFields } from '../components/common/CustomFieldsInputs.jsx';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
 const SERVICE_UNITS = ['Hrs', 'Days', 'Months', 'Job', 'Visit', 'Nos'];
@@ -368,10 +369,10 @@ export function ItemsPage({ mode = 'GOODS' }) {
             <datalist id="group-master">{masters.GROUP.map((g) => <option key={g} value={g} />)}</datalist>
           </Field>
           <Field label={isService ? 'Rate *' : 'Sale price *'}>
-            <input type="number" min="0.01" step="0.01" required value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} className={inputCls} />
+            <NumberInput min="0.01" step="0.01" required value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} className={inputCls} />
           </Field>
           <Field label={isService ? 'Cost (optional)' : 'Buy price'}>
-            <input type="number" min="0" step="0.01" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} className={inputCls} />
+            <NumberInput min="0" step="0.01" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} className={inputCls} />
           </Field>
           <Field label={isService ? 'Default tax (GST)' : 'GST rate'}>
             <select value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })} className={inputCls}>
@@ -380,15 +381,15 @@ export function ItemsPage({ mode = 'GOODS' }) {
           </Field>
           {isService ? (
             <Field label="Default quantity">
-              <input type="number" min="0" step="0.5" value={form.defaultQty} onChange={(e) => setForm({ ...form, defaultQty: Number(e.target.value) })} className={inputCls} />
+              <NumberInput min="0" step="0.5" value={form.defaultQty} onChange={(e) => setForm({ ...form, defaultQty: Number(e.target.value) })} className={inputCls} />
             </Field>
           ) : (
             <>
               <Field label="MRP">
-                <input type="number" min="0" step="0.01" value={form.mrp} onChange={(e) => setForm({ ...form, mrp: e.target.value })} className={inputCls} />
+                <NumberInput min="0" step="0.01" value={form.mrp} onChange={(e) => setForm({ ...form, mrp: e.target.value })} className={inputCls} />
               </Field>
               <Field label={editing === 'new' ? 'Opening stock' : 'Stock on hand'}>
-                <input type="number" step="any" value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: Number(e.target.value) })} className={inputCls} />
+                <NumberInput step="any" value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: Number(e.target.value) })} className={inputCls} />
                 {editing !== 'new' && (
                   <span className="text-[11px] text-light-outline">
                     A change is saved as a stock-count correction. For damage, expiry etc. use <Link to="/items/adjustments" className="text-light-primary">Stock Adjustments</Link>.
@@ -396,7 +397,7 @@ export function ItemsPage({ mode = 'GOODS' }) {
                 )}
               </Field>
               <Field label="Low-stock alert at">
-                <input type="number" min="0" value={form.lowStockAlert} onChange={(e) => setForm({ ...form, lowStockAlert: Number(e.target.value) })} className={inputCls} />
+                <NumberInput min="0" value={form.lowStockAlert} onChange={(e) => setForm({ ...form, lowStockAlert: Number(e.target.value) })} className={inputCls} />
               </Field>
             </>
           )}

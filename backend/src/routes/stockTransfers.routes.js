@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requireRecordPermission } from '../middleware/auth.js';
 import { round2 } from '../services/gstEngine.js';
 import { formatDocNumber } from '../services/docTypes.js';
 import { logAudit } from '../services/auditService.js';
@@ -22,8 +22,7 @@ import { branchQty, moveBranchStock } from '../services/branchStockService.js';
  */
 const router = Router();
 router.use(requireAuth, requireCompany);
-router.use(requireWritePermission('items.write'));
-router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
+router.use(requireRecordPermission('items.write'));
 router.use((req, res, next) => (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? requireActiveSubscription(req, res, next) : next()));
 router.use(branchScope());
 

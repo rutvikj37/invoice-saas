@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../api/client.js';
 import { Modal } from '../common/Modal.jsx';
 import { formatDate, formatINR } from '../../utils/format.js';
+import { NumberInput } from '../common/NumberInput.jsx';
 
 const PAYMENT_MODES = ['UPI', 'NEFT_RTGS', 'BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE'];
 const inputCls = 'h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface text-body-sm w-full';
@@ -154,7 +155,7 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">Amount (₹) *</span>
-              <input type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} tabular-nums`} />
+              <NumberInput step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} tabular-nums`} />
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md">Date</span>
@@ -224,8 +225,7 @@ export function OnAccountPaymentModal({ open, onClose, onDone, direction = 'INCO
                       <td className="px-3 py-2">{formatDate(d.due_date)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatINR(d.balance_due)}</td>
                       <td className="px-3 py-1.5 text-right">
-                        <input
-                          type="number"
+                        <NumberInput
                           step="0.01"
                           min="0"
                           aria-label={`Adjust against ${d.number}`}

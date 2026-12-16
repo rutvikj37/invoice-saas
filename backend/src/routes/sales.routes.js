@@ -312,7 +312,7 @@ router.put('/recurring/:id', requirePermission('recurring.manage'), async (req, 
   }
 });
 
-router.delete('/recurring/:id', requirePermission('recurring.manage'), async (req, res, next) => {
+router.delete('/recurring/:id', requirePermission('records.delete'), async (req, res, next) => {
   try {
     await query(`DELETE FROM recurring_schedules WHERE id = ? AND company_id = ?`, [req.params.id, req.company.id]);
     res.json({ success: true });

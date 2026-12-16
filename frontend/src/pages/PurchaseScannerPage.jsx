@@ -27,6 +27,7 @@ import { ItemPicker } from '../components/invoice/ItemPicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Badge, statusVariant } from '../components/ui/Badge.jsx';
 import { formatINR, INDIAN_STATES } from '../utils/format.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 function safeParse(val, fallback) {
   if (!val) return fallback;
@@ -404,6 +405,7 @@ export function PurchaseScannerPage() {
   };
 
   const handleDeleteScan = async (scanId) => {
+    if (!await confirmAction('Remove this scan from the list? This cannot be undone. A purchase bill already created from it is kept.')) return;
     setError('');
     try {
       await apiRequest(`/purchases/scans/${scanId}`, { method: 'DELETE' });
@@ -1433,8 +1435,7 @@ export function PurchaseScannerPage() {
                       }
                       className="sm:col-span-2 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm"
                     />
-                    <input
-                      type="number"
+                    <NumberInput
                       step="0.01"
                       placeholder="Qty"
                       value={it.qty}
@@ -1446,8 +1447,7 @@ export function PurchaseScannerPage() {
                       }
                       className="sm:col-span-1 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
                     />
-                    <input
-                      type="number"
+                    <NumberInput
                       step="0.01"
                       placeholder="Rate"
                       value={it.rate}
@@ -1459,8 +1459,7 @@ export function PurchaseScannerPage() {
                       }
                       className="sm:col-span-2 h-8 px-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm tabular-nums"
                     />
-                    <input
-                      type="number"
+                    <NumberInput
                       step="0.01"
                       min="0"
                       max="100"
@@ -1512,8 +1511,7 @@ export function PurchaseScannerPage() {
                     <span>Extracted Grand Total: <strong>{formatINR(extracted.grandTotal || 0)}</strong></span>
                     <label className="inline-flex items-center gap-1.5">
                       <span>Bill Discount (₹):</span>
-                      <input
-                        type="number"
+                      <NumberInput
                         min="0"
                         step="0.01"
                         value={editForm.discountTotal ?? 0}

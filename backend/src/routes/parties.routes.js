@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { sanitizeCustomFields } from '../services/customFields.js';
 import { SALES_DOC_SQL } from '../services/docTypes.js';
 import { query } from '../db/pool.js';
-import { requireActiveSubscription, requireAuth, requireCompany, requirePermission, requireWritePermission } from '../middleware/auth.js';
+import { requireActiveSubscription, requireAuth, requireCompany, requireRecordPermission } from '../middleware/auth.js';
 import { getStateName, round2, validateGstin } from '../services/gstEngine.js';
 import { logAudit } from '../services/auditService.js';
 import { RETURN_BRANCH, reportScope, scopeInfo, scopeSql } from '../services/branchService.js';
@@ -10,8 +10,7 @@ import { RETURN_BRANCH, reportScope, scopeInfo, scopeSql } from '../services/bra
 import { RECEIVABLE_DOC_SQL } from '../services/settlementService.js';
 const router = Router();
 router.use(requireAuth, requireCompany);
-router.use(requireWritePermission('parties.write'));
-router.use((req, res, next) => (req.method === 'DELETE' ? requirePermission('records.delete')(req, res, next) : next()));
+router.use(requireRecordPermission('parties.write'));
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return requireActiveSubscription(req, res, next);

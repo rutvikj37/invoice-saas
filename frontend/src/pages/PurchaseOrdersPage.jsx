@@ -18,6 +18,7 @@ import { formatDate, formatINR, INDIAN_STATES } from '../utils/format.js';
 import { resolveFieldSettings } from '../utils/docTypes.js';
 import { printDocument } from '../utils/print.js';
 import { companyAsBranch, useBranches } from '../utils/branches.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 const inputCls = 'h-9 px-3 rounded-md bg-light-surface border border-light-outline-variant text-body-sm w-full';
 const btn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container text-label-md';
@@ -319,8 +320,8 @@ export function PurchaseOrderEditorPage() {
                   <ItemPicker value={l.itemName} lineType={l.lineType} catalog={catalog} suggestions={{ ...fs.suggestions, buyPrice: true }} onType={(v) => update(idx, { itemName: v, itemId: '' })}
                     onSelect={(it) => update(idx, { itemId: it.id, itemName: it.name, hsnSac: it.hsn_sac || '', unit: it.unit, rate: Number(it.purchase_price || 0), gstRate: Number(it.gst_rate) })} />
                 </div>
-                <label className="sm:col-span-2 flex flex-col gap-1"><span className="font-label text-label-sm text-light-outline">Qty</span><input type="number" min="0" value={l.qty} onChange={(e) => update(idx, { qty: Number(e.target.value) })} className={inputCls} /></label>
-                <label className="sm:col-span-2 flex flex-col gap-1"><span className="font-label text-label-sm text-light-outline">Rate</span><input type="number" min="0" step="0.01" value={l.rate} onChange={(e) => update(idx, { rate: Number(e.target.value) })} className={inputCls} /></label>
+                <label className="sm:col-span-2 flex flex-col gap-1"><span className="font-label text-label-sm text-light-outline">Qty</span><NumberInput min="0" value={l.qty} onChange={(e) => update(idx, { qty: Number(e.target.value) })} className={inputCls} /></label>
+                <label className="sm:col-span-2 flex flex-col gap-1"><span className="font-label text-label-sm text-light-outline">Rate</span><NumberInput min="0" step="0.01" value={l.rate} onChange={(e) => update(idx, { rate: Number(e.target.value) })} className={inputCls} /></label>
                 <label className="sm:col-span-1 flex flex-col gap-1"><span className="font-label text-label-sm text-light-outline">GST</span>
                   <select value={l.gstRate} onChange={(e) => update(idx, { gstRate: Number(e.target.value) })} className={`${inputCls} px-1`}>{[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}</select>
                 </label>
@@ -427,7 +428,7 @@ export function PurchaseOrderDetailPage() {
           }} items={items} />
         </div>
         <div className="xl:col-span-4 no-print">
-          <AttachmentsPanel entityType="PURCHASE_ORDER" entityId={po.id} canEdit={canWrite} />
+          <AttachmentsPanel entityType="PURCHASE_ORDER" entityId={po.id} canEdit={canWrite} canDelete={can('records.delete')} />
         </div>
       </div>
 

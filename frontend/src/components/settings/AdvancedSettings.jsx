@@ -6,6 +6,7 @@ import { Toggle } from '../common/Modal.jsx';
 import { CURRENCIES, DATE_FORMATS, formatDateWith, INDIAN_STATES } from '../../utils/format.js';
 import { DOCUMENT_LANGUAGES, resolvePdfSettings, SECTION_LABELS, TEMPLATE_META, TEMPLATE_PRESETS } from '../../utils/pdfSettings.js';
 import { fitSignatureToBox } from '../../utils/signatureFit.js';
+import { NumberInput } from '../common/NumberInput.jsx';
 
 const card = 'bg-light-surface-container-lowest border border-light-outline-variant/90 rounded-xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col gap-5';
 const saveBtn = 'h-10 px-5 rounded-lg bg-brand-crimson hover:bg-brand-crimson-dark text-white font-semibold text-[13.5px] shadow-sm transition-colors';
@@ -101,7 +102,7 @@ export function SeriesSection({ form, setForm, fieldCls, labelCls, preview }) {
               <input value={form[`${key}_prefix`] || ''} onChange={(e) => setForm({ ...form, [`${key}_prefix`]: e.target.value })} className={`${fieldCls} font-mono`} />
             </L>
             <L label="Next #" labelCls={labelCls} className="col-span-3 sm:col-span-2">
-              <input type="number" min="1" value={form[`next_${key}_seq`] || 1} onChange={(e) => setForm({ ...form, [`next_${key}_seq`]: Number(e.target.value) })} className={fieldCls} />
+              <NumberInput min="1" value={form[`next_${key}_seq`] || 1} onChange={(e) => setForm({ ...form, [`next_${key}_seq`]: Number(e.target.value) })} className={fieldCls} />
             </L>
             <span className="col-span-4 sm:col-span-3 font-mono text-[12px] text-light-on-surface-variant sm:pb-2.5 truncate">{preview(form[`${key}_prefix`], form[`next_${key}_seq`])}</span>
           </div>
@@ -112,7 +113,7 @@ export function SeriesSection({ form, setForm, fieldCls, labelCls, preview }) {
           <input value={form.purchase_payment_terms || ''} onChange={(e) => setForm({ ...form, purchase_payment_terms: e.target.value })} placeholder="Net 30 Days" className={fieldCls} />
         </L>
         <L label="Bills due in (days)" labelCls={labelCls}>
-          <input type="number" min="0" value={form.purchase_due_days ?? 30} onChange={(e) => setForm({ ...form, purchase_due_days: Number(e.target.value) })} className={fieldCls} />
+          <NumberInput min="0" value={form.purchase_due_days ?? 30} onChange={(e) => setForm({ ...form, purchase_due_days: Number(e.target.value) })} className={fieldCls} />
         </L>
       </div>
     </div>
@@ -254,7 +255,7 @@ export function DesignTab({ form, setForm, saving, onSave, labelCls }) {
             <select value={s.paperSize} onChange={(e) => setS({ paperSize: e.target.value })} className={sel}>{['A4', 'LETTER', 'A5', 'LEGAL'].map((f) => <option key={f}>{f}</option>)}</select>
           </label>
           <label className="flex flex-col gap-1.5"><span className={labelCls}>Margin (pt)</span>
-            <input type="number" min="12" max="72" value={s.margin} onChange={(e) => setS({ margin: Number(e.target.value) })} className={sel} />
+            <NumberInput min="12" max="72" value={s.margin} onChange={(e) => setS({ margin: Number(e.target.value) })} className={sel} />
           </label>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
@@ -428,8 +429,8 @@ export const ROLE_INFO = {
   OWNER: 'Full access including subscription & billing',
   ADMIN: 'Everything except subscription & billing, in every branch',
   BRANCH_MANAGER: 'Runs their branches: sales, purchases, payments, expenses & reports — no company settings or team',
-  ACCOUNTANT: 'Sales, purchases, payments, expenses & reports — no settings or team',
-  STAFF: 'Create sales documents, customers and expenses only',
+  ACCOUNTANT: 'Sales, purchases, payments, expenses & reports, and deleting records — no settings or team',
+  STAFF: 'Create and cancel sales documents, add customers and expenses, and delete records',
 };
 
 export function RoleGuide() {

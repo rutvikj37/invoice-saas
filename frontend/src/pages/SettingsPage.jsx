@@ -48,6 +48,7 @@ import {
   DEFAULT_WHATSAPP_INVOICE_TEMPLATE,
   DEFAULT_WHATSAPP_REMINDER_TEMPLATE,
 } from '../utils/whatsapp.js';
+import { NumberInput } from '../components/common/NumberInput.jsx';
 
 function previewDocNumber(prefix, seq, financialYear, digits) {
   const fyToken = String(financialYear || 'FY 2026-27').replace(/^FY\s*/i, '').trim();
@@ -432,8 +433,7 @@ export function SettingsPage() {
 
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Number digits</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min="1"
                     max="6"
                     value={form.number_digits ?? 3}
@@ -446,8 +446,7 @@ export function SettingsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Invoice due in (days)</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min="0"
                     value={form.invoice_due_days ?? 15}
                     onChange={(e) => setForm({ ...form, invoice_due_days: e.target.value })}
@@ -457,8 +456,7 @@ export function SettingsPage() {
 
                 <label className="flex flex-col gap-1.5">
                   <span className={labelCls}>Quotation valid for (days)</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min="1"
                     value={form.quotation_valid_days ?? 15}
                     onChange={(e) => setForm({ ...form, quotation_valid_days: e.target.value })}
